@@ -306,6 +306,7 @@ export const createAudioEngine = (): AudioEngine => {
   let loadAttempt = 0;
   let activeLoadId: string | null = null;
   let lastAppliedPositionMs = 0;
+  let requestedSeekTargetMs: number | null = null;
   let lastOrder: AudioProEventOrder = {};
   let durableContext: ListeningContext | undefined;
   let currentPlayOptions: Parameters<typeof AudioPro.play>[1];
@@ -632,11 +633,19 @@ export const createAudioEngine = (): AudioEngine => {
       order.positionSequence < lastOrder.positionSequence
     )
       return;
+    // A seek without capture (clip preview, restoring after preview) keeps the
+    // revision, so its backward landing must be accepted as our own command.
+    const completesRequestedSeek =
+      event.type === AudioProEventType.SEEK_COMPLETE &&
+      requestedSeekTargetMs !== null &&
+      Number.isFinite(order.position) &&
+      Math.abs(order.position! - requestedSeekTargetMs) <= SEEK_COMPLETE_TOLERANCE_MS;
+    if (completesRequestedSeek) requestedSeekTargetMs = null;
     const acceptsPosition =
       Number.isFinite(order.position) &&
       order.position! >= 0 &&
       order.initialSeekPending !== true &&
-      (!sameRevision || order.position! >= lastAppliedPositionMs);
+      (!sameRevision || completesRequestedSeek || order.position! >= lastAppliedPositionMs);
     lastOrder = { ...lastOrder, ...order };
     sampleMovement?.();
     if (acceptsPosition) lastAppliedPositionMs = order.position!;
@@ -868,6 +877,7 @@ export const createAudioEngine = (): AudioEngine => {
       activeLoadId = loadId;
       lastOrder = {};
       lastAppliedPositionMs = 0;
+      requestedSeekTargetMs = null;
       durableContext = options?.listeningContext;
       currentTrack = audioTrack;
 
@@ -1072,8 +1082,13 @@ export const createAudioEngine = (): AudioEngine => {
         DEFAULT_SEEK_TIMEOUT_MS,
         { allowImmediate: false },
       );
+      requestedSeekTargetMs = positionMs;
       AudioPro.seekTo(positionMs);
-      await completed;
+      try {
+        await completed;
+      } finally {
+        if (requestedSeekTargetMs === positionMs) requestedSeekTargetMs = null;
+      }
     },
     async setRate(rate) {
       AudioPro.setPlaybackSpeed(rate);
@@ -1159,6 +1174,7 @@ export const createAudioEngine = (): AudioEngine => {
       durableContext = undefined;
       currentPlayOptions = undefined;
       lastOrder = {};
+      requestedSeekTargetMs = null;
       rejectStateWaiters(new Error("Audio engine was unloaded"));
       AudioPro.clear();
       currentTrack = null;

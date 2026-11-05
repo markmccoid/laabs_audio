@@ -300,6 +300,36 @@ describe("confirmed native listening positions", () => {
       expect.objectContaining({ positionMs: 180_000, positionRevision: 3 }),
     );
   });
+  it("accepts the backward landing of its own uncaptured seek in the same revision", async () => {
+    const engine = createAudioEngine();
+    const onStatus = jest.fn();
+    engine.setEvents({ onStatus });
+    const { result } = await startOwnedLoad(engine);
+    readyEvent();
+    await result;
+
+    const seek = engine.seek(600_000);
+    mockListener?.({
+      type: AudioProEventType.SEEK_COMPLETE,
+      track: { id: "track-owned" },
+      payload: { ...snapshot, position: 600_000 },
+    });
+    await seek;
+    expect(onStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ positionMs: 600_000, positionRevision: 2 }),
+    );
+
+    mockListener?.({
+      type: AudioProEventType.PROGRESS,
+      track: { id: "track-owned" },
+      payload: { ...snapshot, position: 601_000 },
+    });
+    expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ positionMs: 601_000 }));
+
+    // Without a seek of ours in flight, a backward sample is still stale.
+    readyEvent({ position: 0, state: AudioProState.PAUSED });
+    expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ positionMs: 601_000 }));
+  });
   it("requires movement and uses native elapsed time after suspended delivery", async () => {
     const engine = createAudioEngine();
     const { result } = await startOwnedLoad(engine);

@@ -142,6 +142,7 @@ export const BookmarkClipEditor = () => {
   const isPreviewPlaying = isThisDraftPreview && previewStatus === "playing";
   const isPreviewPaused = isThisDraftPreview && previewStatus === "paused";
   const isPreviewLoading = isThisDraftPreview && previewStatus === "loading";
+  const isPreviewEnded = isThisDraftPreview && previewStatus === "ended";
   const previewElapsedSeconds = isThisDraftPreview
     ? clampSeconds(Math.round(previewPositionMs / 1000) - startSeconds, 0, durationSeconds)
     : previewScrubSeconds;
@@ -246,15 +247,17 @@ export const BookmarkClipEditor = () => {
         }
       }
       await stopPreview();
+      // A finished preview replays from the clip start, not wherever it last began.
       const offsetSeconds = clampSeconds(
-        options?.offsetSeconds ?? previewScrubSeconds,
+        options?.offsetSeconds ?? (isPreviewEnded ? 0 : previewScrubSeconds),
         0,
         Math.max(0, durationSeconds - 1),
       );
       const previewStartSeconds = options?.lastFiveSeconds
         ? Math.max(startSeconds, endSeconds - 5)
         : startSeconds + offsetSeconds;
-      setPreviewScrubSeconds(previewStartSeconds - startSeconds);
+      // "Last 5s" is a one-off; it must not become the next Play's start offset.
+      if (!options?.lastFiveSeconds) setPreviewScrubSeconds(offsetSeconds);
       await playerService.playClipPreview({
         libraryItemId: draft.libraryItemId,
         episodeId: draft.targetEpisodeId ?? null,
