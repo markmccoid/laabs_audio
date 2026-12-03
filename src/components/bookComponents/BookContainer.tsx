@@ -7,6 +7,8 @@ import { isLocalOnlyAccessMode } from "@/auth/local-only-access-mode";
 import { useLocalDownloadProgress } from "@/hooks/use-local-download-progress";
 import { useCoverImageSource } from "@/components/images/cover-image";
 import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
+import { CoverPaletteBackground } from "@/cover-palette/cover-palette-background";
+import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import {
   useGetItemDetails,
   useGetUserServerState,
@@ -221,6 +223,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
     variant: "full",
   });
   const backgroundSource = coverURL || localCoverUri ? backgroundImage.source : DEFAULT_BOOK_COVER;
+  const coverPalette = useCoverPalette({ libraryItemId, coverUri: coverURL, localCoverUri });
+  // The blurred-cover background stays as the fallback, and stays underneath when
+  // the palette arrives after mount so the gradient fades in over it.
+  const [paletteReadyOnMount] = useState(() => coverPalette != null);
+  const showBlurredCoverBackground = !coverPalette || !paletteReadyOnMount;
 
   const isDarkTheme = useMemo(() => {
     if (theme === "dark") return true;
@@ -375,27 +382,30 @@ const BookContainer = ({ libraryItemId }: Props) => {
 
   return (
     <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Image
-          source={backgroundSource}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={280}
-        />
-        <BlurView
-          tint={isDarkTheme ? "dark" : "light"}
-          intensity={95}
-          experimentalBlurMethod="dimezisBlurView"
-          style={StyleSheet.absoluteFill}
-        />
-        <LinearGradient
-          colors={gradientColors}
-          locations={[0, 0.5, 1]}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
+      {showBlurredCoverBackground ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Image
+            source={backgroundSource}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            transition={280}
+          />
+          <BlurView
+            tint={isDarkTheme ? "dark" : "light"}
+            intensity={95}
+            experimentalBlurMethod="dimezisBlurView"
+            style={StyleSheet.absoluteFill}
+          />
+          <LinearGradient
+            colors={gradientColors}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      ) : null}
+      <CoverPaletteBackground palette={coverPalette} baseColor={themeColors.bg} variant="linear" />
 
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"

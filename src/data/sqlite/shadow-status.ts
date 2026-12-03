@@ -213,54 +213,56 @@ export const getShadowLibraryReadiness = async (
   const db = await getDb();
   await initializeShadowDatabaseInternal();
   const timestamp = now();
-  const [activeCatalogRows, missingCatalogRows] = await Promise.all([
-    getCount(
-      db,
-      `SELECT COUNT(*) AS count FROM library_catalog_items
+  // Independent reads: issue them together instead of one round trip after another.
+  const [activeCatalogRows, missingCatalogRows, catalogRuns, overlayRuns, libraryRows] =
+    await Promise.all([
+      getCount(
+        db,
+        `SELECT COUNT(*) AS count FROM library_catalog_items
        WHERE user_id = ? AND library_id = ? AND is_missing = 0`,
-      [context.userId, context.libraryId],
-    ),
-    getCount(
-      db,
-      `SELECT COUNT(*) AS count FROM library_catalog_items
+        [context.userId, context.libraryId],
+      ),
+      getCount(
+        db,
+        `SELECT COUNT(*) AS count FROM library_catalog_items
        WHERE user_id = ? AND library_id = ? AND is_missing = 1`,
-      [context.userId, context.libraryId],
-    ),
-  ]);
-  const catalogRuns = await db.getAllAsync<{
-    status: ShadowRefreshStatus;
-    completed_at: number | null;
-    error: string | null;
-  }>(
-    `SELECT status, completed_at, error
+        [context.userId, context.libraryId],
+      ),
+      db.getAllAsync<{
+        status: ShadowRefreshStatus;
+        completed_at: number | null;
+        error: string | null;
+      }>(
+        `SELECT status, completed_at, error
      FROM library_refresh_runs
      WHERE user_id = ? AND library_id = ?
      ORDER BY started_at DESC
      LIMIT 1`,
-    [context.userId, context.libraryId],
-  );
-  const overlayRuns = await db.getAllAsync<{
-    status: ShadowRefreshStatus;
-    completed_at: number | null;
-    error: string | null;
-  }>(
-    `SELECT status, completed_at, error
+        [context.userId, context.libraryId],
+      ),
+      db.getAllAsync<{
+        status: ShadowRefreshStatus;
+        completed_at: number | null;
+        error: string | null;
+      }>(
+        `SELECT status, completed_at, error
      FROM overlay_refresh_runs
      WHERE user_id = ? AND library_id = ?
      ORDER BY started_at DESC
      LIMIT 1`,
-    [context.userId, context.libraryId],
-  );
-  const libraryRows = await db.getAllAsync<{
-    last_catalog_refresh_at: number | null;
-    last_overlay_refresh_at: number | null;
-  }>(
-    `SELECT last_catalog_refresh_at, last_overlay_refresh_at
+        [context.userId, context.libraryId],
+      ),
+      db.getAllAsync<{
+        last_catalog_refresh_at: number | null;
+        last_overlay_refresh_at: number | null;
+      }>(
+        `SELECT last_catalog_refresh_at, last_overlay_refresh_at
      FROM libraries
      WHERE user_id = ? AND library_id = ?
      LIMIT 1`,
-    [context.userId, context.libraryId],
-  );
+        [context.userId, context.libraryId],
+      ),
+    ]);
   const lastCatalogRefreshAt = libraryRows[0]?.last_catalog_refresh_at ?? null;
   const lastOverlayRefreshAt = libraryRows[0]?.last_overlay_refresh_at ?? null;
   const catalogRun = catalogRuns[0];

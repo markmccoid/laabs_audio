@@ -1,6 +1,8 @@
 import { getPlaybackErrorPresentation } from "@/player/playback-error-presentation";
 import { useCoverImageSource } from "@/components/images/cover-image";
 import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
+import { CoverPaletteBackground } from "@/cover-palette/cover-palette-background";
+import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import { useGetItemDetails } from "@/hooks/abs-data-hooks";
 import { usePlayerDisplayMedia, useSleepTimerActions, useSleepTimerStatus, usePlaybackStore } from "@/player";
 import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/device-books-store";
@@ -9,9 +11,9 @@ import { useThemeColors } from "@/theme/use-app-theme";
 import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import { Link, router } from "expo-router";
+import { Link, Stack, router, useRoute } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -31,7 +33,28 @@ import MainPlayerActionsBar, {
 } from "./main-player-actions-bar";
 import MainPlayerAmbientControl from "./main-player-ambient-control";
 
+// expo-router marks a screen pushed from a Link.AppleZoom source with this param.
+const ZOOM_SOURCE_PARAM = "__internal_expo_router_zoom_transition_source_id";
+
+// When the player zoomed out of the mini player, UIKit's zoom transition owns the
+// interactive swipe-down (it follows the finger and shrinks back into the pill).
+// The route's `gestureDirection: "vertical"` would also add react-native-screens'
+// full-screen pan with a custom slide animation; that pan competes for the same
+// touches and, when it wins, closes the player without tracking the finger.
+// Dropping the vertical override here leaves the zoom gesture as the only one.
+// Opens without a zoom source (Play on a detail page, deep links) keep the
+// slide-up animation and its swipe from the layout options.
+const ZOOM_PRESENTED_OPTIONS = {
+  gestureDirection: "horizontal",
+  fullScreenGestureEnabled: false,
+  animationMatchesGesture: false,
+} as const;
+
 const MainPlayerScreen = () => {
+  const route = useRoute();
+  const openedWithZoom = Boolean(
+    (route.params as Record<string, unknown> | undefined)?.[ZOOM_SOURCE_PARAM],
+  );
   const themeColors = useThemeColors();
   const { theme } = useUniwind();
   const colorScheme = useColorScheme();
@@ -81,6 +104,16 @@ const MainPlayerScreen = () => {
     variant: "full",
   });
   const backgroundSource = currentLibraryItemId ? backgroundImage.source : DEFAULT_BOOK_COVER;
+  const isPlaying = usePlaybackStore((state) => state.playbackState === "playing");
+  const coverPalette = useCoverPalette({
+    libraryItemId: currentLibraryItemId,
+    coverUri: coverURL,
+    localCoverUri,
+  });
+  // Same fallback rule as the book detail screen: the blurred cover stays until a
+  // palette exists, and underneath if the palette arrives after the player opened.
+  const [paletteReadyOnMount] = useState(() => coverPalette != null);
+  const showBlurredCoverBackground = !coverPalette || !paletteReadyOnMount;
   const chapters = playerDisplayMedia.isEpisodePlayback
     ? []
     : (bookData?.media?.chapters ?? []);
@@ -119,27 +152,37 @@ const MainPlayerScreen = () => {
   );
   return (
     <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Image
-          source={backgroundSource}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={300}
-        />
-        <BlurView
-          tint={isDarkTheme ? "dark" : "light"}
-          intensity={100}
-          experimentalBlurMethod="dimezisBlurView"
-          style={StyleSheet.absoluteFill}
-        />
-        <LinearGradient
-          colors={gradientColors}
-          locations={[0, 0.5, 1]}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
+      {openedWithZoom ? <Stack.Screen options={ZOOM_PRESENTED_OPTIONS} /> : null}
+      {showBlurredCoverBackground ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Image
+            source={backgroundSource}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            transition={300}
+          />
+          <BlurView
+            tint={isDarkTheme ? "dark" : "light"}
+            intensity={100}
+            experimentalBlurMethod="dimezisBlurView"
+            style={StyleSheet.absoluteFill}
+          />
+          <LinearGradient
+            colors={gradientColors}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      ) : null}
+      {/* Drifts only while audio plays; the native view also pauses off-screen. */}
+      <CoverPaletteBackground
+        palette={coverPalette}
+        baseColor={themeColors.bg}
+        variant="mesh"
+        animated={isPlaying}
+      />
       <View
         style={{
           flex: 1,

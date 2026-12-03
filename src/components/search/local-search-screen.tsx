@@ -3,7 +3,7 @@ import { ImportedSourceLabel } from "@/components/imported/imported-badge";
 import { filterLocalBooks, useLocalBooks, type LocalBook } from "@/hooks/use-local-books";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { FlashList } from "@shopify/flash-list";
-import { router, Stack } from "expo-router";
+import { Link, Stack } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,50 +13,57 @@ const LocalBookRow = ({ item }: { item: LocalBook }) => {
   const { book, source } = item;
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={book.title}
-      onPress={() =>
-        router.push({ pathname: "/(tabs)/search/[libraryItemId]", params: { libraryItemId: book.id } })
-      }
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingHorizontal: 16,
-        paddingVertical: 10,
-        opacity: pressed ? 0.7 : 1,
-      })}
+    <Link
+      href={{ pathname: "/(tabs)/search/[libraryItemId]", params: { libraryItemId: book.id } }}
+      asChild
     >
-      <CoverImage
-        libraryItemId={book.id}
-        coverUri={book.cover}
-        variant="thumb"
-        style={{
-          width: 56,
-          height: 56,
-          borderRadius: 8,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: themeColors.border,
-          backgroundColor: themeColors.surface,
-        }}
-      />
-      <View style={{ flex: 1, gap: 3 }}>
-        <Text numberOfLines={2} style={{ color: themeColors.text, fontSize: 15, fontWeight: "600" }}>
-          {book.title}
-        </Text>
-        {book.author ? (
-          <Text numberOfLines={1} style={{ color: themeColors.textMuted, fontSize: 13 }}>
-            {book.author}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={book.title}
+        style={({ pressed }) => ({
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          paddingHorizontal: 16,
+          paddingVertical: 10,
+          opacity: pressed ? 0.7 : 1,
+        })}
+      >
+        <Link.AppleZoom>
+          <CoverImage
+            libraryItemId={book.id}
+            coverUri={book.cover}
+            variant="thumb"
+            style={{
+              width: 56,
+              height: 56,
+              borderRadius: 8,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: themeColors.border,
+              backgroundColor: themeColors.surface,
+            }}
+          />
+        </Link.AppleZoom>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text
+            numberOfLines={2}
+            style={{ color: themeColors.text, fontSize: 15, fontWeight: "600" }}
+          >
+            {book.title}
           </Text>
-        ) : null}
-        {source === "imported" ? (
-          <ImportedSourceLabel compact />
-        ) : (
-          <Text style={{ color: themeColors.textMuted, fontSize: 12 }}>Downloaded</Text>
-        )}
-      </View>
-    </Pressable>
+          {book.author ? (
+            <Text numberOfLines={1} style={{ color: themeColors.textMuted, fontSize: 13 }}>
+              {book.author}
+            </Text>
+          ) : null}
+          {source === "imported" ? (
+            <ImportedSourceLabel compact />
+          ) : (
+            <Text style={{ color: themeColors.textMuted, fontSize: 12 }}>Downloaded</Text>
+          )}
+        </View>
+      </Pressable>
+    </Link>
   );
 };
 

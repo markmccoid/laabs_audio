@@ -48,44 +48,46 @@ export const BookshelfGridItem = ({
       asChild
     >
       <Pressable style={{ gap: 8 }}>
-        <View style={{ width: "100%", aspectRatio: 1 }}>
-          <CoverImage
-            libraryItemId={book.id}
-            coverUri={book.cover}
-            localCoverUri={localCoverUri}
-            variant="thumb"
-            showFavoriteIndicator={isFavorite}
-            showFinishedIndicator={showFinishedIndicator}
-            showDownloadedIndicator={isFullyDownloaded}
-            style={{
-              width: "100%",
-              aspectRatio: 1,
-              borderRadius: 16,
-              backgroundColor: themeColors.surface,
-              opacity: showOfflineUnavailable ? 0.55 : 1,
-            }}
-          />
-          {showOfflineUnavailable ? (
-            <View
+        <Link.AppleZoom>
+          <View style={{ width: "100%", aspectRatio: 1 }}>
+            <CoverImage
+              libraryItemId={book.id}
+              coverUri={book.cover}
+              localCoverUri={localCoverUri}
+              variant="thumb"
+              showFavoriteIndicator={isFavorite}
+              showFinishedIndicator={showFinishedIndicator}
+              showDownloadedIndicator={isFullyDownloaded}
               style={{
-                position: "absolute",
-                top: showFinishedIndicator ? STACKED_BADGE_TOP_OFFSET : 8,
-                right: 8,
-                borderRadius: 999,
-                borderCurve: "continuous",
-                borderWidth: 1,
-                borderColor: themeColors.border,
+                width: "100%",
+                aspectRatio: 1,
+                borderRadius: 16,
                 backgroundColor: themeColors.surface,
-                width: 24,
-                height: 24,
-                alignItems: "center",
-                justifyContent: "center",
+                opacity: showOfflineUnavailable ? 0.55 : 1,
               }}
-            >
-              <SymbolView name="wifi.slash" size={13} tintColor={themeColors.textMuted} />
-            </View>
-          ) : null}
-        </View>
+            />
+            {showOfflineUnavailable ? (
+              <View
+                style={{
+                  position: "absolute",
+                  top: showFinishedIndicator ? STACKED_BADGE_TOP_OFFSET : 8,
+                  right: 8,
+                  borderRadius: 999,
+                  borderCurve: "continuous",
+                  borderWidth: 1,
+                  borderColor: themeColors.border,
+                  backgroundColor: themeColors.surface,
+                  width: 24,
+                  height: 24,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <SymbolView name="wifi.slash" size={13} tintColor={themeColors.textMuted} />
+              </View>
+            ) : null}
+          </View>
+        </Link.AppleZoom>
         <View style={{ minHeight: 36 }}>
           <Text
             maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}

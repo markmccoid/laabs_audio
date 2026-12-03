@@ -1,5 +1,7 @@
 import { CoverImage } from "@/components/images/cover-image";
+import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import { useThemeColors } from "@/theme/use-app-theme";
+import { Link } from "expo-router";
 import type { ReactNode } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -34,6 +36,7 @@ const BookImage = ({
   const { width } = useWindowDimensions();
   const imageSize = Math.min(maxSize, width - 48);
   const resolvedProgressPercent = clamp(progressPercent, 0, 1);
+  const palette = useCoverPalette({ libraryItemId, coverUri: coverURL, localCoverUri });
 
   return (
     <View style={{ alignItems: "center" }}>
@@ -45,26 +48,32 @@ const BookImage = ({
           margin: -2,
         }}
       >
-        <CoverImage
-          libraryItemId={libraryItemId}
-          coverUri={coverURL}
-          localCoverUri={localCoverUri}
-          variant="full"
-          showFavoriteIndicator={showFavoriteIndicator}
-          showFinishedIndicator={showFinishedIndicator}
-          showDownloadedIndicator={showDownloadedIndicator}
-          style={{
-            width: imageSize,
-            height: imageSize,
-            borderRadius: 10,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: "black",
-            // borderColor: themeColors.border,
-            backgroundColor: themeColors.surface,
-          }}
-          contentFit="cover"
-          transition={250}
-        />
+        {/* Landing spot for the native zoom transition. It does nothing unless the
+            screen was opened from a Link.AppleZoom source (Home cover, mini player). */}
+        <Link.AppleZoomTarget>
+          <CoverImage
+            libraryItemId={libraryItemId}
+            coverUri={coverURL}
+            localCoverUri={localCoverUri}
+            variant="full"
+            showFavoriteIndicator={showFavoriteIndicator}
+            showFinishedIndicator={showFinishedIndicator}
+            showDownloadedIndicator={showDownloadedIndicator}
+            style={{
+              width: imageSize,
+              height: imageSize,
+              borderRadius: 10,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: "black",
+              // borderColor: themeColors.border,
+              // The cover's own dominant color while the full-size image loads, so
+              // the zoom lands on the right color instead of a grey square.
+              backgroundColor: palette?.dominant ?? themeColors.surface,
+            }}
+            contentFit="cover"
+            transition={250}
+          />
+        </Link.AppleZoomTarget>
 
         {leftAccessory ? (
           <View
