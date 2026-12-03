@@ -21,15 +21,12 @@ import {
   recordHomeShelfDisplay,
 } from "@/utils/dev-startup-tracing";
 import { markStartupPresentation } from "@/utils/startup-presentation";
-import { FlashList, type FlashListProps } from "@shopify/flash-list";
+import { FlashList } from "@shopify/flash-list";
 import { useQueryClient } from "@tanstack/react-query";
 import { Stack } from "expo-router";
-import { useHeaderHeight } from "expo-router/react-navigation";
-import type { ReactElement } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, RefreshControl, Text, View } from "react-native";
 import { runAfterInteractions } from "@/utils/run-after-interactions";
-import Animated, { useAnimatedScrollHandler, useSharedValue } from "react-native-reanimated";
 import { ImportAudioEmptyState } from "@/components/imported/imported-books-segment";
 import {
   AudioImportProgressOverlay,
@@ -49,14 +46,9 @@ type HomeShelvesListItem =
 // Change this value to test how much larger the first visible shelf's books are.
 const FIRST_SHELF_BOOK_SIZE_MULTIPLIER = 1.25;
 
-const AnimatedFlashList = Animated.createAnimatedComponent(FlashList) as unknown as <TItem>(
-  props: FlashListProps<TItem>,
-) => ReactElement;
-
 const HomeShelvesItemSeparator = () => <View style={{ height: 10 }} />;
 
 const HomeShelvesScreen = () => {
-  const headerHeight = useHeaderHeight();
   const themeColors = useThemeColors();
   const queryClient = useQueryClient();
   const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
@@ -132,7 +124,6 @@ const HomeShelvesScreen = () => {
     openAdd,
     openManage,
   } = useHomeSignInSwitcher();
-  const scrollY = useSharedValue(0);
   const didMarkHomeShelfDisplayRef = useRef(false);
   const didRecordHomeShelfDisplayRef = useRef(false);
   const renderStartedAtMs = useMemo(() => markStartup("home-shelves-screen-render-start"), []);
@@ -166,12 +157,6 @@ const HomeShelvesScreen = () => {
     () => `${homeScopeKey ?? "no-scope"}:${JSON.stringify(shelfOrder)}`,
     [homeScopeKey, shelfOrder],
   );
-
-  const scrollHandler = useAnimatedScrollHandler({
-    onScroll: (event) => {
-      scrollY.value = event.contentOffset.y;
-    },
-  });
 
   const handleRefresh = useCallback(async () => {
     if (isRefreshing) return;
@@ -356,7 +341,6 @@ const HomeShelvesScreen = () => {
           progressByBookId={progressByBookId}
           isOffline={isOnline === false}
           emptyMessage={shelf.emptyMessage}
-          headerHeight={headerHeight}
           shelfHref={{
             pathname: "/(tabs)/(home)/bookshelf/[shelfId]",
             params: { shelfId: shelf.id },
@@ -365,19 +349,16 @@ const HomeShelvesScreen = () => {
             shelf.kind === "derived" && shelf.id === "discover" ? refreshDiscover : undefined
           }
           renderCardMenus={shouldRenderCardMenus}
-          scrollY={scrollY}
           bookSizeMultiplier={item.isFirstShelf ? FIRST_SHELF_BOOK_SIZE_MULTIPLIER : 1}
         />
       );
     },
     [
       favoriteByBookId,
-      headerHeight,
       startImport,
       isOnline,
       progressByBookId,
       refreshDiscover,
-      scrollY,
       shouldRenderCardMenus,
       themeColors.border,
       themeColors.surface,
@@ -543,15 +524,13 @@ const HomeShelvesScreen = () => {
           ) : null}
         </View>
       ) : (
-        <AnimatedFlashList
+        <FlashList
           key={homeListOrderKey}
           contentInsetAdjustmentBehavior="automatic"
           data={homeListData}
           keyExtractor={(item) => item.id}
           getItemType={(item) => item.type}
           renderItem={renderHomeListItem}
-          onScroll={scrollHandler}
-          scrollEventThrottle={16}
           contentContainerStyle={{ paddingTop: 16, paddingBottom: 24 }}
           ItemSeparatorComponent={HomeShelvesItemSeparator}
           refreshControl={
