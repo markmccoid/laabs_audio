@@ -1,5 +1,6 @@
 import type { LibraryItemSummary } from "@/api/library-items-api";
 import type { UserBookProgress } from "@/api/me-api";
+import type { CoverMenuItem } from "@/components/Home/cover-menu-items";
 import { setImportedBookFinished } from "@/imported/imported-audiobook-library";
 import { usePlaybackStore } from "@/player";
 import { requestPlaybackToggleForIdentity } from "@/player/request-playback-toggle";
@@ -11,23 +12,18 @@ import {
 } from "@/hooks/use-shelf-membership-options";
 import { useDeviceBooksActions } from "@/store/device-books-store";
 import { useImportedBooksStore } from "@/store/imported-books-store";
-import { Button, Host, Menu } from "@expo/ui/swift-ui";
-import { buttonStyle, disabled, labelStyle } from "@expo/ui/swift-ui/modifiers";
 import { router } from "expo-router";
 import { Alert } from "react-native";
 import { confirmRemoveImportedAudiobook } from "./imported-audiobook-screen";
 
 /**
- * Shelf card menu for an Imported Audiobook. Only local actions: no bookshelves, favorites, or
- * sharing, which belong to Audiobookshelf.
+ * Home cover menu rows for an Imported Audiobook. Only local actions: no favorites or sharing,
+ * which belong to Audiobookshelf, and only Custom Shelves.
  */
-export const ImportedBookCardMenu = ({
-  book,
-  progress,
-}: {
-  book: LibraryItemSummary;
-  progress?: UserBookProgress;
-}) => {
+export const useImportedBookCoverMenuItems = (
+  book: LibraryItemSummary,
+  progress?: UserBookProgress,
+): CoverMenuItem[] => {
   const isAudioPresent = useImportedBooksStore((state) =>
     Boolean(state.importedBooksById[book.id]?.audioPresent),
   );
@@ -75,51 +71,50 @@ export const ImportedBookCardMenu = ({
     ]);
   };
 
-  return (
-    <Host matchContents>
-      <Menu
-        label="Book actions"
-        systemImage={isLoadedBook ? "waveform.low" : "ellipsis"}
-        modifiers={[buttonStyle("glass"), labelStyle("iconOnly")]}
-      >
-        <Button
-          modifiers={[disabled(!canToggle)]}
-          systemImage={isPlaying ? "pause.fill" : "play.fill"}
-          onPress={() => void togglePlayback()}
-          label={isPlaying ? "Pause" : "Play"}
-        />
-        {/* Custom Shelves belong to a signed-in library, so there are none in signed-out modes. */}
-        {customShelfOptions.length > 0 ? (
-          <Menu label="Bookshelves" systemImage="books.vertical">
-            {customShelfOptions.map((option) => (
-              <Button
-                key={option.shelfId}
-                modifiers={[disabled(!option.canMutate)]}
-                systemImage={option.isMember ? "checkmark.circle.fill" : "circle"}
-                onPress={() => toggleShelf(option.shelfId, option.isMember)}
-                label={option.title}
-              />
-            ))}
-          </Menu>
-        ) : null}
-        <Button
-          systemImage={isFinished ? "arrow.counterclockwise.circle" : "checkmark.circle"}
-          onPress={toggleFinished}
-          label={isFinished ? "Mark as Unread" : "Mark as Read"}
-        />
-        <Button
-          systemImage="pencil"
-          onPress={() =>
-            router.push({ pathname: "/imported-book-edit", params: { libraryItemId: book.id } })
-          }
-          label="Edit Details"
-        />
-        <Button
-          systemImage="trash"
-          onPress={() => confirmRemoveImportedAudiobook(book.id, book.title)}
-          label="Remove"
-        />
-      </Menu>
-    </Host>
-  );
+  return [
+    {
+      key: "playPause",
+      label: isPlaying ? "Pause" : "Play",
+      icon: isPlaying ? "pause.fill" : "play.fill",
+      disabled: !canToggle,
+      onPress: () => void togglePlayback(),
+    },
+    // Custom Shelves belong to a signed-in library, so there are none in signed-out modes.
+    ...(customShelfOptions.length > 0
+      ? [
+          {
+            key: "bookshelves",
+            label: "Bookshelves",
+            icon: "books.vertical",
+            submenu: customShelfOptions.map((option) => ({
+              key: option.shelfId,
+              label: option.title,
+              icon: option.isMember ? "checkmark.circle.fill" : "circle",
+              disabled: !option.canMutate,
+              onPress: () => toggleShelf(option.shelfId, option.isMember),
+            })),
+          } satisfies CoverMenuItem,
+        ]
+      : []),
+    {
+      key: "readUnread",
+      label: isFinished ? "Mark as Unread" : "Mark as Read",
+      icon: isFinished ? "arrow.counterclockwise.circle" : "checkmark.circle",
+      onPress: toggleFinished,
+    },
+    {
+      key: "edit",
+      label: "Edit Details",
+      icon: "pencil",
+      onPress: () =>
+        router.push({ pathname: "/imported-book-edit", params: { libraryItemId: book.id } }),
+    },
+    {
+      key: "remove",
+      label: "Remove",
+      icon: "trash",
+      destructive: true,
+      onPress: () => confirmRemoveImportedAudiobook(book.id, book.title),
+    },
+  ];
 };

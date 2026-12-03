@@ -8,7 +8,6 @@ import { Link } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef } from "react";
 import { Pressable, Text, View } from "react-native";
-import type { SharedValue } from "react-native-reanimated";
 import Animated, { FadeInRight, LinearTransition } from "react-native-reanimated";
 import { ShelfBookCard } from "./shelf-book-card";
 
@@ -20,11 +19,9 @@ type HomeShelfSectionProps = {
   progressByBookId: Record<string, UserBookProgress>;
   isOffline: boolean;
   emptyMessage: string;
-  headerHeight: number;
   shelfHref: Href;
   onRefresh?: () => void;
   renderCardMenus?: boolean;
-  scrollY: SharedValue<number>;
   bookSizeMultiplier?: number;
 };
 
@@ -44,11 +41,9 @@ export const HomeShelfSection = ({
   progressByBookId,
   isOffline,
   emptyMessage,
-  headerHeight,
   shelfHref,
   onRefresh,
   renderCardMenus = true,
-  scrollY,
   bookSizeMultiplier = 1,
 }: HomeShelfSectionProps) => {
   const themeColors = useThemeColors();
@@ -195,12 +190,10 @@ export const HomeShelfSection = ({
                 >
                   <ShelfBookCard
                     book={item}
-                    headerHeight={headerHeight}
                     isFavorite={Boolean(favoriteByBookId[item.id])}
                     isOffline={isOffline}
                     progress={progressByBookId[item.id]}
                     renderMenu={renderCardMenus}
-                    scrollY={scrollY}
                     sizeMultiplier={bookSizeMultiplier}
                   />
                 </Animated.View>
