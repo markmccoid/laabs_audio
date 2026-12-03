@@ -1,5 +1,6 @@
 import { CoverImage } from "@/components/images/cover-image";
 import { useThemeColors } from "@/theme/use-app-theme";
+import { Link } from "expo-router";
 import type { ReactNode } from "react";
 import { StyleSheet, View, useWindowDimensions } from "react-native";
 
@@ -45,26 +46,30 @@ const BookImage = ({
           margin: -2,
         }}
       >
-        <CoverImage
-          libraryItemId={libraryItemId}
-          coverUri={coverURL}
-          localCoverUri={localCoverUri}
-          variant="full"
-          showFavoriteIndicator={showFavoriteIndicator}
-          showFinishedIndicator={showFinishedIndicator}
-          showDownloadedIndicator={showDownloadedIndicator}
-          style={{
-            width: imageSize,
-            height: imageSize,
-            borderRadius: 10,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: "black",
-            // borderColor: themeColors.border,
-            backgroundColor: themeColors.surface,
-          }}
-          contentFit="cover"
-          transition={250}
-        />
+        {/* Landing spot for the native zoom transition. It does nothing unless the
+            screen was opened from a Link.AppleZoom source (Home cover, mini player). */}
+        <Link.AppleZoomTarget>
+          <CoverImage
+            libraryItemId={libraryItemId}
+            coverUri={coverURL}
+            localCoverUri={localCoverUri}
+            variant="full"
+            showFavoriteIndicator={showFavoriteIndicator}
+            showFinishedIndicator={showFinishedIndicator}
+            showDownloadedIndicator={showDownloadedIndicator}
+            style={{
+              width: imageSize,
+              height: imageSize,
+              borderRadius: 10,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: "black",
+              // borderColor: themeColors.border,
+              backgroundColor: themeColors.surface,
+            }}
+            contentFit="cover"
+            transition={250}
+          />
+        </Link.AppleZoomTarget>
 
         {leftAccessory ? (
           <View

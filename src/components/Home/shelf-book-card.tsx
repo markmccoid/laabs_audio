@@ -272,62 +272,64 @@ export const ShelfBookCard = ({
             }}
             asChild
           >
-            <Pressable
-              style={({ pressed }) => ({
-                width: coverSize,
-                height: coverSize,
-                opacity: pressed ? 0.96 : 1,
-              })}
-            >
-              <View
-                style={{
+            <Link.AppleZoom>
+              <Pressable
+                style={({ pressed }) => ({
                   width: coverSize,
                   height: coverSize,
-                  borderRadius: 8,
-                  borderWidth: StyleSheet.hairlineWidth,
-                  borderColor: themeColors.border,
-                  borderCurve: "continuous",
-                  overflow: "hidden",
-                }}
+                  opacity: pressed ? 0.96 : 1,
+                })}
               >
-                <CoverImage
-                  libraryItemId={book.id}
-                  coverUri={book.cover}
-                  localCoverUri={coverLocalUri}
-                  variant="thumb"
-                  showFavoriteIndicator={isFavorite}
-                  showFinishedIndicator={showFinishedIndicator}
-                  showDownloadedIndicator={isFullyDownloaded}
+                <View
                   style={{
                     width: coverSize,
                     height: coverSize,
                     borderRadius: 8,
-                    backgroundColor: themeColors.surface,
-                    opacity: showOfflineUnavailable ? 0.55 : 1,
-                  }}
-                />
-              </View>
-              {showOfflineUnavailable ? (
-                <View
-                  style={{
-                    position: "absolute",
-                    top: showFinishedIndicator ? STACKED_BADGE_TOP_OFFSET : 6,
-                    right: 6,
-                    borderRadius: 999,
-                    borderCurve: "continuous",
-                    borderWidth: 1,
+                    borderWidth: StyleSheet.hairlineWidth,
                     borderColor: themeColors.border,
-                    backgroundColor: themeColors.surface,
-                    width: 22,
-                    height: 22,
-                    alignItems: "center",
-                    justifyContent: "center",
+                    borderCurve: "continuous",
+                    overflow: "hidden",
                   }}
                 >
-                  <SymbolView name="wifi.slash" size={12} tintColor={themeColors.textMuted} />
+                  <CoverImage
+                    libraryItemId={book.id}
+                    coverUri={book.cover}
+                    localCoverUri={coverLocalUri}
+                    variant="thumb"
+                    showFavoriteIndicator={isFavorite}
+                    showFinishedIndicator={showFinishedIndicator}
+                    showDownloadedIndicator={isFullyDownloaded}
+                    style={{
+                      width: coverSize,
+                      height: coverSize,
+                      borderRadius: 8,
+                      backgroundColor: themeColors.surface,
+                      opacity: showOfflineUnavailable ? 0.55 : 1,
+                    }}
+                  />
                 </View>
-              ) : null}
-            </Pressable>
+                {showOfflineUnavailable ? (
+                  <View
+                    style={{
+                      position: "absolute",
+                      top: showFinishedIndicator ? STACKED_BADGE_TOP_OFFSET : 6,
+                      right: 6,
+                      borderRadius: 999,
+                      borderCurve: "continuous",
+                      borderWidth: 1,
+                      borderColor: themeColors.border,
+                      backgroundColor: themeColors.surface,
+                      width: 22,
+                      height: 22,
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    <SymbolView name="wifi.slash" size={12} tintColor={themeColors.textMuted} />
+                  </View>
+                ) : null}
+              </Pressable>
+            </Link.AppleZoom>
           </Link>
           {renderMenu ? (
             <CardMenuOverlay

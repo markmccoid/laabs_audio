@@ -6,7 +6,7 @@ import { clampPlaybackRateToRange, useSettingsStore } from "@/store/settings-sto
 import { useThemeColors } from "@/theme/use-app-theme";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
-import { router } from "expo-router";
+import { Link, router } from "expo-router";
 import { NativeTabs } from "expo-router/unstable-native-tabs";
 import { SymbolView } from "expo-symbols";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -50,10 +50,6 @@ export function MiniPlayerBottomAccessory({
     (rate) => rate >= playbackRateRangeMin && rate <= playbackRateRangeMax,
   );
 
-  const handleOpenMainPlayer = () => {
-    router.push("/main-player");
-  };
-
   // Tapping the cover opens a native menu (long-press was dropped because it raced
   // the tap-to-open).
   const bookDetailsActions: MenuAction[] =
@@ -91,61 +87,73 @@ export function MiniPlayerBottomAccessory({
     }
   };
 
+  // The whole pill is the Link's tap target and the zoom source, so the player grows
+  // out of (and shrinks back into) the full accessory. The cover menu and play button
+  // keep their own taps: the play button is a deeper Pressable, and the menu wrapper
+  // claims the JS responder so a tap there opens only the native menu.
   return (
-    <View
-      className="flex-row items-center h-full justify-between border-hairline border-gray-400 rounded-full bg-transparent"
-      style={[styles.accessory, isInline ? styles.inlineAccessory : styles.regularAccessory]}
-    >
-      <MenuView
-        title={title ?? undefined}
-        actions={menuActions}
-        onPressAction={handleMenuAction}
-        style={[styles.coverMenu, styles.fixedControl]}
-      >
-        <CoverImage
-          libraryItemId={libraryItemId ?? undefined}
-          coverUri={coverUri}
-          localCoverUri={localCoverUri}
-          variant="thumb"
-          style={{
-            width: 35,
-            height: 35,
-            borderRadius: 8,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: themeColors.border,
-          }}
-        />
-      </MenuView>
+    <Link href="/main-player" push asChild>
+      <Link.AppleZoom>
+        <Pressable
+          accessible={false}
+          className="flex-row items-center h-full justify-between border-hairline border-gray-400 rounded-full bg-transparent"
+          // Flattened: expo-router's Slot (Link asChild / Link.AppleZoom) rejects style arrays.
+          style={StyleSheet.flatten([
+            styles.accessory,
+            isInline ? styles.inlineAccessory : styles.regularAccessory,
+          ])}
+        >
+          <View onStartShouldSetResponder={() => true} style={styles.fixedControl}>
+            <MenuView
+              title={title ?? undefined}
+              actions={menuActions}
+              onPressAction={handleMenuAction}
+              style={[styles.coverMenu, styles.fixedControl]}
+            >
+              <CoverImage
+                libraryItemId={libraryItemId ?? undefined}
+                coverUri={coverUri}
+                localCoverUri={localCoverUri}
+                variant="thumb"
+                style={{
+                  width: 35,
+                  height: 35,
+                  borderRadius: 8,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: themeColors.border,
+                }}
+              />
+            </MenuView>
+          </View>
 
-      <Pressable
-        onPress={handleOpenMainPlayer}
-        className="flex-row items-center h-full"
-        style={styles.metadataButton}
-      >
-        <View className="flex-col justify-center flex-1 items-start h-full">
-          <Text
-            maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-            numberOfLines={1}
-            style={{ fontSize: 12, color: themeColors.text }}
+          <View
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={`Open player, ${title ?? "Starting audiobook"}`}
+            onAccessibilityTap={() => router.push("/main-player")}
+            className="flex-col justify-center items-start h-full"
+            style={styles.metadataButton}
           >
-            {title ?? "Starting audiobook"}
-          </Text>
-          <Text
-            maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-            numberOfLines={1}
-            style={{ fontSize: 10, color: themeColors.textMuted }}
-          >
-            {`by ${author ?? ""}`}
-          </Text>
-        </View>
-      </Pressable>
+            <Text
+              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+              numberOfLines={1}
+              style={{ fontSize: 12, color: themeColors.text }}
+            >
+              {title ?? "Starting audiobook"}
+            </Text>
+            <Text
+              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+              numberOfLines={1}
+              style={{ fontSize: 10, color: themeColors.textMuted }}
+            >
+              {`by ${author ?? ""}`}
+            </Text>
+          </View>
 
-      <PlayPauseButton
-        controls={controls}
-        themeColors={themeColors}
-        onToggle={onToggle}
-      />
-    </View>
+          <PlayPauseButton controls={controls} themeColors={themeColors} onToggle={onToggle} />
+        </Pressable>
+      </Link.AppleZoom>
+    </Link>
   );
 }
 
@@ -155,11 +163,7 @@ type PlayPauseButtonProps = {
   onToggle: () => Promise<void>;
 };
 
-function PlayPauseButton({
-  controls,
-  themeColors,
-  onToggle,
-}: PlayPauseButtonProps) {
+function PlayPauseButton({ controls, themeColors, onToggle }: PlayPauseButtonProps) {
   return (
     <Pressable
       onPress={onToggle}
@@ -170,7 +174,10 @@ function PlayPauseButton({
       hitSlop={10}
       style={[styles.fixedControl, { opacity: controls.canToggle ? 1 : 0.45 }]}
     >
-      <SymbolView name={controls.action === "pause" ? "pause.fill" : "play.fill"} tintColor={themeColors.accent} />
+      <SymbolView
+        name={controls.action === "pause" ? "pause.fill" : "play.fill"}
+        tintColor={themeColors.accent}
+      />
     </Pressable>
   );
 }

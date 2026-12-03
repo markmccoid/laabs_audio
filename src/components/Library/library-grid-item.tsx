@@ -37,23 +37,25 @@ export const LibraryGridItem = ({ libraryItem, isFavorite = false, isFinished = 
           opacity: pressed ? 0.86 : 1,
         })}
       >
-        <CoverImage
-          libraryItemId={libraryItem.id}
-          coverUri={libraryItem.cover}
-          localCoverUri={localCoverUri}
-          variant="thumb"
-          showFavoriteIndicator={isFavorite}
-          showFinishedIndicator={isFinished}
-          showDownloadedIndicator={isDownloaded}
-          style={{
-            width: "100%",
-            aspectRatio: 1,
-            borderRadius: 12,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: themeColors.accent,
-            backgroundColor: themeColors.bg,
-          }}
-        />
+        <Link.AppleZoom>
+          <CoverImage
+            libraryItemId={libraryItem.id}
+            coverUri={libraryItem.cover}
+            localCoverUri={localCoverUri}
+            variant="thumb"
+            showFavoriteIndicator={isFavorite}
+            showFinishedIndicator={isFinished}
+            showDownloadedIndicator={isDownloaded}
+            style={{
+              width: "100%",
+              aspectRatio: 1,
+              borderRadius: 12,
+              borderWidth: StyleSheet.hairlineWidth,
+              borderColor: themeColors.accent,
+              backgroundColor: themeColors.bg,
+            }}
+          />
+        </Link.AppleZoom>
         <Text
           maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
           numberOfLines={1}

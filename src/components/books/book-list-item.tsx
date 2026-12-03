@@ -21,6 +21,7 @@ import { formatSeconds } from "@/utils/formatUtils";
 import type { Href } from "expo-router";
 import { Link } from "expo-router";
 import { SymbolView } from "expo-symbols";
+import { Fragment } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 const STACKED_BADGE_TOP_OFFSET = 34;
@@ -85,6 +86,9 @@ export const BookListItem = ({
   const hasSeries = showSeries && resolvedSeriesName.length > 0;
   const narratorName = book.narratedBy?.trim();
   const hasNarrator = Boolean(narratorName);
+  // Rows that navigate by href zoom the detail screen out of their cover; onPress-only
+  // rows (sheets) have no Link to host a zoom source.
+  const CoverZoom = href ? Link.AppleZoom : Fragment;
   const content = (
     <Pressable
       onPress={onPress}
@@ -115,50 +119,52 @@ export const BookListItem = ({
           borderColor: themeColors.accent,
         }}
       >
-        <View style={{ width: 100, height: 100 }}>
-          <CoverImage
-            libraryItemId={book.id}
-            coverUri={book.cover}
-            localCoverUri={localCoverUri}
-            variant="thumb"
-            showFavoriteIndicator={isFavorite}
-            showFinishedIndicator={isFinished}
-            showDownloadedIndicator={isFullyDownloaded}
-            style={{
-              width: 100,
-              height: 100,
-              borderRadius: 15,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: themeColors.accent,
-              backgroundColor: themeColors.bg,
-              opacity: showOfflineUnavailable ? 0.55 : 1,
-            }}
-          />
-          {showOfflineUnavailable ? (
-            <View
+        <CoverZoom>
+          <View style={{ width: 100, height: 100 }}>
+            <CoverImage
+              libraryItemId={book.id}
+              coverUri={book.cover}
+              localCoverUri={localCoverUri}
+              variant="thumb"
+              showFavoriteIndicator={isFavorite}
+              showFinishedIndicator={isFinished}
+              showDownloadedIndicator={isFullyDownloaded}
               style={{
-                position: "absolute",
-                top: isFinished ? STACKED_BADGE_TOP_OFFSET : 6,
-                right: 6,
-                borderRadius: 999,
-                borderCurve: "continuous",
-                borderWidth: 1,
-                borderColor: themeColors.border,
-                backgroundColor: themeColors.surface,
-                width: 22,
-                height: 22,
-                alignItems: "center",
-                justifyContent: "center",
+                width: 100,
+                height: 100,
+                borderRadius: 15,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: themeColors.accent,
+                backgroundColor: themeColors.bg,
+                opacity: showOfflineUnavailable ? 0.55 : 1,
               }}
-            >
-              <SymbolView
-                name="wifi.slash"
-                size={12}
-                tintColor={themeColors.textMuted}
-              />
-            </View>
-          ) : null}
-        </View>
+            />
+            {showOfflineUnavailable ? (
+              <View
+                style={{
+                  position: "absolute",
+                  top: isFinished ? STACKED_BADGE_TOP_OFFSET : 6,
+                  right: 6,
+                  borderRadius: 999,
+                  borderCurve: "continuous",
+                  borderWidth: 1,
+                  borderColor: themeColors.border,
+                  backgroundColor: themeColors.surface,
+                  width: 22,
+                  height: 22,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <SymbolView
+                  name="wifi.slash"
+                  size={12}
+                  tintColor={themeColors.textMuted}
+                />
+              </View>
+            ) : null}
+          </View>
+        </CoverZoom>
         <View
           style={{
             flex: 1,
