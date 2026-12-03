@@ -17,13 +17,14 @@ import {
   useSettingsStore,
 } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
+import { markStartupPresentation } from "@/utils/startup-presentation";
 import type { Library } from "@/types/absTypes";
 import { FlashList, type FlashListProps } from "@shopify/flash-list";
 import { useQueryClient } from "@tanstack/react-query";
 import { Stack } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import type { ReactElement } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, RefreshControl, Text, View } from "react-native";
 import Animated, {
   useAnimatedScrollHandler,
@@ -272,8 +273,27 @@ export const PodcastHomeShelvesScreen = () => {
     accessMode === "downloadedOnly" ||
     accessMode === "downloadedSessionOnly";
 
+  // Podcast Home is a startup surface too: without this mark, startup warmup, the Assistant
+  // Action Runtime and Active Playback Restore never run on a Podcast-library cold start.
+  const [hasPodcastHomeLaidOut, setHasPodcastHomeLaidOut] = useState(false);
+  const handlePodcastHomeLayout = useCallback(() => {
+    setHasPodcastHomeLaidOut(true);
+  }, []);
+  useEffect(() => {
+    if (!hasPodcastHomeLaidOut || !hasHomeScope) return;
+    // Idempotent: only the first startup surface to present wins.
+    markStartupPresentation("podcast-home-layout", {
+      activeLibraryId,
+      accessMode,
+      shelfCount: visibleShelves.length,
+    });
+  }, [accessMode, activeLibraryId, hasHomeScope, hasPodcastHomeLaidOut, visibleShelves.length]);
+
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    <View
+      style={{ flex: 1, backgroundColor: themeColors.bg }}
+      onLayout={handlePodcastHomeLayout}
+    >
       {storedUsername ? (
         <Stack.Toolbar placement="left">
           <Stack.Toolbar.Menu tintColor={activeColor}>

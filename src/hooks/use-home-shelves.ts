@@ -24,6 +24,7 @@ import {
 import { toDownloadedBookSummary } from "../store/downloaded-book-helpers";
 import { mergeContinueListening } from "../imported/imported-audiobook-presentation";
 import { useImportedBookListData } from "../imported/use-imported-books";
+import { useIsHomeShelfFetchWindowExpanded } from "./home-shelf-fetch-window";
 import { useHomeShelfScopeKey } from "./use-home-shelf-scope-key";
 import { useLocalDownloadProgress } from "./use-local-download-progress";
 import { markSwitchGate } from "../utils/switch-trace";
@@ -97,6 +98,9 @@ const EMPTY_ORDER: string[] = [];
 const EMPTY_SHELF_SETTINGS_BY_ID: Record<string, HomeShelfSettings> = {};
 const PERSIST_META = { persist: true } as const;
 const HOME_SQLITE_SHELF_FETCH_LIMIT = 250;
+// Cold-start window: enough rows to paint the visible shelves (with headroom for rows that
+// Continue Listening merging drops). Expands to HOME_SQLITE_SHELF_FETCH_LIMIT after first paint.
+const HOME_SQLITE_STARTUP_SHELF_FETCH_LIMIT = 30;
 const DISCOVER_REFRESH_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const msToSeconds = (value: number) => Math.max(0, Math.floor(value / 1000));
 
@@ -269,28 +273,40 @@ export const useHomeShelves = () => {
       storedDiscoverShelf,
     ],
   );
-  const homeProjectionParams = useMemo(
-    () => ({
+  const isShelfFetchWindowExpanded = useIsHomeShelfFetchWindowExpanded();
+  const homeProjectionParams = useMemo(() => {
+    const continueListeningItemCount =
+      shelfSettingsById.continueListening?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT;
+    const recentlyAddedItemCount =
+      shelfSettingsById.recentlyAdded?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT;
+    const windowLimit = isShelfFetchWindowExpanded
+      ? HOME_SQLITE_SHELF_FETCH_LIMIT
+      : HOME_SQLITE_STARTUP_SHELF_FETCH_LIMIT;
+    return {
       catalogItemIds: catalogItemIdsToResolve,
       continueListeningLimit: Math.max(
-        HOME_SQLITE_SHELF_FETCH_LIMIT,
-        shelfSettingsById.continueListening?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
+        windowLimit,
+        isShelfFetchWindowExpanded ? continueListeningItemCount : continueListeningItemCount * 2,
       ),
-      recentlyAddedLimit: Math.max(
-        HOME_SQLITE_SHELF_FETCH_LIMIT,
-        shelfSettingsById.recentlyAdded?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
-      ),
-    }),
-    [
-      catalogItemIdsToResolve,
-      shelfSettingsById.continueListening?.homeItemCount,
-      shelfSettingsById.recentlyAdded?.homeItemCount,
-    ],
-  );
+      recentlyAddedLimit: Math.max(windowLimit, recentlyAddedItemCount),
+    };
+  }, [
+    catalogItemIdsToResolve,
+    isShelfFetchWindowExpanded,
+    shelfSettingsById.continueListening?.homeItemCount,
+    shelfSettingsById.recentlyAdded?.homeItemCount,
+  ]);
 
   const readinessQuery = useQuery({
     queryKey: queryKeys.sqliteLibraryReadiness(activeLibraryUserKey, activeLibraryId),
-    queryFn: () => sqliteSearchRepository.getReadiness(),
+    queryFn: async () => {
+      const startedAtMs = markStartup("home readiness query start");
+      const result = await sqliteSearchRepository.getReadiness();
+      logStartupDuration("home readiness query", startedAtMs, {
+        hasCatalogRows: result.hasCatalogRows,
+      });
+      return result;
+    },
     enabled:
       authStatus === "authenticated" &&
       activeLibraryExperience === "book" &&
@@ -312,7 +328,15 @@ export const useHomeShelves = () => {
       activeLibraryId,
       homeProjectionParams,
     ),
-    queryFn: () => sqliteHomeRepository.getHomeProjection(homeProjectionParams),
+    queryFn: async () => {
+      const startedAtMs = markStartup("home projection query start");
+      const result = await sqliteHomeRepository.getHomeProjection(homeProjectionParams);
+      logStartupDuration("home projection query", startedAtMs, {
+        continueListeningLimit: homeProjectionParams.continueListeningLimit,
+        recentlyAddedLimit: homeProjectionParams.recentlyAddedLimit,
+      });
+      return result;
+    },
     enabled:
       authStatus === "authenticated" &&
       activeLibraryExperience === "book" &&

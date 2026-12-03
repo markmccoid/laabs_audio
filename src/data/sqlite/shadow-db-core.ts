@@ -677,144 +677,40 @@ CREATE INDEX IF NOT EXISTS idx_alignment_units_resource
   ON alignment_units(library_item_id, resource_index, unit_index);
 `;
 
-export const initializeShadowDatabaseInternal = async () => {
-  if (shadowSqliteRuntimeState.schemaInitPromise) {
-    return shadowSqliteRuntimeState.schemaInitPromise;
-  }
+// Additive column migrations. Each runs once per schema fingerprint change and is expected to
+// fail harmlessly ("duplicate column") on databases that already have the column.
+const COLUMN_MIGRATIONS = [
+  `ALTER TABLE touched_episodes ADD COLUMN media_progress_id TEXT;`,
+  `ALTER TABLE library_refresh_runs ADD COLUMN elapsed_ms INTEGER;`,
+  `ALTER TABLE library_refresh_runs ADD COLUMN network_elapsed_ms INTEGER;`,
+  `ALTER TABLE library_refresh_runs ADD COLUMN write_elapsed_ms INTEGER;`,
+  `ALTER TABLE library_refresh_runs ADD COLUMN finalize_elapsed_ms INTEGER;`,
+  `ALTER TABLE libraries ADD COLUMN last_collections_refresh_at INTEGER;`,
+  `ALTER TABLE libraries ADD COLUMN last_series_refresh_at INTEGER;`,
+  `ALTER TABLE libraries ADD COLUMN last_podcast_series_index_refresh_at INTEGER;`,
+  // Schema v7: intra-file transcription resume watermark. Track-relative ms,
+  // so it maps straight onto the native `startSeconds`. `0` on every existing
+  // row is correct — an upgraded in-progress transcript restarts its pending
+  // track from the beginning, which is the pre-v7 behaviour.
+  `ALTER TABLE book_transcript_tracks ADD COLUMN transcribed_through_ms INTEGER NOT NULL DEFAULT 0;`,
+  // Schema v8: shipped Book Transcript ingest. New columns are nullable (or
+  // defaulted) so the local SpeechAnalyzer writer can keep omitting them.
+  `ALTER TABLE book_transcripts ADD COLUMN transcript_id TEXT;`,
+  `ALTER TABLE book_transcripts ADD COLUMN tracks_fingerprint TEXT;`,
+  `ALTER TABLE book_transcripts ADD COLUMN asr_json TEXT;`,
+  `ALTER TABLE book_transcripts ADD COLUMN origin TEXT NOT NULL DEFAULT 'local';`,
+  `ALTER TABLE book_transcript_tracks ADD COLUMN filename TEXT;`,
+  `ALTER TABLE book_transcript_segments ADD COLUMN segment_index INTEGER;`,
+  `ALTER TABLE book_transcript_segments ADD COLUMN suspect_reason TEXT;`,
+  `ALTER TABLE book_transcript_segments ADD COLUMN track_index INTEGER;`,
+  `ALTER TABLE book_transcript_segments ADD COLUMN track_start_ms INTEGER;`,
+  `ALTER TABLE book_transcript_segments ADD COLUMN track_end_ms INTEGER;`,
+] as const;
 
-  shadowSqliteRuntimeState.schemaInitPromise = (async () => {
-    const db = await getDb();
-    const timestamp = Date.now();
+const PENDING_PROGRESS_DURATION_MIGRATION =
+  `ALTER TABLE pending_progress_sync_intents ADD COLUMN duration REAL NOT NULL DEFAULT 0;`;
 
-    await db.execAsync(createSchemaSql);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE touched_episodes ADD COLUMN media_progress_id TEXT;
-  `,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE library_refresh_runs ADD COLUMN elapsed_ms INTEGER;
-  `,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE library_refresh_runs ADD COLUMN network_elapsed_ms INTEGER;
-  `,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE library_refresh_runs ADD COLUMN write_elapsed_ms INTEGER;
-  `,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE library_refresh_runs ADD COLUMN finalize_elapsed_ms INTEGER;
-  `,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE libraries ADD COLUMN last_collections_refresh_at INTEGER;
-  `,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE libraries ADD COLUMN last_series_refresh_at INTEGER;
-  `,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `
-    ALTER TABLE libraries ADD COLUMN last_podcast_series_index_refresh_at INTEGER;
-  `,
-      )
-      .catch(() => undefined);
-    // Schema v7: intra-file transcription resume watermark. Track-relative ms,
-    // so it maps straight onto the native `startSeconds`. `0` on every existing
-    // row is correct — an upgraded in-progress transcript restarts its pending
-    // track from the beginning, which is the pre-v7 behaviour.
-    await db
-      .execAsync(
-        `
-    ALTER TABLE book_transcript_tracks ADD COLUMN transcribed_through_ms INTEGER NOT NULL DEFAULT 0;
-  `,
-      )
-      .catch(() => undefined);
-    // Schema v8: shipped Book Transcript ingest. New columns are nullable (or
-    // defaulted) so the local SpeechAnalyzer writer can keep omitting them.
-    await db
-      .execAsync(`ALTER TABLE book_transcripts ADD COLUMN transcript_id TEXT;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcripts ADD COLUMN tracks_fingerprint TEXT;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcripts ADD COLUMN asr_json TEXT;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(
-        `ALTER TABLE book_transcripts ADD COLUMN origin TEXT NOT NULL DEFAULT 'local';`,
-      )
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcript_tracks ADD COLUMN filename TEXT;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcript_segments ADD COLUMN segment_index INTEGER;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcript_segments ADD COLUMN suspect_reason TEXT;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcript_segments ADD COLUMN track_index INTEGER;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcript_segments ADD COLUMN track_start_ms INTEGER;`)
-      .catch(() => undefined);
-    await db
-      .execAsync(`ALTER TABLE book_transcript_segments ADD COLUMN track_end_ms INTEGER;`)
-      .catch(() => undefined);
-    // Schema v9: older cached audiobook Libraries predate media_type. The
-    // library_catalog_items table is audiobook-only, so its owning Libraries
-    // can be backfilled without misclassifying Podcast Libraries.
-    await db.execAsync(`
-      UPDATE libraries
-      SET media_type = 'book', updated_at = ${timestamp}
-      WHERE TRIM(COALESCE(media_type, '')) = ''
-        AND EXISTS (
-          SELECT 1
-          FROM library_catalog_items item
-          WHERE item.user_id = libraries.user_id
-            AND item.library_id = libraries.library_id
-        );
-    `);
-    if (!shadowSqliteRuntimeState.didEnsureEffectiveProgressView) {
-      await db
-        .execAsync(
-          `
-      ALTER TABLE pending_progress_sync_intents ADD COLUMN duration REAL NOT NULL DEFAULT 0;
-    `,
-        )
-        .catch(() => undefined);
-      // Create the view in a transaction with proper error handling for concurrent calls
-      try {
-        await runInTransaction(db, async () => {
-          await db.execAsync(`DROP VIEW IF EXISTS effective_progress;`);
-          await db.execAsync(`
+const EFFECTIVE_PROGRESS_VIEW_SQL = `
           CREATE VIEW effective_progress AS
           SELECT
             item.user_id,
@@ -878,37 +774,138 @@ export const initializeShadowDatabaseInternal = async () => {
             AND progress.library_item_id = item.library_item_id
           WHERE pending.library_item_id IS NOT NULL
             OR progress.library_item_id IS NOT NULL;
-        `);
-        });
+        `;
+
+// 32-bit FNV-1a. Not cryptographic: it only needs to change whenever any schema text changes.
+const fnv1a = (input: string) => {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < input.length; index += 1) {
+    hash ^= input.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16);
+};
+
+let schemaFingerprint: string | null = null;
+
+/**
+ * Identifies the exact schema this build installs. Any edit to the CREATE statements, column
+ * migrations, or the effective_progress view changes it, so the full init re-runs on the next
+ * launch even if SCHEMA_VERSION was not bumped.
+ */
+export const getShadowSchemaFingerprint = () => {
+  schemaFingerprint ??= `${SCHEMA_VERSION}:${fnv1a(
+    [
+      createSchemaSql,
+      ...COLUMN_MIGRATIONS,
+      PENDING_PROGRESS_DURATION_MIGRATION,
+      EFFECTIVE_PROGRESS_VIEW_SQL,
+    ].join("\n--\n"),
+  )}`;
+  return schemaFingerprint;
+};
+
+const SCHEMA_FINGERPRINT_KEY = "schema_fingerprint";
+
+const readStoredSchemaFingerprint = async (db: Db) => {
+  try {
+    const row = await db.getFirstAsync<{ value: string | null }>(
+      `SELECT value FROM app_metadata WHERE key = ?`,
+      [SCHEMA_FINGERPRINT_KEY],
+    );
+    return row?.value ?? null;
+  } catch {
+    // Fresh install (no app_metadata yet) or an unreadable row: run the full init.
+    return null;
+  }
+};
+
+// Schema v9: older cached audiobook Libraries predate media_type. The
+// library_catalog_items table is audiobook-only, so its owning Libraries
+// can be backfilled without misclassifying Podcast Libraries. Idempotent and
+// cheap, so it still runs on every launch.
+const backfillLibraryMediaType = (db: Db, timestamp: number) =>
+  db.execAsync(`
+      UPDATE libraries
+      SET media_type = 'book', updated_at = ${timestamp}
+      WHERE TRIM(COALESCE(media_type, '')) = ''
+        AND EXISTS (
+          SELECT 1
+          FROM library_catalog_items item
+          WHERE item.user_id = libraries.user_id
+            AND item.library_id = libraries.library_id
+        );
+    `);
+
+const runFullSchemaInit = async (db: Db, timestamp: number) => {
+  await db.execAsync(createSchemaSql);
+  for (const migration of COLUMN_MIGRATIONS) {
+    await db.execAsync(migration).catch(() => undefined);
+  }
+  await backfillLibraryMediaType(db, timestamp);
+  if (!shadowSqliteRuntimeState.didEnsureEffectiveProgressView) {
+    await db.execAsync(PENDING_PROGRESS_DURATION_MIGRATION).catch(() => undefined);
+    // Create the view in a transaction with proper error handling for concurrent calls
+    try {
+      await runInTransaction(db, async () => {
+        await db.execAsync(`DROP VIEW IF EXISTS effective_progress;`);
+        await db.execAsync(EFFECTIVE_PROGRESS_VIEW_SQL);
+      });
+      shadowSqliteRuntimeState.didEnsureEffectiveProgressView = true;
+    } catch (error) {
+      // If view creation fails due to concurrent creation, mark as done anyway
+      // The view should exist now from one of the concurrent calls
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("already exists")) {
         shadowSqliteRuntimeState.didEnsureEffectiveProgressView = true;
-      } catch (error) {
-        // If view creation fails due to concurrent creation, mark as done anyway
-        // The view should exist now from one of the concurrent calls
-        const message = error instanceof Error ? error.message : String(error);
-        if (message.includes("already exists")) {
-          shadowSqliteRuntimeState.didEnsureEffectiveProgressView = true;
-        } else {
-          throw error;
-        }
+      } else {
+        throw error;
       }
     }
-    await db.runAsync(
-      `INSERT OR REPLACE INTO app_metadata (key, value, updated_at) VALUES (?, ?, ?)`,
-      ["schema_version", String(SCHEMA_VERSION), timestamp],
-    );
+  }
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_metadata (key, value, updated_at) VALUES (?, ?, ?)`,
+    ["schema_version", String(SCHEMA_VERSION), timestamp],
+  );
 
-    try {
-      await db.getAllAsync(
-        "SELECT rowid FROM library_catalog_fts WHERE library_catalog_fts MATCH ?",
-        ["laabs"],
-      );
-    } catch (error) {
-      throw new Error(
-        `SQLite FTS5 is unavailable for the shadow database: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
+  try {
+    await db.getAllAsync(
+      "SELECT rowid FROM library_catalog_fts WHERE library_catalog_fts MATCH ?",
+      ["laabs"],
+    );
+  } catch (error) {
+    throw new Error(
+      `SQLite FTS5 is unavailable for the shadow database: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+
+  // Written last: only a fully successful init lets later launches take the fast path.
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_metadata (key, value, updated_at) VALUES (?, ?, ?)`,
+    [SCHEMA_FINGERPRINT_KEY, getShadowSchemaFingerprint(), timestamp],
+  );
+};
+
+export const initializeShadowDatabaseInternal = async () => {
+  if (shadowSqliteRuntimeState.schemaInitPromise) {
+    return shadowSqliteRuntimeState.schemaInitPromise;
+  }
+
+  shadowSqliteRuntimeState.schemaInitPromise = (async () => {
+    const db = await getDb();
+    const timestamp = Date.now();
+
+    // Fast path: this exact schema was already fully installed by an earlier launch, so skip the
+    // DDL, the throwing column migrations, the view rebuild and the FTS5 probe.
+    if ((await readStoredSchemaFingerprint(db)) === getShadowSchemaFingerprint()) {
+      await backfillLibraryMediaType(db, timestamp);
+      shadowSqliteRuntimeState.didEnsureEffectiveProgressView = true;
+      return;
     }
+
+    await runFullSchemaInit(db, timestamp);
   })().catch((error) => {
     shadowSqliteRuntimeState.schemaInitPromise = null;
     shadowSqliteRuntimeState.didEnsureEffectiveProgressView = false;

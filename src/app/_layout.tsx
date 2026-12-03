@@ -23,6 +23,7 @@ import { isLocalOnlyAccessMode } from "../auth/local-only-access-mode";
 import { CarPlayShelfPublisher } from "../carplay/carplay-shelf-publisher";
 import { useAuthBootstrap } from "../auth/use-auth-bootstrap";
 import { isImportedAudiobookId } from "../imported/imported-audiobook-identity";
+import { deviceBooksStore } from "../store/device-books-store";
 import { prepareImportedAudiobooks } from "../imported/imported-audiobook-library";
 import { PlaybackLoadingToastCoordinator } from "../player/playback-loading-toast-coordinator";
 import { ActiveDownloadToastCoordinator } from "../components/bookComponents/active-download-toast-coordinator";
@@ -67,8 +68,10 @@ import {
   useThemeColors,
 } from "../theme/use-app-theme";
 import { logStartupDuration, logStartupEvent, markStartup } from "../utils/dev-startup-tracing";
+import { initializeShadowDatabaseInternal } from "../data/sqlite/shadow-db-core";
 import {
   getStartupPresentationState,
+  runAfterStartupPresentation,
   subscribeStartupPresentation,
 } from "../utils/startup-presentation";
 import { startAssistantCatalogNativeSync } from "../assistant/assistant-surface-lifecycle";
@@ -148,6 +151,24 @@ const sheetScreenOptions = (
   contentStyle: { backgroundColor },
   ...overrides,
 });
+
+// Cheap synchronous check (no queue building): does this book have audio on the device?
+const hasLocalAudioForStartupRestore = (libraryItemId: string) => {
+  if (isImportedAudiobookId(libraryItemId)) return true;
+  const { downloadedDetailsById, downloadedBookData } = deviceBooksStore.getState();
+  return Boolean(
+    downloadedDetailsById[libraryItemId] &&
+      downloadedBookData[libraryItemId]?.audioTracks?.length,
+  );
+};
+
+// Cold start: open the shadow SQLite database and check its schema while auth and the query
+// cache hydrate, instead of when Home's first readiness query runs after mount. The init promise
+// is cached and resets itself on failure, so Home's own call joins this one or retries it.
+const shadowDbWarmStartedAtMs = markStartup("shadow db warm start");
+void initializeShadowDatabaseInternal()
+  .then(() => logStartupDuration("shadow db open + schema check", shadowDbWarmStartedAtMs))
+  .catch(() => undefined);
 
 export default function RootLayout() {
   useApplyAccentThemeOverrides();
@@ -282,7 +303,10 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    configureRevenueCat();
+    // Purchases are configured lazily on first use too, so this only warms the SDK; keep it
+    // off the pre-paint path.
+    const task = runAfterStartupPresentation(() => configureRevenueCat());
+    return () => task.cancel();
   }, []);
 
   useEffect(() => {
@@ -347,7 +371,10 @@ export default function RootLayout() {
       isMounted = false;
       clearTimeout(unresolvedUrlTimer);
     };
-  }, [renderReady, status]);
+    // Run once per launch. Re-reading the cold-start URL on auth transitions would resurrect a
+    // deep link that was already handed off (and cleared) to the router.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     // Once the router has entered tabs, the startup deep link has been handed off.
@@ -507,12 +534,17 @@ export default function RootLayout() {
     // calling it here is the explicit, idempotent wiring so the subscription
     // exists even before any transcription UI mounts.
     initializeTranscribeAfterDownloadWatcher();
-    void prepareImportedAudiobooks().catch((error) => {
-      if (__DEV__) console.warn("[imported-audiobooks] prepare-failed", error);
+    // Imported-library housekeeping (backup exclusion, abandoned-folder cleanup, audio presence
+    // checks) touches the filesystem per track, so it runs after first paint.
+    const prepareImportedTask = runAfterStartupPresentation(() => {
+      void prepareImportedAudiobooks().catch((error) => {
+        if (__DEV__) console.warn("[imported-audiobooks] prepare-failed", error);
+      });
     });
     // The widget coordinator starts at bundle load (src/widgets/widget-runtime-init.ts)
     // so it also runs when a widget tap launches the app without a window.
     return () => {
+      prepareImportedTask.cancel();
       stopAssistantRuntimeContext();
       stopAssistantCatalogSync();
     };
@@ -584,7 +616,7 @@ export default function RootLayout() {
       libraryItemId: restoreLibraryItemId,
       episodeId: restoreEpisodeId,
     });
-    const interactionTask = runAfterInteractions(() => {
+    const runRestore = () => {
       const restorePromise = restoreEpisodeId
         ? playerService.loadEpisode(restoreLibraryItemId, restoreEpisodeId, {
             autoPlay: false,
@@ -599,8 +631,18 @@ export default function RootLayout() {
       void restorePromise
         .then(() => logStartupEvent("startup restore complete"))
         .catch(() => logStartupEvent("startup restore failed"));
-    });
+    };
 
+    // A book with local audio (downloaded or imported) loads without network, so restore it as
+    // soon as every ownership gate above has passed instead of waiting for the JS thread to idle.
+    // Streamed books and podcast episodes keep the idle deferral.
+    if (!restoreEpisodeId && hasLocalAudioForStartupRestore(restoreLibraryItemId)) {
+      logStartupEvent("startup restore immediate", { libraryItemId: restoreLibraryItemId });
+      runRestore();
+      return;
+    }
+
+    const interactionTask = runAfterInteractions(runRestore);
     return () => interactionTask.cancel();
   }, [accessMode, assistantRuntimeSettled, startupBookLinkId, warmupEligible]);
 

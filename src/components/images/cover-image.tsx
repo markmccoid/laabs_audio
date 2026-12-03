@@ -7,7 +7,7 @@ import { ImportedCoverBadge } from "@/components/imported/imported-badge";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import { Image, type ImageProps } from "expo-image";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 type CoverImageVariant = "thumb" | "full";
@@ -123,7 +123,15 @@ export const useCoverImageSource = ({
     return getPreferredMode(useTokenWithCoverImages, hasTokenedRemote);
   });
 
+  // The useState initializer already resolved the mount-time mode; only re-resolve when the
+  // inputs change afterwards. Skipping the mount pass avoids a per-card rAF + state update on
+  // every cover in the initial Home render.
+  const didResolveInitialModeRef = useRef(false);
   useEffect(() => {
+    if (!didResolveInitialModeRef.current) {
+      didResolveInitialModeRef.current = true;
+      return;
+    }
     const nextMode = (() => {
       if (candidates.localUri) {
         return "local";

@@ -134,6 +134,7 @@ const HomeShelvesScreen = () => {
   } = useHomeSignInSwitcher();
   const scrollY = useSharedValue(0);
   const didMarkHomeShelfDisplayRef = useRef(false);
+  const didRecordHomeShelfDisplayRef = useRef(false);
   const renderStartedAtMs = useMemo(() => markStartup("home-shelves-screen-render-start"), []);
   const homeListData = useMemo<HomeShelvesListItem[]>(() => {
     // Imported-Only Mode with nothing imported yet: offer Audio Import instead of empty shelves.
@@ -231,23 +232,46 @@ const HomeShelvesScreen = () => {
     };
   }, [hasHomeScope, shouldRenderCardMenus]);
 
+  const [hasHomeLaidOut, setHasHomeLaidOut] = useState(false);
+
   const handleHomeLayout = useCallback(() => {
     if (didMarkHomeShelfDisplayRef.current) return;
     if (!hasHomeScope) return;
 
     didMarkHomeShelfDisplayRef.current = true;
-    logStartupDuration("home shelves render to layout", renderStartedAtMs, {
-      accessMode,
+    setHasHomeLaidOut(true);
+    // First layout (even while the catalog spinner is showing) still releases startup warmup
+    // and Active Playback Restore, exactly as before; only the Home Shelf Display metric below
+    // waits for real shelf content.
+    markStartupPresentation("home-layout", {
       activeLibraryId,
+      accessMode,
       catalogCount,
       progressCount,
       shelfCount: visibleShelves.length,
       visibleBookCount,
+      isCatalogLoading,
     });
+  }, [
+    accessMode,
+    activeLibraryId,
+    catalogCount,
+    hasHomeScope,
+    isCatalogLoading,
+    progressCount,
+    visibleBookCount,
+    visibleShelves.length,
+  ]);
+
+  useEffect(() => {
+    if (!hasHomeLaidOut || isCatalogLoading) return;
+    if (didRecordHomeShelfDisplayRef.current) return;
+    didRecordHomeShelfDisplayRef.current = true;
+
     const shelfCount = visibleShelves.length;
-    markStartupPresentation("home-layout", {
-      activeLibraryId,
+    logStartupDuration("home shelves render to layout", renderStartedAtMs, {
       accessMode,
+      activeLibraryId,
       catalogCount,
       progressCount,
       shelfCount,
@@ -268,7 +292,8 @@ const HomeShelvesScreen = () => {
     activeLibraryId,
     activeLibraryUserKey,
     catalogCount,
-    hasHomeScope,
+    hasHomeLaidOut,
+    isCatalogLoading,
     isOnline,
     progressCount,
     renderStartedAtMs,
