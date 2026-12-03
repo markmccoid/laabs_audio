@@ -196,14 +196,16 @@ struct CoverMeshGradient: View {
     ]
   }
 
-  /// Spreads the palette (most prominent first) over the 9 mesh points: the
-  /// strongest color across the top, accents in the middle, depth at the bottom.
+  /// Lays the palette (most prominent first) out top-to-bottom, matching the
+  /// detail page: primary across the top, secondary through the middle with the
+  /// accent as a centre glow, depth across the bottom. Each row is one color so
+  /// the gradient reads vertical; the drifting points only bend the bands.
   private static func meshColors(_ palette: [Color]) -> [Color] {
     let c = (0..<4).map { palette[min($0, palette.count - 1)] }
     return [
-      c[0], c[0], c[1],
-      c[1], c[2], c[0],
-      c[3], c[1], c[3],
+      c[0], c[0], c[0],
+      c[1], c[2], c[1],
+      c[3], c[3], c[3],
     ]
   }
 

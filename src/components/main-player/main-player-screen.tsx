@@ -11,7 +11,7 @@ import { useThemeColors } from "@/theme/use-app-theme";
 import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
-import { Link, router } from "expo-router";
+import { Link, Stack, router, useRoute } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
 import {
@@ -33,7 +33,28 @@ import MainPlayerActionsBar, {
 } from "./main-player-actions-bar";
 import MainPlayerAmbientControl from "./main-player-ambient-control";
 
+// expo-router marks a screen pushed from a Link.AppleZoom source with this param.
+const ZOOM_SOURCE_PARAM = "__internal_expo_router_zoom_transition_source_id";
+
+// When the player zoomed out of the mini player, UIKit's zoom transition owns the
+// interactive swipe-down (it follows the finger and shrinks back into the pill).
+// The route's `gestureDirection: "vertical"` would also add react-native-screens'
+// full-screen pan with a custom slide animation; that pan competes for the same
+// touches and, when it wins, closes the player without tracking the finger.
+// Dropping the vertical override here leaves the zoom gesture as the only one.
+// Opens without a zoom source (Play on a detail page, deep links) keep the
+// slide-up animation and its swipe from the layout options.
+const ZOOM_PRESENTED_OPTIONS = {
+  gestureDirection: "horizontal",
+  fullScreenGestureEnabled: false,
+  animationMatchesGesture: false,
+} as const;
+
 const MainPlayerScreen = () => {
+  const route = useRoute();
+  const openedWithZoom = Boolean(
+    (route.params as Record<string, unknown> | undefined)?.[ZOOM_SOURCE_PARAM],
+  );
   const themeColors = useThemeColors();
   const { theme } = useUniwind();
   const colorScheme = useColorScheme();
@@ -131,6 +152,7 @@ const MainPlayerScreen = () => {
   );
   return (
     <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+      {openedWithZoom ? <Stack.Screen options={ZOOM_PRESENTED_OPTIONS} /> : null}
       {showBlurredCoverBackground ? (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <Image
