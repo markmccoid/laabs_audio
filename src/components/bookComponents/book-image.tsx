@@ -1,4 +1,5 @@
 import { CoverImage } from "@/components/images/cover-image";
+import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { Link } from "expo-router";
 import type { ReactNode } from "react";
@@ -35,6 +36,7 @@ const BookImage = ({
   const { width } = useWindowDimensions();
   const imageSize = Math.min(maxSize, width - 48);
   const resolvedProgressPercent = clamp(progressPercent, 0, 1);
+  const palette = useCoverPalette({ libraryItemId, coverUri: coverURL, localCoverUri });
 
   return (
     <View style={{ alignItems: "center" }}>
@@ -64,7 +66,9 @@ const BookImage = ({
               borderWidth: StyleSheet.hairlineWidth,
               borderColor: "black",
               // borderColor: themeColors.border,
-              backgroundColor: themeColors.surface,
+              // The cover's own dominant color while the full-size image loads, so
+              // the zoom lands on the right color instead of a grey square.
+              backgroundColor: palette?.dominant ?? themeColors.surface,
             }}
             contentFit="cover"
             transition={250}

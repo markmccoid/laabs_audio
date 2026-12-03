@@ -17,6 +17,7 @@ import { deriveProgressFillColor } from "@/theme/accent-color";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { Link } from "expo-router";
+import { prefetchCoverPalette } from "@/cover-palette/cover-palette-store";
 import { SymbolView } from "expo-symbols";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -274,6 +275,13 @@ export const ShelfBookCard = ({
           >
             <Link.AppleZoom>
               <Pressable
+                onPressIn={() =>
+                  prefetchCoverPalette({
+                    libraryItemId: book.id,
+                    coverUri: book.cover,
+                    localCoverUri: coverLocalUri,
+                  })
+                }
                 style={({ pressed }) => ({
                   width: coverSize,
                   height: coverSize,

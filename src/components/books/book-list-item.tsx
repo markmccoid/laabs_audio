@@ -20,6 +20,7 @@ import { useEbookAccentColor, useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
 import type { Href } from "expo-router";
 import { Link } from "expo-router";
+import { prefetchCoverPalette } from "@/cover-palette/cover-palette-store";
 import { SymbolView } from "expo-symbols";
 import { Fragment } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -92,6 +93,13 @@ export const BookListItem = ({
   const content = (
     <Pressable
       onPress={onPress}
+      onPressIn={() =>
+        prefetchCoverPalette({
+          libraryItemId: book.id,
+          coverUri: book.cover,
+          localCoverUri,
+        })
+      }
       disabled={!onPress && !href}
       accessibilityRole={onPress || href ? "button" : undefined}
       accessibilityState={isCurrentAudiobook ? { selected: true } : undefined}

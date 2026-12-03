@@ -1,6 +1,8 @@
 import { getPlaybackErrorPresentation } from "@/player/playback-error-presentation";
 import { useCoverImageSource } from "@/components/images/cover-image";
 import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
+import { CoverPaletteBackground } from "@/cover-palette/cover-palette-background";
+import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import { useGetItemDetails } from "@/hooks/abs-data-hooks";
 import { usePlayerDisplayMedia, useSleepTimerActions, useSleepTimerStatus, usePlaybackStore } from "@/player";
 import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/device-books-store";
@@ -11,7 +13,7 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Link, router } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -81,6 +83,16 @@ const MainPlayerScreen = () => {
     variant: "full",
   });
   const backgroundSource = currentLibraryItemId ? backgroundImage.source : DEFAULT_BOOK_COVER;
+  const isPlaying = usePlaybackStore((state) => state.playbackState === "playing");
+  const coverPalette = useCoverPalette({
+    libraryItemId: currentLibraryItemId,
+    coverUri: coverURL,
+    localCoverUri,
+  });
+  // Same fallback rule as the book detail screen: the blurred cover stays until a
+  // palette exists, and underneath if the palette arrives after the player opened.
+  const [paletteReadyOnMount] = useState(() => coverPalette != null);
+  const showBlurredCoverBackground = !coverPalette || !paletteReadyOnMount;
   const chapters = playerDisplayMedia.isEpisodePlayback
     ? []
     : (bookData?.media?.chapters ?? []);
@@ -119,27 +131,36 @@ const MainPlayerScreen = () => {
   );
   return (
     <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Image
-          source={backgroundSource}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={300}
-        />
-        <BlurView
-          tint={isDarkTheme ? "dark" : "light"}
-          intensity={100}
-          experimentalBlurMethod="dimezisBlurView"
-          style={StyleSheet.absoluteFill}
-        />
-        <LinearGradient
-          colors={gradientColors}
-          locations={[0, 0.5, 1]}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
+      {showBlurredCoverBackground ? (
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+          <Image
+            source={backgroundSource}
+            style={StyleSheet.absoluteFill}
+            contentFit="cover"
+            transition={300}
+          />
+          <BlurView
+            tint={isDarkTheme ? "dark" : "light"}
+            intensity={100}
+            experimentalBlurMethod="dimezisBlurView"
+            style={StyleSheet.absoluteFill}
+          />
+          <LinearGradient
+            colors={gradientColors}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0.5, y: 0 }}
+            end={{ x: 0.5, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </View>
+      ) : null}
+      {/* Drifts only while audio plays; the native view also pauses off-screen. */}
+      <CoverPaletteBackground
+        palette={coverPalette}
+        baseColor={themeColors.bg}
+        variant="mesh"
+        animated={isPlaying}
+      />
       <View
         style={{
           flex: 1,
