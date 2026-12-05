@@ -1,4 +1,5 @@
 import { getAuthorizedAccessToken } from "@/api/auth-fetch";
+import type { JournalSidecarDocument, JournalSidecarWrite } from "./journal-format";
 import type { BookmarkSidecarDocument, BookmarkSidecarWrite } from "./sidecar-format";
 
 /** LAABS Companion HTTP API v1 (BookmarkSidecarImplementationPlan.md §2). */
@@ -9,6 +10,8 @@ export type CompanionHealth = {
   service: string;
   apiVersion: number;
   schemaVersions?: number[];
+  /** Present when the Companion serves Journal Sidecars. */
+  journalSchemaVersions?: number[];
 };
 
 export class CompanionRequestError extends Error {
@@ -20,6 +23,17 @@ export class CompanionRequestError extends Error {
     this.name = "CompanionRequestError";
   }
 }
+
+/** The Companion's `{ error: "<code>" }` from a failed request's body, when it has one. */
+export const companionErrorCode = (error: unknown): string | null => {
+  if (!(error instanceof CompanionRequestError)) return null;
+  try {
+    const parsed = JSON.parse(error.message) as { error?: unknown };
+    return typeof parsed?.error === "string" ? parsed.error : null;
+  } catch {
+    return null;
+  }
+};
 
 export const normalizeCompanionUrl = (url: string) => url.trim().replace(/\/+$/, "");
 
@@ -109,5 +123,39 @@ export const companionClient = {
       },
     );
     return readJson<BookmarkSidecarDocument>(response);
+  },
+
+  /**
+   * Null when this user has no Journal Sidecar for the item yet. A Companion
+   * without journal support answers 404 `not_found`, which throws.
+   */
+  async getJournal(baseUrl: string, libraryItemId: string): Promise<JournalSidecarDocument | null> {
+    const response = await authorizedFetch(
+      `${normalizeCompanionUrl(baseUrl)}/v1/items/${encodeURIComponent(libraryItemId)}/journal`,
+      { headers: { Accept: "application/json" } },
+    );
+    if (response.status === 404) {
+      const body = await response.text().catch(() => "");
+      if (body.includes('"no_journal"')) return null;
+      throw new CompanionRequestError(body || "Request failed (404)", 404);
+    }
+    return readJson<JournalSidecarDocument>(response);
+  },
+
+  /** Merges `body` into the stored journal and returns the stored document. */
+  async putJournal(
+    baseUrl: string,
+    libraryItemId: string,
+    body: JournalSidecarWrite,
+  ): Promise<JournalSidecarDocument> {
+    const response = await authorizedFetch(
+      `${normalizeCompanionUrl(baseUrl)}/v1/items/${encodeURIComponent(libraryItemId)}/journal`,
+      {
+        method: "PUT",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
+    return readJson<JournalSidecarDocument>(response);
   },
 };
