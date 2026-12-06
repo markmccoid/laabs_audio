@@ -4614,7 +4614,7 @@ class PlayerService {
       // playing while `playbackStore.positionMs` stands still. Naming which
       // guard swallowed the tick is the difference between a diagnosis and a
       // guess (Read-Along's frozen-highlight bug).
-      console.log(`[Status] swallowed by temporary playback engine=${status.positionMs}`);
+      if (__DEV__) console.log(`[Status] swallowed by temporary playback engine=${status.positionMs}`);
       return;
     }
     if (!ownsStatus()) return;
@@ -4625,13 +4625,15 @@ class PlayerService {
 
     let trackPositionMs = Math.max(0, status.positionMs);
     let positionMs = currentTrack.startOffsetMs + trackPositionMs;
-    console.log(
-      `[Status] engine=${Math.round(status.positionMs)} track=${state.currentTrackIndex} offset=${
-        currentTrack.startOffsetMs
-      } book=${Math.round(positionMs)} storeWas=${Math.round(
-        state.positionMs,
-      )} enginePlaying=${status.isPlaying} storeState=${state.playbackState}`,
-    );
+    if (__DEV__) {
+      console.log(
+        `[Status] engine=${Math.round(status.positionMs)} track=${state.currentTrackIndex} offset=${
+          currentTrack.startOffsetMs
+        } book=${Math.round(positionMs)} storeWas=${Math.round(
+          state.positionMs,
+        )} enginePlaying=${status.isPlaying} storeState=${state.playbackState}`,
+      );
+    }
     const displayedPositionRecord = state.libraryItemId
       ? displayedListeningPositionStore.getState().byLibraryItemId[state.libraryItemId]
       : undefined;
@@ -4647,7 +4649,7 @@ class PlayerService {
       positionMs = state.positionMs;
     }
     if (await this.shouldIgnorePostPreviewStatus(status, positionMs)) {
-      console.log(`[Status] swallowed by post-preview guard book=${positionMs}`);
+      if (__DEV__) console.log(`[Status] swallowed by post-preview guard book=${positionMs}`);
       return;
     }
     // Both preview guards can await native work. Recheck ownership and sample
