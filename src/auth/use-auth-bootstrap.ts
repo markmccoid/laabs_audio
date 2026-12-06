@@ -20,6 +20,7 @@ import {
   flushBookmarkSidecars,
   startBookmarkSidecarSync,
 } from "../bookmark-sidecar/sidecar-sync";
+import { flushJournalSidecars } from "../bookmark-sidecar/journal-sync";
 import { replayPendingPodcastPlaylistOperations } from "../podcast/podcast-playlist-sync";
 
 export const useAuthBootstrap = () => {
@@ -126,6 +127,7 @@ export const useAuthBootstrap = () => {
       await syncPendingBookmarks().catch(() => undefined);
       await syncPendingPlaylistOps().catch(() => undefined);
       await flushBookmarkSidecars().catch(() => undefined);
+      await flushJournalSidecars().catch(() => undefined);
       if (
         activeLibraryMediaType?.trim().toLowerCase() === "podcast" &&
         activeLibraryUserKey &&

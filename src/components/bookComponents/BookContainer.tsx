@@ -53,6 +53,7 @@ import BookKeyDetails from "./book-key-details";
 import { BookQuickActions } from "./book-quick-actions";
 import { hasEbookAvailable } from "./ebook-files";
 import BookRateSetter from "./book-rate-setter";
+import BookRating from "./book-rating";
 import { hasTranscriptLibraryFile } from "./transcript-files";
 import { useBookProgressDisplay } from "./use-book-progress-display";
 
@@ -304,6 +305,10 @@ const BookContainer = ({ libraryItemId }: Props) => {
       series,
       tags,
     ],
+  );
+  const journalItemInfo = useMemo(
+    () => ({ title: bookData?.title ?? null, author, asin: bookData?.asin ?? metadata?.asin ?? null }),
+    [author, bookData?.asin, bookData?.title, metadata?.asin],
   );
   const menuProgress = libraryItemId ? progressByBookId[libraryItemId] : undefined;
   const {
@@ -641,6 +646,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
                     isLocalOnly
                       ? undefined
                       : (narratorName) => openFilterResultsSheet("narrator", narratorName)
+                  }
+                  footer={
+                    isLocalOnly ? null : (
+                      <BookRating libraryItemId={libraryItemId} item={journalItemInfo} />
+                    )
                   }
                 />
               </View>

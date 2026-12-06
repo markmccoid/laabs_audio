@@ -423,8 +423,16 @@ _Avoid_: Sidecar API, bookmark server, companion container
 A hidden file in an audiobook's or Podcast's Audiobookshelf item folder, its name starting with a dot, that holds one Audiobookshelf User Identity's Local Bookmark Records for that item. Audiobookshelf ignores it, and it travels with the item folder.
 _Avoid_: Extended bookmarks, bookmark file, sidecar JSON
 
+**Journal Sidecar**:
+A hidden file beside the Bookmark Sidecar in an audiobook's Audiobookshelf item folder that holds one Audiobookshelf User Identity's thoughts about the book as a whole, such as their Book Rating. It is kept apart from the Bookmark Sidecar because it describes the book, not positions in its audio.
+_Avoid_: Extras file, book notes file
+
+**Book Rating**:
+A user's own score for an audiobook, from one to five whole stars, kept in their Journal Sidecar. A cleared Book Rating is recorded as cleared rather than removed, so a stale device cannot bring it back.
+_Avoid_: Stars, score, review
+
 **Sidecar Adoption**:
-A LAABS Companion taking over a Bookmark Sidecar written for an earlier Audiobookshelf User Identity with the same username, after the Audiobookshelf Server's users were recreated.
+A LAABS Companion taking over a Bookmark Sidecar or Journal Sidecar written for an earlier Audiobookshelf User Identity with the same username, after the Audiobookshelf Server's users were recreated.
 _Avoid_: Migration, re-keying
 
 **Audio Fingerprint**:
