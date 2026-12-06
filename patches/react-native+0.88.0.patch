@@ -18,3 +18,17 @@ index 883b4ba..3024d3e 100644
      }
      for (UIWindow *window in windows) {
        NSString *recursiveDescription = [window valueForKey:@"recursiveDescription"];
+diff --git a/node_modules/react-native/package.json b/node_modules/react-native/package.json
+index 5bd2b7e..517afb0 100644
+--- a/node_modules/react-native/package.json
++++ b/node_modules/react-native/package.json
+@@ -206,9 +206,6 @@
+             "PlatformConstants": {
+               "unstableRequiresMainQueueSetup": true
+             },
+-            "SampleTurboModule": {
+-              "unstableRequiresMainQueueSetup": true
+-            },
+             "StatusBarManager": {
+               "unstableRequiresMainQueueSetup": true
+             }
