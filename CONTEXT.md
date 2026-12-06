@@ -355,6 +355,22 @@ _Avoid_: Playback cursor, episode cursor
 The playable position shown by player and browsing surfaces while LAABS Audio is resolving, starting, or playing an audiobook or Episode.
 _Avoid_: Slider position, UI progress, playback cursor
 
+**Chapter Scrubber**:
+The main player's drag control for moving the Listening Position within the current chapter of an audiobook or Episode.
+_Avoid_: Time slider, progress bar, seek bar
+
+**Scrub Position**:
+The tentative chapter position shown while the user is dragging the Chapter Scrubber, before anything has been sought.
+_Avoid_: Draft position, slider value
+
+**Scrub Commit**:
+The moment the user lets go of the Chapter Scrubber and the Scrub Position becomes the new Listening Position.
+_Avoid_: Sliding complete, release seek
+
+**Fine Scrubbing**:
+Slowing the Chapter Scrubber's response to finger movement in steps by dragging away from the track, so a precise Scrub Position can be reached in a long chapter.
+_Avoid_: Precision mode, slow scrub
+
 **Skip Burst**:
 A group of repeated skip interval commands that the user intends as one accumulated Listening Position change.
 _Avoid_: Multiple seeks, skip spam

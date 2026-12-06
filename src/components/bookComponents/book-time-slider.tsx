@@ -1,8 +1,9 @@
 import { normalizeUserProgressByLibraryItemId } from "@/api/me-api";
 import { useGetUserServerState } from "@/hooks/abs-data-hooks";
-import SliderWithBubble from "@/components/sliders/slider-with-bubble";
+import Scrubber from "@/components/sliders/scrubber";
 import { playerService, usePlaybackStore } from "@/player";
 import { useDisplayedListeningPositionRecord } from "@/progress/displayed-listening-position";
+import { useSettingsStore } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
 import type { Chapter } from "@/types/absTypes";
 import { formatSeconds } from "@/utils/formatUtils";
@@ -10,6 +11,11 @@ import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
 
 type Props = {
   libraryItemId?: string;
@@ -17,7 +23,8 @@ type Props = {
   chapters?: Chapter[];
 };
 
-const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(Math.max(value, min), max);
 const secondsToMs = (value: number) => Math.max(0, Math.round(value * 1000));
 
 type ChapterWindow = {
@@ -27,7 +34,10 @@ type ChapterWindow = {
   endMs: number;
 };
 
-const findChapterForPosition = (chapterWindows: ChapterWindow[], positionMs: number) => {
+const findChapterForPosition = (
+  chapterWindows: ChapterWindow[],
+  positionMs: number,
+) => {
   if (!chapterWindows.length) return null;
   const found = chapterWindows.find(
     (chapter) => positionMs >= chapter.startMs && positionMs < chapter.endMs,
@@ -37,14 +47,21 @@ const findChapterForPosition = (chapterWindows: ChapterWindow[], positionMs: num
   return chapterWindows[chapterWindows.length - 1];
 };
 
-const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }: Props) => {
+const BookTimeSlider = ({
+  libraryItemId,
+  fallbackDurationMs = 0,
+  chapters = [],
+}: Props) => {
   const { data: userServerState } = useGetUserServerState();
   const themeColors = useThemeColors();
   const currentLibraryItemId = usePlaybackStore((state) => state.libraryItemId);
   const durationMs = usePlaybackStore((state) => state.durationMs);
   const queueLength = usePlaybackStore((state) => state.queue.length);
   const chapterIndex = usePlaybackStore((state) => state.chapterIndex);
-  const displayedListeningPosition = useDisplayedListeningPositionRecord(libraryItemId, "player");
+  const displayedListeningPosition = useDisplayedListeningPositionRecord(
+    libraryItemId,
+    "player",
+  );
 
   const localProgressMs = useMemo(() => {
     if (!libraryItemId) return 0;
@@ -53,16 +70,30 @@ const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }
         | (typeof userServerState & {
             progressByBookId?: Record<
               string,
-              { libraryItemId?: string; mediaItemId?: string; currentTime: number; lastUpdate?: number }
+              {
+                libraryItemId?: string;
+                mediaItemId?: string;
+                currentTime: number;
+                lastUpdate?: number;
+              }
             >;
           })
         | undefined,
     );
-    const currentTimeSeconds = progressByBookId[libraryItemId]?.currentTime ?? 0;
+    const currentTimeSeconds =
+      progressByBookId[libraryItemId]?.currentTime ?? 0;
     return secondsToMs(currentTimeSeconds);
   }, [libraryItemId, userServerState]);
   const [isSliding, setIsSliding] = useState(false);
   const [draftChapterPositionMs, setDraftChapterPositionMs] = useState(0);
+  const [scrubStartMs, setScrubStartMs] = useState(0);
+  const scrubActiveProgress = useSharedValue(0);
+  const seekBackwardSeconds = useSettingsStore(
+    (state) => state.seekBackwardSeconds,
+  );
+  const seekForwardSeconds = useSettingsStore(
+    (state) => state.seekForwardSeconds,
+  );
 
   const fallbackChapterWindows = useMemo<ChapterWindow[]>(
     () =>
@@ -77,12 +108,23 @@ const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }
     [chapters],
   );
 
-  const isViewedBookActive = Boolean(libraryItemId) && currentLibraryItemId === libraryItemId;
+  const isViewedBookActive =
+    Boolean(libraryItemId) && currentLibraryItemId === libraryItemId;
   const isViewedBookLoaded = isViewedBookActive && queueLength > 0;
   const resolvedBookDurationMs = isViewedBookActive
-    ? Math.max(durationMs, fallbackDurationMs, displayedListeningPosition?.durationMs ?? 0, 0)
-    : Math.max(fallbackDurationMs, displayedListeningPosition?.durationMs ?? 0, 0);
-  const sourceBookPositionMs = displayedListeningPosition?.positionMs ?? localProgressMs;
+    ? Math.max(
+        durationMs,
+        fallbackDurationMs,
+        displayedListeningPosition?.durationMs ?? 0,
+        0,
+      )
+    : Math.max(
+        fallbackDurationMs,
+        displayedListeningPosition?.durationMs ?? 0,
+        0,
+      );
+  const sourceBookPositionMs =
+    displayedListeningPosition?.positionMs ?? localProgressMs;
   const resolvedBookPositionMs =
     resolvedBookDurationMs > 0
       ? clamp(sourceBookPositionMs, 0, resolvedBookDurationMs)
@@ -92,10 +134,16 @@ const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }
 
   const activeChapterWindow = useMemo(() => {
     if (isViewedBookActive && isViewedBookLoaded && chapterIndex.length) {
-      const byPosition = findChapterForPosition(chapterIndex, displayedBookPositionMs);
+      const byPosition = findChapterForPosition(
+        chapterIndex,
+        displayedBookPositionMs,
+      );
       if (byPosition) return byPosition;
     }
-    return findChapterForPosition(fallbackChapterWindows, displayedBookPositionMs);
+    return findChapterForPosition(
+      fallbackChapterWindows,
+      displayedBookPositionMs,
+    );
   }, [
     isViewedBookActive,
     isViewedBookLoaded,
@@ -114,35 +162,83 @@ const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }
       ? clamp(displayedBookPositionMs - chapterStartMs, 0, chapterDurationMs)
       : Math.max(0, displayedBookPositionMs - chapterStartMs);
 
-  const sliderValue = isSliding ? draftChapterPositionMs : resolvedChapterPositionMs;
+  const sliderValue = isSliding
+    ? draftChapterPositionMs
+    : resolvedChapterPositionMs;
   const canSeek = isViewedBookLoaded && resolvedBookDurationMs > 0;
   const chapterDisplayHours = chapterDurationMs >= 60 * 60 * 1000;
   const bookDisplayHours = resolvedBookDurationMs >= 60 * 60 * 1000;
 
   const chapterElapsedLabel = useMemo(
     () =>
-      formatSeconds(Math.floor(sliderValue / 1000), "compact", chapterDisplayHours, true) ??
-      "00:00",
+      formatSeconds(
+        Math.floor(sliderValue / 1000),
+        "compact",
+        chapterDisplayHours,
+        true,
+      ) ?? "00:00",
     [sliderValue, chapterDisplayHours],
   );
   const chapterEndLabel = useMemo(
     () =>
-      formatSeconds(Math.floor(chapterDurationMs / 1000), "compact", chapterDisplayHours, true) ??
-      "00:00",
+      formatSeconds(
+        Math.floor(chapterDurationMs / 1000),
+        "compact",
+        chapterDisplayHours,
+        true,
+      ) ?? "00:00",
     [chapterDurationMs, chapterDisplayHours],
   );
+  const scrubDeltaLabel = useMemo(() => {
+    const deltaSeconds = Math.round((sliderValue - scrubStartMs) / 1000);
+    const formatted =
+      formatSeconds(
+        Math.abs(deltaSeconds),
+        "compact",
+        chapterDisplayHours,
+        true,
+      ) ?? "00:00";
+    return `${deltaSeconds < 0 ? "−" : "+"}${formatted}`;
+  }, [sliderValue, scrubStartMs, chapterDisplayHours]);
   const bookPositionLabel = useMemo(
     () =>
-      formatSeconds(Math.floor(displayedBookPositionMs / 1000), "compact", bookDisplayHours, true) ??
-      "00:00",
+      formatSeconds(
+        Math.floor(displayedBookPositionMs / 1000),
+        "compact",
+        bookDisplayHours,
+        true,
+      ) ?? "00:00",
     [displayedBookPositionMs, bookDisplayHours],
   );
   const bookDurationLabel = useMemo(
     () =>
-      formatSeconds(Math.floor(resolvedBookDurationMs / 1000), "compact", bookDisplayHours, true) ??
-      "00:00",
+      formatSeconds(
+        Math.floor(resolvedBookDurationMs / 1000),
+        "compact",
+        bookDisplayHours,
+        true,
+      ) ?? "00:00",
     [resolvedBookDurationMs, bookDisplayHours],
   );
+  const commitChapterPosition = (chapterPositionMs: number) => {
+    if (!canSeek) return;
+    const nextBookPositionMs = chapterStartMs + chapterPositionMs;
+    const boundedBookPositionMs =
+      resolvedBookDurationMs > 0
+        ? clamp(nextBookPositionMs, 0, resolvedBookDurationMs)
+        : Math.max(0, nextBookPositionMs);
+    void playerService.seekTo(boundedBookPositionMs);
+  };
+
+  const scrubLabelStyle = useAnimatedStyle(() => ({
+    color: interpolateColor(
+      scrubActiveProgress.value,
+      [0, 1],
+      [themeColors.textMuted, themeColors.text],
+    ),
+    transform: [{ scale: 1 + 0.12 * scrubActiveProgress.value }],
+  }));
+
   const handleOpenChapterViewer = () => {
     if (!libraryItemId) return;
     router.push({
@@ -155,6 +251,8 @@ const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }
     <View
       style={{
         width: "100%",
+        // Keep the scrub bubble above the controls below when it follows the finger down.
+        zIndex: 10,
         borderRadius: 20,
         borderCurve: "continuous",
         backgroundColor: themeColors.surface,
@@ -166,32 +264,35 @@ const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }
         boxShadow: "0 10px 20px rgba(15, 23, 42, 0.08)",
       }}
     >
-      <SliderWithBubble
-        bubbleLabel={chapterElapsedLabel}
-        bubbleMinWidth={92}
+      <Scrubber
         value={sliderValue}
-        minimumValue={0}
         maximumValue={chapterDurationMs > 0 ? chapterDurationMs : 1}
         disabled={!canSeek}
-        minimumTrackTintColor={canSeek ? themeColors.accent : themeColors.textMuted}
-        maximumTrackTintColor={themeColors.border}
-        thumbTintColor={canSeek ? themeColors.accent : themeColors.textMuted}
-        onSlidingStart={() => {
-          setDraftChapterPositionMs(resolvedChapterPositionMs);
+        step={1000}
+        activeColor={themeColors.accent}
+        inactiveColor={themeColors.border}
+        disabledColor={themeColors.textMuted}
+        activeProgress={scrubActiveProgress}
+        bubbleLabel={chapterElapsedLabel}
+        bubbleBackgroundColor={themeColors.surface}
+        bubbleTextColor={themeColors.text}
+        bubbleBorderColor={themeColors.border}
+        accessibilityLabel={`${activeChapterTitle} position`}
+        accessibilityValueText={`${chapterElapsedLabel} of ${chapterEndLabel}`}
+        accessibilityStepBackward={seekBackwardSeconds * 1000}
+        accessibilityStepForward={seekForwardSeconds * 1000}
+        onScrubStart={(value) => {
+          setScrubStartMs(value);
+          setDraftChapterPositionMs(value);
           setIsSliding(true);
         }}
-        onValueChange={(value: number) => setDraftChapterPositionMs(value)}
-        onSlidingComplete={(value: number) => {
-          if (!canSeek) return;
-          const nextBookPositionMs = chapterStartMs + value;
-          const boundedBookPositionMs =
-            resolvedBookDurationMs > 0
-              ? clamp(nextBookPositionMs, 0, resolvedBookDurationMs)
-              : Math.max(0, nextBookPositionMs);
+        onScrubChange={(value) => setDraftChapterPositionMs(value)}
+        onScrubCommit={(value) => {
           setDraftChapterPositionMs(value);
           setIsSliding(false);
-          void playerService.seekTo(boundedBookPositionMs);
+          commitChapterPosition(value);
         }}
+        onScrubCancel={() => setIsSliding(false)}
       />
       <Pressable
         accessibilityRole="button"
@@ -218,30 +319,70 @@ const BookTimeSlider = ({ libraryItemId, fallbackDurationMs = 0, chapters = [] }
           {activeChapterTitle}
         </Text>
       </Pressable>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
-        <Text
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <Animated.Text
           selectable
-          style={{ fontSize: 12, color: themeColors.textMuted, fontVariant: ["tabular-nums"] }}
+          style={[
+            {
+              fontSize: 12,
+              fontVariant: ["tabular-nums"],
+              transformOrigin: "left center",
+            },
+            scrubLabelStyle,
+          ]}
         >
           {chapterElapsedLabel}
-        </Text>
-        <Text
+        </Animated.Text>
+        {isSliding ? (
+          <View
+            style={{ alignItems: "center" }}
+            accessibilityLiveRegion="polite"
+          >
+            <Text
+              style={{
+                fontSize: 12,
+                lineHeight: 16,
+                color: themeColors.text,
+                fontWeight: "700",
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {chapterElapsedLabel} ({scrubDeltaLabel})
+            </Text>
+          </View>
+        ) : (
+          <Text
+            selectable
+            style={{
+              fontSize: 12,
+              lineHeight: 16,
+              color: themeColors.text,
+              fontWeight: "600",
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {bookPositionLabel} of {bookDurationLabel}
+          </Text>
+        )}
+        <Animated.Text
           selectable
-          style={{
-            fontSize: 12,
-            color: themeColors.text,
-            fontWeight: "600",
-            fontVariant: ["tabular-nums"],
-          }}
-        >
-          {bookPositionLabel} of {bookDurationLabel}
-        </Text>
-        <Text
-          selectable
-          style={{ fontSize: 12, color: themeColors.textMuted, fontVariant: ["tabular-nums"] }}
+          style={[
+            {
+              fontSize: 12,
+              fontVariant: ["tabular-nums"],
+              transformOrigin: "right center",
+            },
+            scrubLabelStyle,
+          ]}
         >
           {chapterEndLabel}
-        </Text>
+        </Animated.Text>
       </View>
     </View>
   );
