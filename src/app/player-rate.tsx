@@ -1,8 +1,8 @@
+import Scrubber from "@/components/sliders/scrubber";
 import { playerService, usePlaybackStore } from "@/player";
 import { useBookPlaybackRate, useDeviceBooksActions } from "@/store/device-books-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
-import Slider from "@react-native-community/slider";
 import { router, useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useCallback, useMemo, useState } from "react";
@@ -11,7 +11,6 @@ import Animated, { useAnimatedStyle, withTiming } from "react-native-reanimated"
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 const RATE_STEP = 0.05;
-const SLIDER_STEP = RATE_STEP * 100;
 
 const clampRate = (value: number, minRate: number, maxRate: number) =>
   Math.max(minRate, Math.min(maxRate, value));
@@ -211,27 +210,39 @@ export default function PlayerRateRoute() {
           })}
         </View>
 
-        <Slider
+        <Scrubber
           style={{ width: sliderWidth, alignSelf: "center" }}
-          minimumTrackTintColor={themeColors.accent}
-          maximumTrackTintColor={themeColors.border}
-          thumbTintColor={themeColors.accent}
-          minimumValue={playbackRateRangeMin * 100}
-          maximumValue={playbackRateRangeMax * 100}
-          step={SLIDER_STEP}
-          value={rate * 100}
-          onValueChange={(value) => {
-            setDraftRate(normalizeRate(value / 100, playbackRateRangeMin, playbackRateRangeMax));
-          }}
-          onSlidingStart={() => {
-            setIsSliding(true);
-            setDraftRate(rate);
-          }}
-          onSlidingComplete={(value) => {
-            setIsSliding(false);
-            void commitRate(value / 100);
-          }}
+          value={rate}
+          minimumValue={playbackRateRangeMin}
+          maximumValue={playbackRateRangeMax}
+          step={RATE_STEP}
           disabled={!targetLibraryItemId}
+          activeColor={themeColors.accent}
+          inactiveColor={themeColors.border}
+          disabledColor={themeColors.textMuted}
+          bubbleLabel={`${rate.toFixed(2)}x`}
+          bubbleBackgroundColor={themeColors.surface}
+          bubbleTextColor={themeColors.text}
+          bubbleBorderColor={themeColors.border}
+          accessibilityLabel="Playback rate"
+          accessibilityValueText={`${rate.toFixed(2)}x`}
+          accessibilityStepBackward={RATE_STEP}
+          accessibilityStepForward={RATE_STEP}
+          onScrubStart={(value) => {
+            setIsSliding(true);
+            setDraftRate(normalizeRate(value, playbackRateRangeMin, playbackRateRangeMax));
+          }}
+          onScrubChange={(value) => {
+            setDraftRate(normalizeRate(value, playbackRateRangeMin, playbackRateRangeMax));
+          }}
+          onScrubCommit={(value) => {
+            setIsSliding(false);
+            void commitRate(value);
+          }}
+          onScrubCancel={() => {
+            setIsSliding(false);
+            setDraftRate(null);
+          }}
         />
 
         {!targetLibraryItemId ? (

@@ -1,7 +1,7 @@
+import Scrubber, { SCRUB_RATE_LABELS, type ScrubRate } from "@/components/sliders/scrubber";
 import { useThemeColors } from "@/theme/use-app-theme";
-import Slider from "@react-native-community/slider";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import Animated, {
   Keyframe,
@@ -145,6 +145,8 @@ const ClipEditorTimingNudgeButton = ({
 };
 
 const AnimatedTimingSlider = ({
+  title,
+  value,
   sliderValue,
   minimumValue,
   maximumValue,
@@ -152,8 +154,11 @@ const AnimatedTimingSlider = ({
   onSliderStart,
   onValueChange,
   onSlidingComplete,
+  onScrubRateChange,
 }: Pick<
   ClipEditorTimingControlGroupProps,
+  | "title"
+  | "value"
   | "sliderValue"
   | "minimumValue"
   | "maximumValue"
@@ -162,9 +167,12 @@ const AnimatedTimingSlider = ({
   | "onSlidingComplete"
 > & {
   visible: boolean;
+  /** The Fine Scrubbing rate while dragging, or null when not dragging. */
+  onScrubRateChange: (rate: ScrubRate | null) => void;
 }) => {
   const themeColors = useThemeColors();
   const [shouldRender, setShouldRender] = useState(visible);
+  const scrubStartValue = useRef(sliderValue);
 
   useEffect(() => {
     const timeout = setTimeout(
@@ -204,19 +212,36 @@ const AnimatedTimingSlider = ({
 
   return (
     <Animated.View entering={scrubberEntering} style={animatedScrubberStyle}>
-      <Slider
+      <Scrubber
+        style={{ width: "100%" }}
         value={sliderValue}
         minimumValue={minimumValue}
         maximumValue={Math.max(minimumValue, maximumValue)}
         step={1}
-        minimumTrackTintColor={themeColors.accent}
-        maximumTrackTintColor={themeColors.border}
-        thumbTintColor={themeColors.accent}
-        disabled={false}
-        onSlidingStart={onSliderStart}
-        onValueChange={onValueChange}
-        onSlidingComplete={onSlidingComplete}
-        style={{ width: "100%", height: 32 }}
+        activeColor={themeColors.accent}
+        inactiveColor={themeColors.border}
+        // No floating bubble: the card header already shows the value live, and the
+        // bubble would be clipped by the ScrollView this card sits at the top of.
+        accessibilityLabel={title}
+        accessibilityValueText={value}
+        onScrubStart={(startValue) => {
+          scrubStartValue.current = startValue;
+          onScrubRateChange(1);
+          onSliderStart();
+        }}
+        onScrubChange={(nextValue, rate) => {
+          onScrubRateChange(rate);
+          onValueChange(nextValue);
+        }}
+        onScrubCommit={(committedValue) => {
+          onScrubRateChange(null);
+          onSlidingComplete(committedValue);
+        }}
+        onScrubCancel={() => {
+          onScrubRateChange(null);
+          // Put back the value the drag started from; onValueChange already moved it.
+          onSlidingComplete(scrubStartValue.current);
+        }}
       />
     </Animated.View>
   );
@@ -237,6 +262,8 @@ export const ClipEditorTimingControlGroup = ({
   buttons,
 }: ClipEditorTimingControlGroupProps) => {
   const themeColors = useThemeColors();
+  const [scrubRate, setScrubRate] = useState<ScrubRate | null>(null);
+  const isFineScrubbing = scrubRate !== null && scrubRate < 1;
   const headerAccessoryStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: withTiming(expandHeaderValue ? -18 : 0, { duration: 220 }) }],
   }));
@@ -266,9 +293,16 @@ export const ClipEditorTimingControlGroup = ({
         <Text
           selectable
           numberOfLines={1}
-          style={{ flex: 1, color: themeColors.text, fontSize: 13, fontWeight: "800" }}
+          adjustsFontSizeToFit
+          minimumFontScale={0.75}
+          style={{
+            flex: 1,
+            color: isFineScrubbing ? themeColors.accent : themeColors.text,
+            fontSize: 13,
+            fontWeight: "800",
+          }}
         >
-          {title}
+          {isFineScrubbing ? SCRUB_RATE_LABELS[scrubRate] : title}
         </Text>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "72%" }}>
           {accessory ? (
@@ -293,6 +327,8 @@ export const ClipEditorTimingControlGroup = ({
       </View>
 
       <AnimatedTimingSlider
+        title={title}
+        value={value}
         sliderValue={sliderValue}
         minimumValue={minimumValue}
         maximumValue={maximumValue}
@@ -300,6 +336,7 @@ export const ClipEditorTimingControlGroup = ({
         onSliderStart={onSliderStart}
         onValueChange={onValueChange}
         onSlidingComplete={onSlidingComplete}
+        onScrubRateChange={setScrubRate}
       />
 
       <View style={{ flexDirection: "row", gap: 6 }}>

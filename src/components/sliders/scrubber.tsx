@@ -62,10 +62,17 @@ const BUBBLE_SAFE_AREA_MARGIN = 4;
 
 type Props = {
   value: number;
+  /** Lowest value of the range. Defaults to 0. */
+  minimumValue?: number;
   maximumValue: number;
   disabled?: boolean;
   /** Commit granularity in value units (e.g. 1000 for whole seconds when values are ms). */
   step?: number;
+  /**
+   * Fine Scrubbing: slow the response as the finger moves away from the track. Defaults to
+   * true. Turn off for short ranges (volume, rate) where full speed is already precise.
+   */
+  fineScrubbing?: boolean;
   activeColor: string;
   inactiveColor: string;
   disabledColor?: string;
@@ -90,9 +97,11 @@ type Props = {
 
 const Scrubber = ({
   value,
+  minimumValue = 0,
   maximumValue,
   disabled = false,
   step = 1000,
+  fineScrubbing = true,
   activeColor,
   inactiveColor,
   disabledColor,
@@ -111,10 +120,13 @@ const Scrubber = ({
   bubbleTextColor = "#FFFFFF",
   bubbleBorderColor = "transparent",
 }: Props) => {
-  const max = maximumValue > 0 ? maximumValue : 1;
+  const min = minimumValue;
+  const max = maximumValue > min ? maximumValue : min + 1;
 
-  const position = useSharedValue(Math.min(Math.max(value, 0), max));
+  const position = useSharedValue(Math.min(Math.max(value, min), max));
+  const minValue = useSharedValue(min);
   const maxValue = useSharedValue(max);
+  const fineScrubbingEnabled = useSharedValue(fineScrubbing);
   const trackWidth = useSharedValue(0);
   const isScrubbing = useSharedValue(false);
   const touch = useSharedValue(0);
@@ -158,15 +170,20 @@ const Scrubber = ({
   });
 
   useEffect(() => {
+    minValue.set(min);
     maxValue.set(max);
-  }, [max, maxValue]);
+  }, [min, max, minValue, maxValue]);
+
+  useEffect(() => {
+    fineScrubbingEnabled.set(fineScrubbing);
+  }, [fineScrubbing, fineScrubbingEnabled]);
 
   // Follow the playing position unless the user is scrubbing.
   useEffect(() => {
     if (!isScrubbing.get()) {
-      position.set(Math.min(Math.max(value, 0), max));
+      position.set(Math.min(Math.max(value, min), max));
     }
-  }, [value, max, position, isScrubbing]);
+  }, [value, min, max, position, isScrubbing]);
 
   const handleStart = useCallback((startValue: number) => {
     setBubbleRate(1);
@@ -192,16 +209,22 @@ const Scrubber = ({
       values: number[],
       releaseValue: number,
       releaseAt: number,
-      range: number,
+      rangeMin: number,
+      rangeMax: number,
     ) => {
       const samples = times.map((t, i) => ({ t, value: values[i] }));
       const stable = resolveStableReleaseValue(
         samples,
         releaseValue,
         releaseAt,
-        range,
+        rangeMax - rangeMin,
       );
-      const committed = roundToStep(stable, latest.current.step, 0, range);
+      const committed = roundToStep(
+        stable,
+        latest.current.step,
+        rangeMin,
+        rangeMax,
+      );
       position.set(committed);
       latest.current.onScrubCommit(committed);
       // Release control of the position only after the commit has updated the parent.
@@ -211,10 +234,12 @@ const Scrubber = ({
   );
 
   const handleCancel = useCallback(() => {
-    position.set(Math.min(Math.max(latest.current.value, 0), maxValue.get()));
+    position.set(
+      Math.min(Math.max(latest.current.value, minValue.get()), maxValue.get()),
+    );
     isScrubbing.set(false);
     latest.current.onScrubCancel?.();
-  }, [position, isScrubbing, maxValue]);
+  }, [position, isScrubbing, minValue, maxValue]);
 
   const setTouch = (active: boolean) => {
     "worklet";
@@ -278,10 +303,12 @@ const Scrubber = ({
       // Fine Scrubbing: slower response the further the finger is from the track.
       const distance = Math.abs(event.translationY);
       let nextRate: ScrubRate = 1;
-      for (const threshold of RATE_THRESHOLDS) {
-        if (distance >= threshold.distance) {
-          nextRate = threshold.rate;
-          break;
+      if (fineScrubbingEnabled.get()) {
+        for (const threshold of RATE_THRESHOLDS) {
+          if (distance >= threshold.distance) {
+            nextRate = threshold.rate;
+            break;
+          }
         }
       }
       const rateChanged = nextRate !== rate.get();
@@ -290,21 +317,23 @@ const Scrubber = ({
         scheduleOnRN(handleRateHaptic);
       }
 
-      const range = maxValue.get();
+      const rangeMin = minValue.get();
+      const rangeMax = maxValue.get();
       const deltaX = event.translationX - lastTranslationX.get();
       lastTranslationX.set(event.translationX);
-      const unclamped = position.get() + deltaX * nextRate * (range / width);
-      const next = Math.min(Math.max(unclamped, 0), range);
+      const unclamped =
+        position.get() + deltaX * nextRate * ((rangeMax - rangeMin) / width);
+      const next = Math.min(Math.max(unclamped, rangeMin), rangeMax);
       position.set(next);
       recordSample(next);
 
-      const edge = next <= 0 ? -1 : next >= range ? 1 : 0;
+      const edge = next <= rangeMin ? -1 : next >= rangeMax ? 1 : 0;
       if (edge !== 0 && edge !== atEdge.get()) {
         scheduleOnRN(handleEdgeHaptic);
       }
       atEdge.set(edge);
 
-      const stepIndex = Math.floor(next / step);
+      const stepIndex = Math.floor((next - rangeMin) / step);
       if (stepIndex !== lastReportedStep.get() || rateChanged) {
         lastReportedStep.set(stepIndex);
         scheduleOnRN(handleChange, next, nextRate);
@@ -322,6 +351,7 @@ const Scrubber = ({
         historyValues.get(),
         position.get(),
         Date.now(),
+        minValue.get(),
         maxValue.get(),
       );
     },
@@ -347,7 +377,7 @@ const Scrubber = ({
   }));
 
   const fillStyle = useAnimatedStyle(() => ({
-    width: `${(position.get() / maxValue.get()) * 100}%`,
+    width: `${((position.get() - minValue.get()) / (maxValue.get() - minValue.get())) * 100}%`,
   }));
 
   // The bubble rides above the finger: it follows it sideways (kept over the track) and
@@ -405,7 +435,7 @@ const Scrubber = ({
             event.nativeEvent.actionName === "increment"
               ? accessibilityStepForward
               : -accessibilityStepBackward;
-          onScrubCommit(roundToStep(value + delta, step, 0, max));
+          onScrubCommit(roundToStep(value + delta, step, min, max));
         }}
         onLayout={onLayout}
         style={[

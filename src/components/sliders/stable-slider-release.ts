@@ -60,12 +60,27 @@ export const resolveStableReleaseValue = (
   return settledValue;
 };
 
+const decimalPlaces = (value: number) => {
+  if (!Number.isFinite(value)) return 0;
+  const [, fraction = ""] = String(value).split(".");
+  return fraction.length;
+};
+
+/**
+ * Rounds to the nearest `step` counted from `min` (like a native slider), then clamps.
+ * The result is trimmed to the precision of `step` and `min`, so a 0.01 step gives 0.29
+ * rather than 0.29000000000000004.
+ */
 export const roundToStep = (
   value: number,
   step: number,
   min: number,
   max: number,
 ) => {
-  const rounded = step > 0 ? Math.round(value / step) * step : value;
-  return Math.min(Math.max(rounded, min), max);
+  const rounded =
+    step > 0 ? min + Math.round((value - min) / step) * step : value;
+  const clamped = Math.min(Math.max(rounded, min), max);
+  if (step <= 0) return clamped;
+  const precision = Math.max(decimalPlaces(step), decimalPlaces(min));
+  return Number(clamped.toFixed(precision));
 };

@@ -50,7 +50,7 @@ jest.mock("@/components/bookComponents/clip-editor-timing-control-group", () => 
   ClipEditorTimingControlGroup: () => null,
   StartingPositionScrubberRevealButton: () => null,
 }));
-jest.mock("@react-native-community/slider", () => "Slider");
+jest.mock("@/components/sliders/scrubber", () => "Scrubber");
 jest.mock("expo-haptics", () => ({
   impactAsync: jest.fn(),
   ImpactFeedbackStyle: { Light: "light" },
