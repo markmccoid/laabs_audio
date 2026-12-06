@@ -7,7 +7,7 @@ import {
 } from "@/player";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
-import Slider from "@react-native-community/slider";
+import Scrubber from "@/components/sliders/scrubber";
 import * as Haptics from "expo-haptics";
 import { router, Stack, useSegments } from "expo-router";
 import { SymbolView } from "expo-symbols";
@@ -625,27 +625,32 @@ export const BookmarkClipEditor = () => {
               {previewUnavailableReason}
             </Text>
           ) : null}
-          <Slider
+          <Scrubber
+            style={{ width: "100%" }}
             value={previewElapsedSeconds}
-            minimumValue={0}
             maximumValue={durationSeconds}
             step={1}
-            minimumTrackTintColor={themeColors.accent}
-            maximumTrackTintColor={themeColors.border}
-            thumbTintColor={themeColors.accent}
             disabled={!clipPreviewAvailability.available}
-            onSlidingStart={() => {
+            activeColor={themeColors.accent}
+            inactiveColor={themeColors.border}
+            disabledColor={themeColors.textMuted}
+            bubbleLabel={formatClock(previewElapsedSeconds)}
+            bubbleBackgroundColor={themeColors.surface}
+            bubbleTextColor={themeColors.text}
+            bubbleBorderColor={themeColors.border}
+            accessibilityLabel="Clip preview position"
+            accessibilityValueText={`${formatClock(previewElapsedSeconds)} of ${formatClock(durationSeconds)}`}
+            onScrubStart={() => {
               void stopPreview();
             }}
-            onValueChange={(value) => {
+            onScrubChange={(value) => {
               setPreviewScrubSeconds(clampSeconds(Math.round(value), 0, durationSeconds));
             }}
-            onSlidingComplete={(value) => {
+            onScrubCommit={(value) => {
               const nextOffsetSeconds = clampSeconds(Math.round(value), 0, durationSeconds);
               setPreviewScrubSeconds(nextOffsetSeconds);
               void playPreview({ offsetSeconds: nextOffsetSeconds });
             }}
-            style={{ width: "100%", height: 32 }}
           />
           <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
             <Text
