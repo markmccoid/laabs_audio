@@ -38,6 +38,11 @@ export type ListeningPositionSyncResult = {
   authenticated: boolean;
   hadQueuedProgress: boolean;
   clearedIntentThroughUpdatedAt: number | null;
+  /**
+   * The `timeListened` delta needs no resend: the server accepted it on a session sync/close,
+   * or the session no longer exists (404) so it never can. False when it was not sent.
+   */
+  timeListenedSettled: boolean;
 };
 export type ListeningPositionSyncPayload = {
   state: PlaybackStoreState;
@@ -130,6 +135,7 @@ export const syncListeningPosition = async (
         authenticated,
         hadQueuedProgress: Boolean(pending()),
         clearedIntentThroughUpdatedAt: null,
+        timeListenedSettled: false,
       };
     }
     if (
@@ -214,6 +220,7 @@ export const syncListeningPosition = async (
     let syncedToServer = false;
     let syncErrorMessage: string | undefined;
     let clearedIntentThroughUpdatedAt: number | null = null;
+    let timeListenedSettled = false;
     const controller = new AbortController();
     const unsubscribe = authStore.subscribe?.(() => {
       if (!isRouteCurrent())
@@ -282,12 +289,12 @@ export const syncListeningPosition = async (
               },
               requestOptions,
             );
+            timeListenedSettled = true;
           } catch (error) {
             assertRoute();
-            if (
-              !(error instanceof AbsApiError && error.status === 404) &&
-              __DEV__
-            )
+            if (error instanceof AbsApiError && error.status === 404)
+              timeListenedSettled = true;
+            else if (__DEV__)
               console.warn("[listening-position-sync] close-session-failed");
           }
         }
@@ -311,6 +318,8 @@ export const syncListeningPosition = async (
             },
             requestOptions,
           );
+          // A failed sync (404) means the session is gone; its time cannot be delivered later.
+          timeListenedSettled = true;
           assertRoute();
           if (!result.success) {
             syncPath = "session_sync_then_direct_progress_update";
@@ -381,6 +390,7 @@ export const syncListeningPosition = async (
       authenticated,
       hadQueuedProgress,
       clearedIntentThroughUpdatedAt,
+      timeListenedSettled,
     };
   });
 };
