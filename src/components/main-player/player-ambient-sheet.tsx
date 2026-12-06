@@ -1,6 +1,6 @@
 import { useAmbientProgressStore } from "@/ambient/ambient-progress-store";
 import { ambientService } from "@/ambient/ambient-service";
-import SliderWithBubble from "@/components/sliders/slider-with-bubble";
+import Scrubber from "@/components/sliders/scrubber";
 import { usePlaybackStore } from "@/player";
 import {
   isAmbientTrackAvailable,
@@ -12,7 +12,7 @@ import { useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
 import { router, useFocusEffect } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Switch, Text, View, useWindowDimensions } from "react-native";
 
 const formatVolumeLabel = (volume: number) => `${Math.round(volume * 100)}%`;
@@ -140,10 +140,14 @@ const AmbientPositionControl = ({
   const positionMs = durationMs > 0 ? Math.min(trackedPositionMs, durationMs) : trackedPositionMs;
   const sliderValue = isSliding ? draftPositionMs : positionMs;
   const canSeek = durationMs > 0;
+  const positionLabel = formatPositionLabel(sliderValue);
+  const durationLabel = canSeek ? formatPositionLabel(durationMs) : "--:--";
 
   return (
     <View
       style={{
+        // Keep the scrub bubble above neighbouring cards while it follows the finger.
+        zIndex: isSliding ? 20 : 10,
         borderRadius: 18,
         borderCurve: "continuous",
         backgroundColor: themeColors.surface,
@@ -164,42 +168,46 @@ const AmbientPositionControl = ({
             : "Available once the track reports its length."}
         </Text>
       </View>
-      <SliderWithBubble
-        bubbleLabel={formatPositionLabel(sliderValue)}
-        bubbleMinWidth={76}
+      <Scrubber
         style={{ width: sliderWidth, alignSelf: "center" }}
-        minimumTrackTintColor={canSeek ? themeColors.accent : themeColors.textMuted}
-        maximumTrackTintColor={themeColors.border}
-        thumbTintColor={canSeek ? themeColors.accent : themeColors.textMuted}
-        disabled={!canSeek}
-        minimumValue={0}
-        maximumValue={canSeek ? durationMs : 1}
-        step={1000}
         value={sliderValue}
-        onSlidingStart={() => {
-          setDraftPositionMs(positionMs);
+        maximumValue={canSeek ? durationMs : 1}
+        disabled={!canSeek}
+        step={1000}
+        activeColor={themeColors.accent}
+        inactiveColor={themeColors.border}
+        disabledColor={themeColors.textMuted}
+        bubbleLabel={positionLabel}
+        bubbleBackgroundColor={themeColors.surface}
+        bubbleTextColor={themeColors.text}
+        bubbleBorderColor={themeColors.border}
+        accessibilityLabel="Ambient position"
+        accessibilityValueText={`${positionLabel} of ${durationLabel}`}
+        onScrubStart={(value) => {
+          setDraftPositionMs(value);
           setIsSliding(true);
         }}
-        onValueChange={(value: number) => setDraftPositionMs(value)}
-        onSlidingComplete={(value: number) => {
+        onScrubChange={(value) => setDraftPositionMs(value)}
+        onScrubCommit={(value) => {
           setDraftPositionMs(value);
           setIsSliding(false);
           if (!canSeek) return;
           ambientService.seekToPositionForBook(libraryItemId, value);
         }}
+        onScrubCancel={() => setIsSliding(false)}
       />
       <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
         <Text
           selectable
           style={{ color: themeColors.text, fontSize: 12, fontWeight: "600", fontVariant: ["tabular-nums"] }}
         >
-          {formatPositionLabel(sliderValue)}
+          {positionLabel}
         </Text>
         <Text
           selectable
           style={{ color: themeColors.textMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}
         >
-          {canSeek ? formatPositionLabel(durationMs) : "--:--"}
+          {durationLabel}
         </Text>
       </View>
     </View>
@@ -223,11 +231,16 @@ const AmbientVolumeControl = ({
 }: AmbientVolumeControlProps) => {
   const themeColors = useThemeColors();
   const [draftVolume, setDraftVolume] = useState(initialVolume);
+  const [isSliding, setIsSliding] = useState(false);
+  const scrubStartVolume = useRef(initialVolume);
   const maximumVolume = fineVolume ? 0.5 : 1;
+  const volumeLabel = formatVolumeLabel(draftVolume);
 
   return (
     <View
       style={{
+        // Keep the scrub bubble above neighbouring cards while it follows the finger.
+        zIndex: isSliding ? 20 : 10,
         borderRadius: 18,
         borderCurve: "continuous",
         backgroundColor: themeColors.surface,
@@ -244,7 +257,7 @@ const AmbientVolumeControl = ({
             Ambient Volume
           </Text>
           <Text selectable style={{ color: themeColors.textMuted, fontSize: 13 }}>
-            {trackName} · {formatVolumeLabel(draftVolume)}
+            {trackName} · {volumeLabel}
           </Text>
         </View>
         <View style={{ alignItems: "flex-end", gap: 4 }}>
@@ -268,21 +281,34 @@ const AmbientVolumeControl = ({
           />
         </View>
       </View>
-      <SliderWithBubble
-        bubbleLabel={formatVolumeLabel(draftVolume)}
-        bubbleMinWidth={76}
+      <Scrubber
         style={{ width: sliderWidth, alignSelf: "center" }}
-        minimumTrackTintColor={themeColors.accent}
-        maximumTrackTintColor={themeColors.border}
-        thumbTintColor={themeColors.accent}
-        minimumValue={0}
+        value={draftVolume}
         maximumValue={maximumVolume}
         step={0.01}
-        value={draftVolume}
-        onValueChange={(value: number) => setDraftVolume(value)}
-        onSlidingComplete={(value: number) => {
+        activeColor={themeColors.accent}
+        inactiveColor={themeColors.border}
+        bubbleLabel={volumeLabel}
+        bubbleBackgroundColor={themeColors.surface}
+        bubbleTextColor={themeColors.text}
+        bubbleBorderColor={themeColors.border}
+        accessibilityLabel="Ambient volume"
+        accessibilityValueText={volumeLabel}
+        accessibilityStepBackward={0.05}
+        accessibilityStepForward={0.05}
+        onScrubStart={(value) => {
+          scrubStartVolume.current = value;
+          setIsSliding(true);
+        }}
+        onScrubChange={(value) => setDraftVolume(value)}
+        onScrubCommit={(value) => {
           setDraftVolume(value);
+          setIsSliding(false);
           ambientService.setPreferenceVolumeForBook(libraryItemId, value);
+        }}
+        onScrubCancel={() => {
+          setDraftVolume(scrubStartVolume.current);
+          setIsSliding(false);
         }}
       />
     </View>

@@ -53,4 +53,23 @@ describe("roundToStep", () => {
     expect(roundToStep(RANGE + 400, 1000, 0, RANGE)).toBe(RANGE);
     expect(roundToStep(-300, 1000, 0, RANGE)).toBe(0);
   });
+
+  it("counts steps from a non-zero minimum", () => {
+    expect(roundToStep(52, 5, 50, 400)).toBe(50);
+    expect(roundToStep(53, 5, 50, 400)).toBe(55);
+    expect(roundToStep(13, 10, 3, 100)).toBe(13);
+    expect(roundToStep(1, 5, 50, 400)).toBe(50);
+    expect(roundToStep(999, 5, 50, 400)).toBe(400);
+  });
+
+  it("removes floating-point noise from fractional steps", () => {
+    expect(roundToStep(0.29, 0.01, 0, 1)).toBe(0.29);
+    expect(roundToStep(0.57, 0.01, 0, 0.5)).toBe(0.5);
+    expect(roundToStep(0.7, 0.1, 0, 1)).toBe(0.7);
+    expect(roundToStep(1.15, 0.05, 0.5, 4)).toBe(1.15);
+  });
+
+  it("returns the clamped value when step is zero", () => {
+    expect(roundToStep(0.123456, 0, 0, 1)).toBe(0.123456);
+  });
 });
