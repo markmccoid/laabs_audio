@@ -110,10 +110,10 @@ import { NativeModules } from "react-native";
 import type { PlaybackStoreState } from "./playback-store";
 import { playbackStore } from "./playback-store";
 import { buildPlaybackQueue } from "./queue";
+import { ListeningTimeTracker } from "@/progress/listening-time-tracker";
 import type { PitchCorrectionQuality, PlaybackQueueItem } from "./types";
 
 const SYNC_INTERVAL_MS = 5 * 60 * 1000;
-const MAX_LISTEN_DELTA_MS = 5000;
 const PAUSE_SYNC_DEDUPE_WINDOW_MS = 2000;
 const DEBUG_PLAYBACK_EVENTS = false;
 const CHAPTER_RESTART_THRESHOLD_MS = 3000;
@@ -387,7 +387,8 @@ class PlayerService {
   private recoveryMonotonicDeadline: number | null = null;
   private engine = createAudioEngine();
   private lastTrackedPositionMs = 0;
-  private listenedMs = 0;
+  /** Real listening time not yet reported to ABS (sent as a delta on sync/close). */
+  private readonly listeningTime = new ListeningTimeTracker();
   private lastSyncAttemptAt = 0;
   private lastSyncAt = 0;
   private lastPauseSyncSignature: string | null = null;
@@ -1250,7 +1251,7 @@ class PlayerService {
         durationMs,
       });
 
-      this.listenedMs = 0;
+      this.listeningTime.reset();
       this.lastSyncAttemptAt = 0;
       this.lastSyncAt = 0;
       this.lastTrackedPositionMs = 0;
@@ -1562,7 +1563,7 @@ class PlayerService {
       rate: payload.rate,
       error: payload.errorMessage,
     });
-    this.listenedMs = 0;
+    this.listeningTime.reset();
     this.lastSyncAttemptAt = 0;
     this.lastSyncAt = 0;
     this.lastTrackedPositionMs = preservedPositionMs;
@@ -1629,7 +1630,7 @@ class PlayerService {
       DEFAULT_BOOK_PLAYBACK_RATE;
     playbackStore.getState().actions.setRate(storedBookRate);
 
-    this.listenedMs = 0;
+    this.listeningTime.reset();
     this.lastSyncAttemptAt = 0;
     this.lastSyncAt = 0;
     this.lastTrackedPositionMs = 0;
@@ -1683,7 +1684,7 @@ class PlayerService {
       playbackStore.getState().actions.setRequestedPlaybackState(preservedRequest);
       playbackStore.getState().actions.setIsPreparingPlayback(Boolean(preservedPreparation));
     }
-    this.listenedMs = 0;
+    this.listeningTime.reset();
     this.lastSyncAttemptAt = 0;
     this.lastSyncAt = 0;
     this.lastTrackedPositionMs = 0;
@@ -1793,7 +1794,7 @@ class PlayerService {
     } else if (shouldCloseStreamSession && state.sessionId) {
       await sessionsApi
         .closeSession(state.sessionId, {
-          timeListened: msToSeconds(this.listenedMs),
+          timeListened: this.listeningTime.snapshot().seconds,
           currentTime: currentTimeSeconds,
           duration: msToSeconds(state.durationMs) || undefined,
         })
@@ -3255,7 +3256,7 @@ class PlayerService {
         durationMs,
       });
 
-      this.listenedMs = 0;
+      this.listeningTime.reset();
       this.lastSyncAttemptAt = 0;
       this.lastSyncAt = 0;
       this.lastTrackedPositionMs = 0;
@@ -3683,7 +3684,7 @@ class PlayerService {
     }
 
     const completedState = playbackStore.getState();
-    const finishedTimeListenedSeconds = msToSeconds(this.listenedMs);
+    const finishedTimeListenedSeconds = this.listeningTime.snapshot().seconds;
     if (actionEpoch !== this.playbackActionEpoch) return;
     try {
       await this.engine.unload();
@@ -3700,7 +3701,7 @@ class PlayerService {
         currentChapterId: finalChapter?.id ?? null,
       });
       playbackStore.getState().actions.setLastSyncAt(null);
-      this.listenedMs = 0;
+      this.listeningTime.reset();
       this.lastSyncAttemptAt = 0;
       this.lastTrackedPositionMs = finalPositionMs;
     }
@@ -4613,7 +4614,7 @@ class PlayerService {
       // playing while `playbackStore.positionMs` stands still. Naming which
       // guard swallowed the tick is the difference between a diagnosis and a
       // guess (Read-Along's frozen-highlight bug).
-      console.log(`[Status] swallowed by temporary playback engine=${status.positionMs}`);
+      if (__DEV__) console.log(`[Status] swallowed by temporary playback engine=${status.positionMs}`);
       return;
     }
     if (!ownsStatus()) return;
@@ -4624,13 +4625,15 @@ class PlayerService {
 
     let trackPositionMs = Math.max(0, status.positionMs);
     let positionMs = currentTrack.startOffsetMs + trackPositionMs;
-    console.log(
-      `[Status] engine=${Math.round(status.positionMs)} track=${state.currentTrackIndex} offset=${
-        currentTrack.startOffsetMs
-      } book=${Math.round(positionMs)} storeWas=${Math.round(
-        state.positionMs,
-      )} enginePlaying=${status.isPlaying} storeState=${state.playbackState}`,
-    );
+    if (__DEV__) {
+      console.log(
+        `[Status] engine=${Math.round(status.positionMs)} track=${state.currentTrackIndex} offset=${
+          currentTrack.startOffsetMs
+        } book=${Math.round(positionMs)} storeWas=${Math.round(
+          state.positionMs,
+        )} enginePlaying=${status.isPlaying} storeState=${state.playbackState}`,
+      );
+    }
     const displayedPositionRecord = state.libraryItemId
       ? displayedListeningPositionStore.getState().byLibraryItemId[state.libraryItemId]
       : undefined;
@@ -4646,7 +4649,7 @@ class PlayerService {
       positionMs = state.positionMs;
     }
     if (await this.shouldIgnorePostPreviewStatus(status, positionMs)) {
-      console.log(`[Status] swallowed by post-preview guard book=${positionMs}`);
+      if (__DEV__) console.log(`[Status] swallowed by post-preview guard book=${positionMs}`);
       return;
     }
     // Both preview guards can await native work. Recheck ownership and sample
@@ -4715,12 +4718,12 @@ class PlayerService {
       });
     }
 
-    // Accumulate listening time for sync (ignore large jumps).
+    // Accumulate real listening time for sync (book advance / rate; large jumps are seeks).
     if (status.isPlaying || didTransitionToNonPlaying) {
-      const delta = positionMs - this.lastTrackedPositionMs;
-      if (delta > 0 && delta <= MAX_LISTEN_DELTA_MS) {
-        this.listenedMs += delta;
-      }
+      this.listeningTime.recordPositionAdvance(
+        positionMs - this.lastTrackedPositionMs,
+        latestState.rate,
+      );
     }
 
     this.lastTrackedPositionMs = positionMs;
@@ -5005,7 +5008,9 @@ class PlayerService {
     // Convert values to seconds to match Audiobookshelf API expectations.
     const currentTimeSeconds = msToSeconds(state.positionMs);
     const durationSeconds = msToSeconds(state.durationMs);
-    const timeListenedSeconds = msToSeconds(this.listenedMs);
+    // Only time not yet reported; ABS adds this to the session's total.
+    const listeningTimeSnapshot = this.listeningTime.snapshot();
+    const timeListenedSeconds = listeningTimeSnapshot.seconds;
     const isFinished =
       state.durationMs > 0 && state.positionMs >= state.durationMs - secondsToMs(3);
     const promotedProgress = this.resolveProgressForSync({
@@ -5072,6 +5077,7 @@ class PlayerService {
       },
     });
     if (!syncResult) return;
+    if (syncResult.timeListenedSettled) this.listeningTime.markDelivered(listeningTimeSnapshot);
 
     progressLogStore.getState().actions.appendEntry({
       eventType: "progress_sync_point",

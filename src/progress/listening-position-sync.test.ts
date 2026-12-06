@@ -242,6 +242,30 @@ it("keeps healthy streamed intervals on the session path with listening time", a
   expect(meApi.updateProgress).not.toHaveBeenCalled();
   expect(recordProgressSyncIntent).not.toHaveBeenCalled();
 });
+it("settles listening time only when a session sync or close accepted it", async () => {
+  expect(
+    (await syncListeningPosition(payload({ reason: "interval" })))?.timeListenedSettled,
+  ).toBe(true);
+  expect(
+    (
+      await syncListeningPosition(
+        payload({ reason: "interval", closeStreamSession: true }),
+      )
+    )?.timeListenedSettled,
+  ).toBe(true);
+  // A direct progress update carries no listening time, so it stays unsent.
+  expect(
+    (
+      await syncListeningPosition(
+        payload({ reason: "interval", forceDirectProgressUpdate: true }),
+      )
+    )?.timeListenedSettled,
+  ).toBe(false);
+  jest.mocked(sessionsApi.syncSession).mockRejectedValueOnce(new Error("offline"));
+  expect(
+    (await syncListeningPosition(payload({ reason: "interval" })))?.timeListenedSettled,
+  ).toBe(false);
+});
 it("does not send an old stream to a changed endpoint for the same listener", async () => {
   mockAuth.serverUrl = "https://abs-other.test";
   const result = await syncListeningPosition(payload());
