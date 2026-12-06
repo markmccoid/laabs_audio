@@ -647,6 +647,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
                       ? undefined
                       : (narratorName) => openFilterResultsSheet("narrator", narratorName)
                   }
+                  footer={
+                    isLocalOnly ? null : (
+                      <BookRating libraryItemId={libraryItemId} item={journalItemInfo} />
+                    )
+                  }
                 />
               </View>
               <View style={{ alignItems: "center", gap: 6 }}>
@@ -676,9 +681,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
               </View>
             </View>
             <View className="h-[10]" />
-            {isLocalOnly ? null : (
-              <BookRating libraryItemId={libraryItemId} item={journalItemInfo} />
-            )}
           </>
         )}
         {!isMissingFromCurrentLibrary && !hasItemLoadError ? (

@@ -1,7 +1,7 @@
 import type { BookProgressTimeDisplay } from "@/store/settings-store";
 import { useEbookAccentColor, useThemeColors } from "@/theme/use-app-theme";
 import { SymbolView, type SFSymbol } from "expo-symbols";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 
 type Props = {
@@ -20,6 +20,8 @@ type Props = {
   progressResetKey?: string;
   onAuthorPress?: (author: string) => void;
   onNarratorPress?: (narrator: string) => void;
+  /** Rendered as the block's last line, e.g. the Book Rating. */
+  footer?: ReactNode;
 };
 
 const formatDurationBadge = (durationSeconds?: number | null) => {
@@ -50,6 +52,7 @@ const BookKeyDetails = ({
   progressResetKey,
   onAuthorPress,
   onNarratorPress,
+  footer,
 }: Props) => {
   const themeColors = useThemeColors();
   const ebookGreen = useEbookAccentColor();
@@ -302,6 +305,7 @@ const BookKeyDetails = ({
           ) : null}
         </View>
       ))}
+      {footer}
     </View>
   );
 };

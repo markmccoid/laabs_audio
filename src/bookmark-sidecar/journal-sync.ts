@@ -1,7 +1,8 @@
 import { authStore } from "@/auth/auth-store";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import { companionClient, companionErrorCode } from "./companion-client";
-import type { JournalRating, RatingScale } from "./journal-format";
+import type { JournalRating } from "./journal-format";
+import { BOOK_RATING_MAX, BOOK_RATING_SCALE } from "./book-rating-scale";
 import { mergeJournalRating } from "./journal-merge";
 import { journalSidecarStore, journalStateActions } from "./journal-sidecar-store";
 import type { SidecarItemInfo } from "./sidecar-format";
@@ -13,10 +14,6 @@ import { resolveCompanion } from "./sidecar-sync";
  * the Companion merges last-write-wins on `rating.updatedAt` with the same
  * `mergeJournalRating` this file runs on what comes back.
  */
-
-/** LAABS Audio rates books 1–10. */
-export const BOOK_RATING_SCALE: RatingScale = "10-star";
-export const BOOK_RATING_MAX = 10;
 
 export type JournalSyncResult = "synced" | "unavailable" | "unsupported" | "error";
 
@@ -106,7 +103,7 @@ export const syncBookJournal = (
   return state.promise;
 };
 
-/** Rates a book 1–10, or clears its rating with `null`, then uploads it. */
+/** Rates a book 1–5 stars, or clears its rating with `null`, then uploads it. */
 export const setBookRating = (
   libraryItemId: string,
   value: number | null,

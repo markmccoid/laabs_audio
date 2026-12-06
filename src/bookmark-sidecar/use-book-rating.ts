@@ -1,11 +1,12 @@
 import { useAuthStore } from "@/auth/auth-store";
 import { useEffect, useRef } from "react";
 import { useJournalSidecarStore } from "./journal-sidecar-store";
+import { bookRatingStars } from "./book-rating-scale";
 import { setBookRating, syncBookJournal } from "./journal-sync";
 import type { SidecarItemInfo } from "./sidecar-format";
 
 /**
- * A book's 1–10 rating from its Journal Sidecar. Pulls when the book changes;
+ * A book's 1–5 star rating from its Journal Sidecar. Pulls when the book changes;
  * `setRating(null)` clears it. `support` is "unsupported" when the LAABS
  * Companion predates journals.
  */
@@ -26,7 +27,7 @@ export const useBookRating = (libraryItemId: string | null | undefined, item?: S
   }, [libraryItemId, userKey]);
 
   return {
-    value: rating?.value ?? null,
+    value: bookRatingStars(rating),
     support,
     setRating: (value: number | null) => {
       if (libraryItemId) setBookRating(libraryItemId, value, itemRef.current);
