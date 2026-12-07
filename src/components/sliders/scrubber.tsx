@@ -1,3 +1,4 @@
+import { resolveFineScrubRate, type ScrubRate } from "./fine-scrub";
 import { impactAsync, ImpactFeedbackStyle, selectionAsync } from "expo-haptics";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -33,7 +34,7 @@ import {
  * - Commit on release only, with lift-off drift removed and the value rounded to `step`.
  */
 
-export type ScrubRate = 1 | 0.5 | 0.25 | 0.125;
+export type { ScrubRate };
 
 export const SCRUB_RATE_LABELS: Record<ScrubRate, string> = {
   1: "Hi-Speed Scrubbing",
@@ -41,13 +42,6 @@ export const SCRUB_RATE_LABELS: Record<ScrubRate, string> = {
   0.25: "Quarter-Speed Scrubbing",
   0.125: "Fine Scrubbing",
 };
-
-/** Vertical distance (pt) from the track at which each slower rate starts. */
-const RATE_THRESHOLDS = [
-  { distance: 150, rate: 0.125 },
-  { distance: 100, rate: 0.25 },
-  { distance: 50, rate: 0.5 },
-] as const;
 
 const TRACK_HEIGHT = 6;
 const ACTIVE_TRACK_HEIGHT = 12;
@@ -301,16 +295,9 @@ const Scrubber = ({
       if (width <= 0) return;
 
       // Fine Scrubbing: slower response the further the finger is from the track.
-      const distance = Math.abs(event.translationY);
-      let nextRate: ScrubRate = 1;
-      if (fineScrubbingEnabled.get()) {
-        for (const threshold of RATE_THRESHOLDS) {
-          if (distance >= threshold.distance) {
-            nextRate = threshold.rate;
-            break;
-          }
-        }
-      }
+      const nextRate: ScrubRate = fineScrubbingEnabled.get()
+        ? resolveFineScrubRate(event.translationY)
+        : 1;
       const rateChanged = nextRate !== rate.get();
       if (rateChanged) {
         rate.set(nextRate);

@@ -3,6 +3,7 @@ import {
   type BookmarkViewRecord,
 } from "@/bookmarks/bookmark-contracts";
 import { BookmarkEditorView } from "@/components/bookmarks/bookmark-editor-view";
+import { useClipShare } from "@/components/bookmarks/use-clip-share";
 import {
   selectEpisodeBookmark,
   useEpisodeBookmarkActions,
@@ -12,15 +13,6 @@ import {
 import { episodeIdentityKey } from "@/podcast/episode-identity";
 import { playerService } from "@/player";
 import { resolveClipExportAvailability } from "@/sharing/clip-export";
-import {
-  deleteClipExportFile,
-  extractClipExportFile,
-  getClipExportErrorMessage,
-} from "@/sharing/clip-export-extractor";
-import {
-  createClipTranscriptExportFile,
-  deleteClipTranscriptExportFile,
-} from "@/sharing/clip-transcript-export";
 import { resolveEpisodeClipExportSourcePlan } from "@/sharing/episode-clip-export";
 import { useDeviceEpisodeDownloadsStore } from "@/store/device-episode-downloads-store";
 import {
@@ -28,7 +20,6 @@ import {
   transcribeClipSourcePlan,
 } from "@/transcription";
 import { router, Stack } from "expo-router";
-import * as Sharing from "expo-sharing";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, BackHandler, Keyboard } from "react-native";
 import { toast } from "react-native-sonner";
@@ -50,8 +41,9 @@ export const EpisodeBookmarkEditorScreen = () => {
   );
   const activeDownload = useDeviceEpisodeDownloadsStore((state) => state.activeDownloadSession);
   const [isSaving, setIsSaving] = useState(false);
-  const [isExporting, setIsExporting] = useState(false);
-  const [isExportingTranscript, setIsExportingTranscript] = useState(false);
+  const clipShare = useClipShare({ logTag: "EpisodeBookmarkEditor" });
+  const isExporting = clipShare.isExportingAudio;
+  const isExportingTranscript = clipShare.isExportingTranscript;
   const isEditing = Boolean(draft.bookmarkId);
   const isClip = draft.kind === "clip" && draft.endTimeSeconds !== null;
   const viewDraft = {
@@ -204,32 +196,13 @@ export const EpisodeBookmarkEditorScreen = () => {
       if (audioUnavailableReason) toast.info(audioUnavailableReason);
       return;
     }
-    let fileUri: string | null = null;
-    setIsExporting(true);
-    try {
-      await playerService.restoreListeningPositionAfterPreview();
-      const result = await extractClipExportFile({
-        plan: savedPlan,
-        bookTitle: `${draft.podcastTitle} - ${draft.episodeTitle}`,
-        bookmarkTitle: savedBookmark.title,
-        outputFormat: audioAvailability.outputFormat,
-      });
-      fileUri = result.fileUri;
-      if (!(await Sharing.isAvailableAsync())) {
-        toast.info("Sharing is not available on this device");
-        return;
-      }
-      await Sharing.shareAsync(fileUri, {
-        dialogTitle: "Export clip",
-        mimeType: result.mimeType,
-        UTI: result.uti,
-      });
-    } catch (error) {
-      toast.error(getClipExportErrorMessage(error));
-    } finally {
-      setIsExporting(false);
-      await deleteClipExportFile(fileUri);
-    }
+    await clipShare.shareAudio({
+      plan: savedPlan,
+      bookTitle: `${draft.podcastTitle} - ${draft.episodeTitle}`,
+      bookmarkTitle: savedBookmark.title,
+      outputFormat: audioAvailability.outputFormat,
+      dialogTitle: "Export clip",
+    });
   };
 
   const handleExportTranscript = async () => {
@@ -242,41 +215,27 @@ export const EpisodeBookmarkEditorScreen = () => {
       if (transcriptUnavailableReason) toast.info(transcriptUnavailableReason);
       return;
     }
-    let fileUri: string | null = null;
-    setIsExportingTranscript(true);
-    try {
-      await playerService.restoreListeningPositionAfterPreview();
-      const transcription = await transcribeClipSourcePlan({ plan: savedPlan });
-      if (!transcription.text.trim()) throw new Error("Clip Transcription did not return text");
-      const result = await createClipTranscriptExportFile({
-        bookTitle: `${draft.podcastTitle} - ${draft.episodeTitle}`,
-        sourceLabel: "Episode",
-        sourceTitle: draft.episodeTitle,
-        secondaryTitle: draft.podcastTitle,
-        bookmarkTitle: savedBookmark.title,
-        range: savedPlan.range,
-        // Episodes have no Book Transcript, so this path is always recognized
-        // speech (ADR 0036 is books-only).
-        text: transcription.text,
-        source: "recognized",
-        note: savedBookmark.note,
-      });
-      fileUri = result.fileUri;
-      if (!(await Sharing.isAvailableAsync())) {
-        toast.info("Sharing is not available on this device");
-        return;
-      }
-      await Sharing.shareAsync(fileUri, {
-        dialogTitle: "Export clip transcript",
-        mimeType: result.mimeType,
-        UTI: result.uti,
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Unable to export clip transcript");
-    } finally {
-      setIsExportingTranscript(false);
-      await deleteClipTranscriptExportFile(fileUri);
-    }
+    await clipShare.shareTranscript({
+      dialogTitle: "Export clip transcript",
+      buildInput: async (markStage) => {
+        markStage("transcribe_clip");
+        const transcription = await transcribeClipSourcePlan({ plan: savedPlan });
+        if (!transcription.text.trim()) throw new Error("Clip Transcription did not return text");
+        return {
+          bookTitle: `${draft.podcastTitle} - ${draft.episodeTitle}`,
+          sourceLabel: "Episode",
+          sourceTitle: draft.episodeTitle,
+          secondaryTitle: draft.podcastTitle,
+          bookmarkTitle: savedBookmark.title,
+          range: savedPlan.range,
+          // Episodes have no Book Transcript, so this path is always recognized
+          // speech (ADR 0036 is books-only).
+          text: transcription.text,
+          source: "recognized",
+          note: savedBookmark.note,
+        };
+      },
+    });
   };
 
   return (

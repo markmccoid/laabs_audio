@@ -206,6 +206,6 @@ describe("default title", () => {
     expect(resolveDefaultBookmarkTitle({ chapterTitle: "Chapter 3", startSeconds: 3725, kind: "point" })).toBe(
       "Chapter 3 · 1:02:05",
     );
-    expect(resolveDefaultBookmarkTitle({ startSeconds: 65, kind: "clip" })).toBe("Clip · 1:05");
+    expect(resolveDefaultBookmarkTitle({ startSeconds: 65, kind: "clip" })).toBe("Clip · 01:05");
   });
 });

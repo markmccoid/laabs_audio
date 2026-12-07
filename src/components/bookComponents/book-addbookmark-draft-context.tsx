@@ -26,17 +26,31 @@ type BookmarkDraftState = {
   anchorSeconds?: number;
 };
 
+/**
+ * The draft behind a bookmark editor. Books provide it with
+ * `BookmarkSheetDraftProvider` (the two-detent Bookmark Sheet, add and detail alike);
+ * episodes adapt their own draft through `BookmarkDraftAdapterProvider` for the shared
+ * `BookmarkClipEditor`.
+ */
 export type BookmarkDraftContextValue = BookmarkDraftState & {
+  /** Episode adapter only (`BookmarkClipEditor`); the Bookmark Sheet ignores it. */
   targetEpisodeId?: string | null;
+  /** Episode adapter only (`BookmarkClipEditor`); the Bookmark Sheet ignores it. */
   mediaDurationSeconds?: number;
   setTitle: (title: string) => void;
   setLocalNote: (localNote: string) => void;
   setPointPosition: (positionSeconds: number) => void;
   setClipRange: (startSeconds: number, endSeconds: number) => void;
+  /**
+   * Legacy Point → Clip seed (fixed 30s forward), used only by `BookmarkClipEditor`.
+   * The Bookmark Sheet seeds with `resolveClipSeedFromPoint` instead.
+   */
   convertToClipDraft: (options?: { durationSeconds?: number; bookDurationSeconds?: number }) => void;
   removeClip: () => void;
   seedFromBookmark: (bookmark: LocalBookmarkRecord) => void;
 };
+
+export type BookmarkSheetDraft = BookmarkDraftContextValue;
 
 const BookmarkDraftContext = createContext<BookmarkDraftContextValue | null>(null);
 
@@ -64,6 +78,11 @@ const resolveSecondsParam = (value: string | string[] | undefined) => {
   return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : null;
 };
 
+/**
+ * The book draft for the Bookmark Sheet, for a new bookmark and a saved one alike
+ * (detail seeds it from the record). Named "Add" for history; prefer the
+ * `BookmarkSheetDraftProvider` / `useBookmarkSheetDraft` names.
+ */
 export const BookAddBookmarkDraftProvider = ({ children }: { children: ReactNode }) => {
   const playbackLibraryItemId = usePlaybackStore((state) => state.libraryItemId);
   const playbackPositionMs = usePlaybackStore((state) => state.positionMs);
@@ -193,3 +212,6 @@ export const useBookAddBookmarkDraft = () => {
   }
   return context;
 };
+
+export const BookmarkSheetDraftProvider = BookAddBookmarkDraftProvider;
+export const useBookmarkSheetDraft = useBookAddBookmarkDraft;

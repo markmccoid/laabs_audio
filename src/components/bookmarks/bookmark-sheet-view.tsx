@@ -35,7 +35,8 @@ export type BookmarkSheetExportModel = {
 
 export type BookmarkSheetViewModel = {
   lifecycle: BookmarkSheetLifecycle;
-  recordFound: boolean;
+  /** Set when there is nothing to edit (no book loaded, or the record is gone). */
+  unavailableMessage: string | null;
   isSaving: boolean;
   kind: BookmarkSheetKind;
   title: string;
@@ -580,11 +581,11 @@ export const BookmarkSheetView = ({
     </View>
   );
 
-  if (!model.recordFound) {
+  if (model.unavailableMessage) {
     return (
       <View style={{ flex: 1, padding: 16, gap: 16, backgroundColor: themeColors.bg }}>
         {renderHeader()}
-        <Text style={{ color: themeColors.textMuted, fontSize: 14 }}>Bookmark not found.</Text>
+        <Text style={{ color: themeColors.textMuted, fontSize: 14 }}>{model.unavailableMessage}</Text>
       </View>
     );
   }

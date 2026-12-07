@@ -1,10 +1,9 @@
 import {
   clampWindowStart,
   resolveEdgeAutoScroll,
+  resolveEdgeBounds,
   resolveFineScrubRate,
   resolveTickSteps,
-  MAX_CLIP_SECONDS,
-  MIN_CLIP_SECONDS,
   type BookmarkSheetKind,
   type TrimWindow,
 } from "@/bookmarks/bookmark-sheet-model";
@@ -97,6 +96,7 @@ const PLAYHEAD_HIT_SLOP = 24;
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
+/** Runs on the UI thread, so it cannot reuse the JS-side `formatBookmarkDraftTime`. */
 const formatTickLabel = (seconds: number) => {
   "worklet";
   const total = Math.max(0, Math.round(seconds));
@@ -363,14 +363,12 @@ export const BookmarkTape = ({
     } else if (current === TARGET_PIN) {
       start.set(Math.min(Math.max(start.get() + deltaSeconds, 0), total));
       end.set(start.get());
-    } else if (current === TARGET_START) {
-      const min = Math.max(0, end.get() - MAX_CLIP_SECONDS);
-      const max = Math.max(0, end.get() - MIN_CLIP_SECONDS);
-      start.set(Math.min(Math.max(start.get() + deltaSeconds, min), max));
-    } else if (current === TARGET_END) {
-      const min = Math.min(total, start.get() + MIN_CLIP_SECONDS);
-      const max = Math.min(total, start.get() + MAX_CLIP_SECONDS);
-      end.set(Math.min(Math.max(end.get() + deltaSeconds, min), max));
+    } else if (current === TARGET_START || current === TARGET_END) {
+      const edge = current === TARGET_START ? "start" : "end";
+      const range = { startSeconds: start.get(), endSeconds: end.get() };
+      const { min, max } = resolveEdgeBounds(edge, range, total);
+      const moved = edge === "start" ? start : end;
+      moved.set(Math.min(Math.max(moved.get() + deltaSeconds, min), max));
     }
   };
 

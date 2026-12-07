@@ -1,0 +1,245 @@
+import {
+  clampClipRange,
+  clampWindowStart,
+  CLIP_SEED_SECONDS,
+  fitWindowToRange,
+  MIN_CLIP_SECONDS,
+  quantizeClipRange,
+  quantizePointSeconds,
+  resolveClipSeedFromPoint,
+  resolveEffectiveSpan,
+  resolveInitialWindow,
+  snapToNearestBoundary,
+  zoomWindowAround,
+  type BookmarkSheetKind,
+  type ClipRange,
+  type TrimWindow,
+} from "@/bookmarks/bookmark-sheet-model";
+import type { TapeEdge } from "@/components/bookmarks/bookmark-tape";
+import type { LocalBookmarkRecord } from "@/store/device-books-store";
+import { impactAsync, ImpactFeedbackStyle } from "expo-haptics";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { BookmarkSheetDraft } from "../book-addbookmark-draft-context";
+
+/**
+ * The Bookmark Sheet's range and Trim Window: what the draft marks (a pin or a clip),
+ * every way the listener changes it (drag, nudge, Mark In/Out, kind switch), and the
+ * window the Tape shows. Edits are snapped to chapter starts, held to the clip rules,
+ * and quantized to whole seconds before they reach the draft. `onStartChanged` fires
+ * whenever an edit moves the start, so the suggested title can follow it.
+ */
+export const useBookmarkSheetRange = ({
+  draft,
+  mode,
+  ready,
+  durationSeconds,
+  chapterStartsSeconds,
+  onStartChanged,
+}: {
+  draft: BookmarkSheetDraft;
+  mode: "add" | "detail";
+  /** True once the draft holds what the sheet edits (seeded, or nothing to seed). */
+  ready: boolean;
+  durationSeconds: number;
+  chapterStartsSeconds: readonly number[];
+  onStartChanged: (startSeconds: number, kind: BookmarkSheetKind) => void;
+}) => {
+  const kind: BookmarkSheetKind = draft.kind === "clip" && draft.clipEndSeconds !== null ? "clip" : "point";
+  const isClip = kind === "clip";
+  const committedRange: ClipRange = {
+    startSeconds: draft.positionSeconds,
+    endSeconds: isClip ? (draft.clipEndSeconds ?? draft.positionSeconds) : draft.positionSeconds,
+  };
+  const [liveRange, setLiveRange] = useState<ClipRange | null>(null);
+  const shownRange = liveRange ?? committedRange;
+  const [rangeVersion, setRangeVersion] = useState(0);
+  const [rangeTouched, setRangeTouched] = useState(false);
+  const pinMovedRef = useRef(mode === "detail");
+  const anchorSeconds = draft.anchorSeconds ?? draft.positionSeconds;
+
+  const [storedWindow, setStoredWindow] = useState<TrimWindow | null>(null);
+  useEffect(() => {
+    if (storedWindow || !ready) return;
+    setStoredWindow(resolveInitialWindow({ kind, range: committedRange, durationSeconds }));
+    // Only on first seed; later windows come from the user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, storedWindow]);
+  const trimWindow = useMemo<TrimWindow | null>(() => {
+    if (!storedWindow) return null;
+    const span = resolveEffectiveSpan(storedWindow.spanSeconds, durationSeconds);
+    return { spanSeconds: span, startSeconds: clampWindowStart(storedWindow.startSeconds, span, durationSeconds) };
+  }, [durationSeconds, storedWindow]);
+
+  const commit = useCallback(
+    (nextKind: BookmarkSheetKind, range: ClipRange) => {
+      if (nextKind === "clip") {
+        draft.setClipRange(range.startSeconds, range.endSeconds);
+      } else {
+        if (draft.kind === "clip") draft.removeClip();
+        draft.setPointPosition(range.startSeconds);
+      }
+      setLiveRange(null);
+      setRangeTouched(true);
+      setRangeVersion((version) => version + 1);
+    },
+    [draft],
+  );
+
+  const commitPin = (seconds: number) => {
+    const pin = quantizePointSeconds(seconds, durationSeconds);
+    pinMovedRef.current = true;
+    commit("point", { startSeconds: pin, endSeconds: pin });
+    onStartChanged(pin, "point");
+  };
+
+  const commitClip = (range: ClipRange, edge: "start" | "end", options?: { startMoved?: boolean }) => {
+    const quantized = quantizeClipRange(clampClipRange(range, durationSeconds, edge), durationSeconds);
+    commit("clip", quantized);
+    if (options?.startMoved ?? edge === "start") onStartChanged(quantized.startSeconds, "clip");
+    return quantized;
+  };
+
+  const fitWindow = (range: ClipRange, nextKind: BookmarkSheetKind) => {
+    setStoredWindow(
+      nextKind === "clip"
+        ? fitWindowToRange(range, durationSeconds)
+        : resolveInitialWindow({ kind: "point", range, durationSeconds }),
+    );
+  };
+
+  const snapEdge = (seconds: number) => {
+    if (!trimWindow) return seconds;
+    const snap = snapToNearestBoundary({
+      rawSeconds: seconds,
+      snapPointsSeconds: chapterStartsSeconds,
+      spanSeconds: trimWindow.spanSeconds,
+    });
+    if (snap.snapped) void impactAsync(ImpactFeedbackStyle.Medium).catch(() => undefined);
+    return snap.seconds;
+  };
+
+  const changeKind = (nextKind: BookmarkSheetKind) => {
+    if (nextKind === kind) return;
+    if (nextKind === "clip") {
+      const seed = resolveClipSeedFromPoint({
+        pinSeconds: draft.positionSeconds,
+        anchorSeconds,
+        pinMoved: pinMovedRef.current,
+        durationSeconds,
+      });
+      const range = quantizeClipRange(seed, durationSeconds);
+      commit("clip", range);
+      fitWindow(range, "clip");
+      onStartChanged(range.startSeconds, "clip");
+      return;
+    }
+    commit("point", { startSeconds: draft.positionSeconds, endSeconds: draft.positionSeconds });
+    onStartChanged(draft.positionSeconds, "point");
+  };
+
+  /** While a finger is down: whole seconds, without touching the draft. */
+  const showDrag = (edge: TapeEdge, startSeconds: number, endSeconds: number) =>
+    setLiveRange(
+      edge === "pin"
+        ? { startSeconds: Math.round(startSeconds), endSeconds: Math.round(startSeconds) }
+        : { startSeconds: Math.floor(startSeconds), endSeconds: Math.ceil(endSeconds) },
+    );
+
+  const endDrag = (edge: TapeEdge, rawStart: number, rawEnd: number) => {
+    if (edge === "pin") {
+      commitPin(snapEdge(rawStart));
+      return;
+    }
+    commitClip(
+      edge === "start"
+        ? { startSeconds: snapEdge(rawStart), endSeconds: rawEnd }
+        : { startSeconds: rawStart, endSeconds: snapEdge(rawEnd) },
+      edge,
+    );
+  };
+
+  const nudge = (edge: TapeEdge, delta: number) => {
+    if (edge === "pin" || !isClip) {
+      commitPin(draft.positionSeconds + delta);
+      return;
+    }
+    const { startSeconds, endSeconds } = committedRange;
+    commitClip(
+      edge === "start"
+        ? { startSeconds: startSeconds + delta, endSeconds }
+        : { startSeconds, endSeconds: endSeconds + delta },
+      edge,
+    );
+  };
+
+  /** Mark In at the playhead (Pin Here for a point). */
+  const markIn = (at: number) => {
+    if (!isClip) {
+      commitPin(at);
+      return;
+    }
+    // Marking in past the end starts a fresh clip there rather than squashing it.
+    if (at > committedRange.endSeconds - MIN_CLIP_SECONDS) {
+      commitClip({ startSeconds: at, endSeconds: at + CLIP_SEED_SECONDS }, "end", { startMoved: true });
+    } else {
+      commitClip({ startSeconds: at, endSeconds: committedRange.endSeconds }, "start");
+    }
+  };
+
+  /** Mark Out at the playhead ("Make Clip" for a point). */
+  const markOut = (at: number) => {
+    const start = committedRange.startSeconds;
+    if (!isClip) {
+      // From the pin to the playhead when that is a real span, else the seeded clip.
+      if (at < start + MIN_CLIP_SECONDS) {
+        changeKind("clip");
+        return;
+      }
+      fitWindow(commitClip({ startSeconds: start, endSeconds: at }, "end", { startMoved: true }), "clip");
+      return;
+    }
+    // Marking out before the start ends a fresh clip there.
+    const range =
+      at < start + MIN_CLIP_SECONDS
+        ? { startSeconds: Math.max(0, at - CLIP_SEED_SECONDS), endSeconds: at }
+        : { startSeconds: start, endSeconds: at };
+    commitClip(range, "end", { startMoved: true });
+  };
+
+  const zoom = (span: number | "fit") => {
+    if (!trimWindow) return;
+    if (span === "fit") {
+      fitWindow(committedRange, kind);
+      return;
+    }
+    const focus = isClip ? (committedRange.startSeconds + committedRange.endSeconds) / 2 : committedRange.startSeconds;
+    setStoredWindow(zoomWindowAround({ window: trimWindow, nextSpanSeconds: span, focusSeconds: focus, durationSeconds }));
+  };
+
+  /** Back to the saved record's range (the caller restores the draft itself). */
+  const showRecord = (record: LocalBookmarkRecord) => {
+    setLiveRange(null);
+    setRangeVersion((version) => version + 1);
+    const end = record.kind === "clip" ? (record.endTimeSeconds ?? record.startTimeSeconds) : record.startTimeSeconds;
+    fitWindow({ startSeconds: record.startTimeSeconds, endSeconds: end }, record.kind);
+  };
+
+  return {
+    kind,
+    isClip,
+    committedRange,
+    shownRange,
+    rangeVersion,
+    rangeTouched,
+    trimWindow,
+    setWindow: setStoredWindow,
+    changeKind,
+    showDrag,
+    endDrag,
+    nudge,
+    markIn,
+    markOut,
+    zoom,
+    showRecord,
+  };
+};

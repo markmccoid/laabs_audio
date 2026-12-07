@@ -10,13 +10,20 @@
  * first or last syllable.
  */
 
+import { MAX_CLIP_DURATION_SECONDS, MIN_CLIP_DURATION_SECONDS } from "@/components/bookComponents/clip-timing";
+import { formatBookmarkDraftTime } from "./bookmark-draft";
+
+/** Fine Scrubbing is shared with the Scrubber. */
+export { resolveFineScrubRate } from "@/components/sliders/fine-scrub";
+
 export type BookmarkSheetKind = "point" | "clip";
 export type ClipEdge = "start" | "end";
 export type ClipRange = { startSeconds: number; endSeconds: number };
 export type TrimWindow = { startSeconds: number; spanSeconds: number };
 
-export const MIN_CLIP_SECONDS = 5;
-export const MAX_CLIP_SECONDS = 3600;
+/** The clip length rules every clip editor shares (5s to one hour). */
+export const MIN_CLIP_SECONDS = MIN_CLIP_DURATION_SECONDS;
+export const MAX_CLIP_SECONDS = MAX_CLIP_DURATION_SECONDS;
 /** Trim Window zoom presets: 15s · 1m · 5m · 15m · 60m. */
 export const ZOOM_SPANS_SECONDS = [15, 60, 300, 900, 3600] as const;
 /** A fresh Point Bookmark lands a little before "now": people react late. */
@@ -236,16 +243,6 @@ export const resolveEdgeAutoScroll = (handleX: number, width: number) => {
   return 0;
 };
 
-/** Fine Scrubbing (same steps as the Chapter Scrubber): slower further from the tape. */
-export const resolveFineScrubRate = (verticalDistance: number) => {
-  "worklet";
-  const distance = Math.abs(verticalDistance);
-  if (distance >= 150) return 0.125;
-  if (distance >= 100) return 0.25;
-  if (distance >= 50) return 0.5;
-  return 1;
-};
-
 // ---------------------------------------------------------------------------
 // Snapping
 // ---------------------------------------------------------------------------
@@ -335,15 +332,6 @@ export const resolveSheetResume = ({
 
 const TITLE_WORDS = 7;
 
-export const formatTitleClock = (seconds: number) => {
-  const total = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const secs = total % 60;
-  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
-  return `${hours > 0 ? `${hours}:` : ""}${mm}:${String(secs).padStart(2, "0")}`;
-};
-
 /**
  * Suggested title: the opening words at the start when a transcript covers it,
  * otherwise "{Chapter} · {time}", otherwise "Bookmark · {time}".
@@ -365,7 +353,7 @@ export const resolveDefaultBookmarkTitle = ({
     return words.length > TITLE_WORDS ? `${opening}…` : opening;
   }
   const label = chapterTitle?.trim() || (kind === "clip" ? "Clip" : "Bookmark");
-  return `${label} · ${formatTitleClock(startSeconds)}`;
+  return `${label} · ${formatBookmarkDraftTime(startSeconds)}`;
 };
 
 /** Chapter containing a position, for titles and the chapter readout. */
