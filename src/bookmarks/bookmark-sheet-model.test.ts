@@ -1,0 +1,211 @@
+import {
+  clampClipRange,
+  fitWindowToRange,
+  quantizeClipRange,
+  resolveBookmarkSheetLifecycle,
+  resolveClipSeedFromPoint,
+  resolveDefaultBookmarkTitle,
+  resolveEdgeAutoScroll,
+  resolveEdgeBounds,
+  resolveFineScrubRate,
+  resolveInitialWindow,
+  resolvePointSeedSeconds,
+  resolvePreviewTailRange,
+  resolveSheetResume,
+  resolveTickSteps,
+  snapToNearestBoundary,
+  zoomWindowAround,
+} from "./bookmark-sheet-model";
+
+const HOUR = 3600;
+
+describe("seeds", () => {
+  it("drops a fresh pin three seconds before the Listening Position", () => {
+    expect(resolvePointSeedSeconds(100.6)).toBe(97);
+    expect(resolvePointSeedSeconds(1)).toBe(0);
+  });
+
+  it("seeds an untouched pin's clip as the last 15 seconds heard", () => {
+    expect(
+      resolveClipSeedFromPoint({ pinSeconds: 97, anchorSeconds: 100, pinMoved: false, durationSeconds: HOUR }),
+    ).toEqual({ startSeconds: 85, endSeconds: 100 });
+  });
+
+  it("seeds a moved pin's clip forward from the pin", () => {
+    expect(
+      resolveClipSeedFromPoint({ pinSeconds: 40, anchorSeconds: 100, pinMoved: true, durationSeconds: HOUR }),
+    ).toEqual({ startSeconds: 40, endSeconds: 55 });
+  });
+
+  it("keeps seeds valid at the start and end of the media", () => {
+    expect(
+      resolveClipSeedFromPoint({ pinSeconds: 0, anchorSeconds: 2, pinMoved: false, durationSeconds: HOUR }),
+    ).toEqual({ startSeconds: 0, endSeconds: 5 });
+    expect(
+      resolveClipSeedFromPoint({ pinSeconds: 3595, anchorSeconds: 3598, pinMoved: true, durationSeconds: HOUR }),
+    ).toEqual({ startSeconds: 3595, endSeconds: 3600 });
+  });
+});
+
+describe("range rules", () => {
+  it("holds the 5 second minimum against the edge being moved", () => {
+    expect(clampClipRange({ startSeconds: 98, endSeconds: 100 }, HOUR, "start")).toEqual({
+      startSeconds: 95,
+      endSeconds: 100,
+    });
+    expect(clampClipRange({ startSeconds: 98, endSeconds: 100 }, HOUR, "end")).toEqual({
+      startSeconds: 98,
+      endSeconds: 103,
+    });
+  });
+
+  it("holds the one hour maximum", () => {
+    expect(clampClipRange({ startSeconds: 0, endSeconds: 5000 }, 10_000, "end").endSeconds).toBe(3600);
+    expect(clampClipRange({ startSeconds: 0, endSeconds: 5000 }, 10_000, "start").startSeconds).toBe(1400);
+  });
+
+  it("exposes the bounds an edge can travel", () => {
+    expect(resolveEdgeBounds("start", { startSeconds: 50, endSeconds: 60 }, HOUR)).toEqual({ min: 0, max: 55 });
+    expect(resolveEdgeBounds("end", { startSeconds: 50, endSeconds: 60 }, 70)).toEqual({ min: 55, max: 70 });
+  });
+
+  it("floors the start and ceils the end so nothing is clipped off", () => {
+    expect(quantizeClipRange({ startSeconds: 10.7, endSeconds: 20.2 }, HOUR)).toEqual({
+      startSeconds: 10,
+      endSeconds: 21,
+    });
+    expect(quantizeClipRange({ startSeconds: 10, endSeconds: 20 }, HOUR)).toEqual({
+      startSeconds: 10,
+      endSeconds: 20,
+    });
+  });
+});
+
+describe("trim window", () => {
+  it("centres a point in a one minute window", () => {
+    expect(
+      resolveInitialWindow({ kind: "point", range: { startSeconds: 600, endSeconds: 600 }, durationSeconds: HOUR }),
+    ).toEqual({ startSeconds: 570, spanSeconds: 60 });
+  });
+
+  it("fits a clip in the smallest preset with room around it", () => {
+    expect(fitWindowToRange({ startSeconds: 100, endSeconds: 130 }, HOUR)).toEqual({
+      startSeconds: 85,
+      spanSeconds: 60,
+    });
+    expect(fitWindowToRange({ startSeconds: 0, endSeconds: 3000 }, 10_000).spanSeconds).toBe(3750);
+  });
+
+  it("never shows past the media", () => {
+    expect(fitWindowToRange({ startSeconds: 0, endSeconds: 20 }, 25)).toEqual({ startSeconds: 0, spanSeconds: 25 });
+    expect(
+      resolveInitialWindow({ kind: "point", range: { startSeconds: 3590, endSeconds: 3590 }, durationSeconds: HOUR }),
+    ).toEqual({ startSeconds: 3540, spanSeconds: 60 });
+  });
+
+  it("zooms around a focus point", () => {
+    expect(
+      zoomWindowAround({
+        window: { startSeconds: 570, spanSeconds: 60 },
+        nextSpanSeconds: 15,
+        focusSeconds: 600,
+        durationSeconds: HOUR,
+      }),
+    ).toEqual({ startSeconds: 592.5, spanSeconds: 15 });
+  });
+
+  it("picks readable tick steps", () => {
+    expect(resolveTickSteps(15)).toEqual({ major: 5, minor: 1 });
+    expect(resolveTickSteps(60)).toEqual({ major: 10, minor: 2 });
+    expect(resolveTickSteps(3600)).toEqual({ major: 600, minor: 120 });
+  });
+
+  it("auto-scrolls harder the deeper a handle sits in an edge zone", () => {
+    expect(resolveEdgeAutoScroll(150, 300)).toBe(0);
+    expect(resolveEdgeAutoScroll(0, 300)).toBe(-1);
+    expect(resolveEdgeAutoScroll(300, 300)).toBe(1);
+    expect(resolveEdgeAutoScroll(282, 300)).toBeCloseTo(0.5);
+  });
+
+  it("slows the handle as the finger moves away from the tape", () => {
+    expect(resolveFineScrubRate(10)).toBe(1);
+    expect(resolveFineScrubRate(-60)).toBe(0.5);
+    expect(resolveFineScrubRate(120)).toBe(0.25);
+    expect(resolveFineScrubRate(200)).toBe(0.125);
+  });
+});
+
+describe("snapping", () => {
+  it("snaps within a zoom-scaled radius", () => {
+    expect(snapToNearestBoundary({ rawSeconds: 100.4, snapPointsSeconds: [100], spanSeconds: 15 })).toEqual({
+      seconds: 100,
+      snapped: true,
+    });
+    expect(snapToNearestBoundary({ rawSeconds: 101, snapPointsSeconds: [100], spanSeconds: 15 }).snapped).toBe(false);
+    expect(snapToNearestBoundary({ rawSeconds: 103, snapPointsSeconds: [100, 104], spanSeconds: 3600 })).toEqual({
+      seconds: 104,
+      snapped: true,
+    });
+  });
+});
+
+describe("last 5 seconds", () => {
+  it("plays the tail of the clip, or all of a short one", () => {
+    expect(resolvePreviewTailRange({ startSeconds: 100, endSeconds: 120 })).toEqual({ startSeconds: 115, endSeconds: 120 });
+    expect(resolvePreviewTailRange({ startSeconds: 100, endSeconds: 104 })).toEqual({ startSeconds: 100, endSeconds: 104 });
+  });
+});
+
+describe("lifecycle", () => {
+  it("derives the header state", () => {
+    expect(resolveBookmarkSheetLifecycle({ hasSavedRecord: false, isDirty: true, isBusy: false })).toBe("new");
+    expect(resolveBookmarkSheetLifecycle({ hasSavedRecord: true, isDirty: false, isBusy: false })).toBe("clean");
+    expect(resolveBookmarkSheetLifecycle({ hasSavedRecord: true, isDirty: true, isBusy: false })).toBe("dirty");
+    expect(resolveBookmarkSheetLifecycle({ hasSavedRecord: true, isDirty: true, isBusy: true })).toBe("busy");
+  });
+});
+
+describe("resume after the sheet", () => {
+  it("does nothing when the book was not playing at open", () => {
+    expect(resolveSheetResume({ wasPlayingAtOpen: false, pausedAtMs: 1, nowMs: 100_000 })).toEqual({
+      resume: false,
+      applyAutoRewind: false,
+    });
+  });
+
+  it("resumes without rewinding after a short visit", () => {
+    expect(resolveSheetResume({ wasPlayingAtOpen: true, pausedAtMs: 0, nowMs: 30_000 })).toEqual({
+      resume: true,
+      applyAutoRewind: false,
+    });
+  });
+
+  it("lets Auto-Rewind apply after a long visit", () => {
+    expect(resolveSheetResume({ wasPlayingAtOpen: true, pausedAtMs: 0, nowMs: 61_000 })).toEqual({
+      resume: true,
+      applyAutoRewind: true,
+    });
+  });
+});
+
+describe("default title", () => {
+  it("uses the opening words when a transcript covers the start", () => {
+    expect(
+      resolveDefaultBookmarkTitle({
+        transcriptText: "It was the best of times, it was the worst of times.",
+        startSeconds: 10,
+        kind: "point",
+      }),
+    ).toBe("It was the best of times, it…");
+    expect(resolveDefaultBookmarkTitle({ transcriptText: "Call me Ishmael.", startSeconds: 10, kind: "clip" })).toBe(
+      "Call me Ishmael",
+    );
+  });
+
+  it("falls back to the chapter and time, then to the kind", () => {
+    expect(resolveDefaultBookmarkTitle({ chapterTitle: "Chapter 3", startSeconds: 3725, kind: "point" })).toBe(
+      "Chapter 3 · 1:02:05",
+    );
+    expect(resolveDefaultBookmarkTitle({ startSeconds: 65, kind: "clip" })).toBe("Clip · 1:05");
+  });
+});

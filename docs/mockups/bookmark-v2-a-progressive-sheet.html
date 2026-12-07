@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bookmark v2 · A — Two-Detent Progressive Sheet</title>
+<style>
+  :root[data-theme="light"] {
+    --page: #e4e0d6; --bg: #f5f0e6; --surface: #ffffff; --text: #122017; --muted: #5a695f;
+    --border: #d5ded8; --accent: #1f6f43; --accent-fg: #ffffff; --gold: #d4af37;
+    --out: #b86e05; --tape: #f3f1ea; --tape-line: rgba(18,32,23,.07); --speech: rgba(31,111,67,.20);
+    --range: rgba(31,111,67,.13); --scrim: rgba(18,32,23,.28); --chip: #eef2ee; --shadow: 0 20px 50px rgba(0,0,0,.18);
+  }
+  :root[data-theme="dark"] {
+    --page: #050806; --bg: #0f1713; --surface: #16211b; --text: #e9f3ec; --muted: #9bb0a2;
+    --border: #2a3a31; --accent: #3ea56d; --accent-fg: #000000; --gold: #d4af37;
+    --out: #f0a83a; --tape: #0b120e; --tape-line: rgba(233,243,236,.06); --speech: rgba(62,165,109,.30);
+    --range: rgba(62,165,109,.16); --scrim: rgba(0,0,0,.5); --chip: #1d2a23; --shadow: 0 20px 50px rgba(0,0,0,.6);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; background: var(--page); color: var(--text); -webkit-font-smoothing: antialiased; min-height: 100vh; padding: 24px; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .layout { display: grid; grid-template-columns: 395px minmax(0, 560px); gap: 28px; justify-content: center; align-items: start; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; justify-items: center; } }
+
+  /* phone */
+  .phone { width: 395px; height: 820px; border-radius: 54px; padding: 10px; background: linear-gradient(145deg,#2a2b2e,#0d0d10); box-shadow: var(--shadow), inset 0 0 0 1.5px rgba(255,255,255,.12); }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 45px; overflow: hidden; background: var(--bg); user-select: none; -webkit-user-select: none; }
+  .status { height: 50px; display: flex; justify-content: space-between; align-items: center; padding: 6px 30px 0; font-size: 14px; font-weight: 600; }
+  .island { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 118px; height: 34px; border-radius: 20px; background: #000; z-index: 50; }
+
+  /* player behind */
+  .player { padding: 8px 26px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .cover { width: 250px; height: 250px; border-radius: 18px; background: linear-gradient(135deg,#2f5d46 0%,#1b3327 45%,#c79a3b 140%); box-shadow: 0 18px 40px rgba(0,0,0,.25); display: flex; align-items: flex-end; padding: 18px; color: #f8f3e6; font-family: Georgia, serif; font-size: 22px; line-height: 1.15; }
+  .p-title { font-size: 19px; font-weight: 700; text-align: center; }
+  .p-sub { font-size: 13px; color: var(--muted); margin-top: -10px; }
+  .p-progress { width: 100%; }
+  .p-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+  .p-fill { height: 100%; background: var(--accent); width: 30%; }
+  .p-times { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .p-ctrls { display: flex; align-items: center; gap: 34px; }
+  .p-ctrls button { background: none; border: none; color: var(--text); font-size: 15px; font-weight: 700; cursor: pointer; }
+  .p-play { width: 70px; height: 70px; border-radius: 50%; background: var(--accent) !important; color: var(--accent-fg) !important; font-size: 26px !important; }
+  .p-actions { display: flex; gap: 10px; width: 100%; justify-content: space-between; margin-top: 4px; }
+  .p-act { flex: 1; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 14px; padding: 10px 0; font-size: 12px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .p-act.hot { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+  .p-act .ico { font-size: 17px; }
+
+  /* sheet */
+  .scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity .28s; z-index: 10; }
+  .scrim.on { opacity: 1; pointer-events: auto; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; height: 56%; background: var(--surface); border-radius: 26px 26px 0 0; z-index: 20; transform: translateY(105%); transition: transform .34s cubic-bezier(.2,.9,.25,1), height .34s cubic-bezier(.2,.9,.25,1); display: flex; flex-direction: column; box-shadow: 0 -8px 30px rgba(0,0,0,.15); }
+  .sheet.open { transform: translateY(0); }
+  .sheet.large { height: 93%; }
+  .grab-zone { padding: 8px 0 4px; cursor: grab; touch-action: none; }
+  .grabber { width: 38px; height: 5px; border-radius: 3px; background: var(--border); margin: 0 auto; }
+  .sheet-body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 2px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+  .sheet-body::-webkit-scrollbar { display: none; }
+
+  .head { display: flex; align-items: center; justify-content: space-between; }
+  .head h3 { font-size: 15px; font-weight: 700; }
+  .txt-btn { background: none; border: none; color: var(--accent); font-size: 15px; cursor: pointer; padding: 4px 2px; }
+  .pill-btn { background: var(--accent); color: var(--accent-fg); border: none; font-weight: 700; font-size: 14px; border-radius: 999px; padding: 7px 16px; cursor: pointer; }
+  .pill-btn:disabled { opacity: .35; cursor: not-allowed; }
+
+  .title-wrap { position: relative; }
+  .title-in { width: 100%; font-size: 19px; font-weight: 700; color: var(--text); background: var(--chip); border: 1px solid transparent; border-radius: 12px; padding: 10px 40px 10px 12px; outline: none; transition: opacity .18s; }
+  .title-in:focus { border-color: var(--accent); background: var(--surface); }
+  .title-in.fade { opacity: .25; }
+  .auto-badge { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 11px; font-weight: 700; color: var(--gold); background: color-mix(in srgb, var(--gold) 16%, transparent); border-radius: 6px; padding: 2px 6px; pointer-events: none; }
+
+  .pb-chip { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); background: var(--chip); border-radius: 10px; padding: 7px 10px; }
+  .pb-chip b { color: var(--text); }
+  .pb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+  .pb-dot.live { animation: pulse 1.2s infinite; }
+  .pb-dot.paused { background: var(--gold); }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  .row { display: flex; align-items: center; gap: 8px; }
+  .seg { display: flex; background: var(--chip); border-radius: 10px; padding: 2px; }
+  .seg button { border: none; background: none; color: var(--muted); font-weight: 600; font-size: 13px; padding: 6px 14px; border-radius: 8px; cursor: pointer; }
+  .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .spacer { flex: 1; }
+  .chip-btn { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 5px 9px; font-size: 12px; font-weight: 600; cursor: pointer; position: relative; }
+  .chip-btn:disabled { opacity: .35; cursor: default; }
+  .zoom-menu { position: absolute; top: 110%; right: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); padding: 4px; display: none; z-index: 30; min-width: 120px; }
+  .zoom-menu.on { display: block; }
+  .zoom-menu div { padding: 7px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; text-align: left; }
+  .zoom-menu div:hover { background: var(--chip); }
+  .zoom-menu .sel { color: var(--accent); font-weight: 700; }
+
+  .readout { display: grid; grid-template-columns: 1fr auto 1fr; background: var(--chip); border-radius: 14px; padding: 8px 12px; align-items: center; }
+  .ro-col { display: flex; flex-direction: column; gap: 1px; }
+  .ro-col.c { align-items: center; } .ro-col.r { align-items: flex-end; }
+  .ro-lbl { font-size: 10px; font-weight: 700; letter-spacing: .07em; color: var(--muted); text-transform: uppercase; }
+  .ro-val { font-size: 17px; font-weight: 700; }
+  .ro-val.in { color: var(--accent); } .ro-val.out { color: var(--out); }
+  .compact-ro { font-size: 13px; color: var(--muted); }
+  .compact-ro b { color: var(--text); }
+
+  /* rail */
+  .rail { position: relative; height: 22px; border-radius: 6px; background: var(--chip); cursor: pointer; touch-action: none; }
+  .rail-ch { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--border); }
+  .rail-clip { position: absolute; top: 3px; bottom: 3px; background: var(--accent); border-radius: 2px; min-width: 2px; }
+  .rail-win { position: absolute; top: 0; bottom: 0; border: 2px solid var(--text); border-radius: 5px; opacity: .55; min-width: 6px; }
+  .rail-now { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--gold); }
+  .rail-lbls { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); margin-top: 3px; }
+
+  /* tape */
+  .tape-wrap { position: relative; }
+  .ruler { position: relative; height: 16px; font-size: 10px; color: var(--muted); }
+  .ruler span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .tape { position: relative; height: 74px; border-radius: 12px; background: var(--tape); overflow: hidden; touch-action: none; cursor: grab; border: 1px solid var(--border); transition: height .3s; }
+  .sheet.large .tape { height: 124px; }
+  .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--tape-line); }
+  .tick.major { background: color-mix(in srgb, var(--text) 14%, transparent); }
+  .speech { position: absolute; top: 38%; height: 24%; border-radius: 4px; background: var(--speech); }
+  .ch-line { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--gold); }
+  .ch-line::after { content: attr(data-l); position: absolute; top: 3px; left: 4px; font-size: 9px; font-weight: 700; color: var(--gold); white-space: nowrap; }
+  .range { position: absolute; top: 0; bottom: 0; background: var(--range); }
+  .handle { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; cursor: ew-resize; touch-action: none; z-index: 3; }
+  .handle .line { position: absolute; left: 21px; top: 0; bottom: 0; width: 3px; border-radius: 2px; }
+  .handle .tab { position: absolute; top: 50%; transform: translateY(-50%); width: 16px; height: 34px; border-radius: 5px; color: #fff; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; }
+  .handle.in .line, .handle.in .tab { background: var(--accent); }
+  .handle.in .tab { left: 22px; border-radius: 0 6px 6px 0; color: var(--accent-fg); }
+  .handle.out .line, .handle.out .tab { background: var(--out); }
+  .handle.out .tab { left: 7px; border-radius: 6px 0 0 6px; }
+  .handle.pin .line { background: var(--accent); }
+  .handle.pin .tab { left: 13px; top: 10px; transform: none; width: 19px; height: 19px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--accent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .handle.dragging .line { box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 20%, transparent); }
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); z-index: 2; pointer-events: none; }
+  .playhead::before { content: ""; position: absolute; top: -1px; left: -4px; border: 5px solid transparent; border-top-color: var(--text); }
+  .anchor { position: absolute; bottom: 0; width: 0; height: 0; border: 5px solid transparent; border-bottom-color: var(--gold); margin-left: -5px; z-index: 1; }
+  .bubble { position: absolute; top: -34px; transform: translateX(-50%); background: var(--text); color: var(--surface); padding: 4px 8px; border-radius: 8px; font-size: 12px; font-weight: 700; white-space: nowrap; pointer-events: none; z-index: 5; display: none; }
+  .bubble.on { display: block; }
+  .rate-lbl { text-align: center; font-size: 11px; font-weight: 700; color: var(--gold); height: 14px; margin-top: 4px; }
+  .hint { font-size: 11px; color: var(--muted); text-align: center; }
+
+  .transport { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+  .mark { border: 1.5px solid var(--border); background: var(--surface); color: var(--text); border-radius: 14px; padding: 11px 0; font-weight: 700; font-size: 14px; cursor: pointer; }
+  .mark.in { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+  .mark.out { color: var(--out); border-color: color-mix(in srgb, var(--out) 50%, var(--border)); }
+  .tp-play { width: 58px; height: 58px; border-radius: 50%; border: none; background: var(--accent); color: var(--accent-fg); font-size: 22px; cursor: pointer; }
+  .aud-pill { font-size: 12px; text-align: center; color: var(--muted); min-height: 16px; }
+  .aud-pill b { color: var(--text); }
+
+  .large-only { display: none !important; }
+  .sheet.large .large-only { display: flex !important; }
+  .sheet.large .large-only.grid { display: grid !important; }
+  .sheet.large .large-only.block { display: block !important; }
+  .sheet.large .medium-only { display: none !important; }
+  .clip-only { display: none !important; }
+  .sheet.clip .clip-only.block { display: block !important; }
+  .sheet.clip .clip-only.flexy { display: flex !important; }
+  .sheet.clip .point-only { display: none !important; }
+  .sec-lbl { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .note { width: 100%; min-height: 60px; resize: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 12px; padding: 10px; font: inherit; font-size: 14px; outline: none; }
+  .export { display: flex; gap: 10px; }
+  .export button { flex: 1; border: 1px solid var(--border); background: var(--chip); color: var(--text); border-radius: 12px; padding: 11px; font-weight: 600; font-size: 13px; cursor: pointer; }
+  .expand-cue { border: none; background: none; color: var(--muted); font-size: 12px; cursor: pointer; padding: 2px; }
+
+  .toast { position: absolute; left: 14px; right: 14px; bottom: 30px; background: var(--text); color: var(--surface); padding: 12px 14px; border-radius: 14px; font-size: 13px; z-index: 40; transform: translateY(150%); transition: transform .3s; }
+  .toast.on { transform: translateY(0); }
+
+  /* notes panel */
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
+  .panel h1 { font-size: 21px; } .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 6px; }
+  .panel p, .panel li { font-size: 14px; line-height: 1.5; }
+  .panel ol, .panel ul { padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: var(--chip); color: var(--accent); margin-right: 4px; }
+  .log { font-size: 12px; background: var(--chip); border-radius: 12px; padding: 10px 12px; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .log div { color: var(--muted); } .log div:first-child { color: var(--text); font-weight: 600; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ctrls button { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 7px 11px; font-size: 13px; cursor: pointer; }
+  .saved { font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="phone"><div class="screen" id="screen">
+    <div class="island"></div>
+    <div class="status"><span>9:41</span><span>●●● 􀙇 100%</span></div>
+
+    <div class="player">
+      <div class="cover">The Cartographer’s<br/>Daughter</div>
+      <div class="p-title">The Cartographer’s Daughter</div>
+      <div class="p-sub" id="pChapter">Chapter 6 · E. Marlow</div>
+      <div class="p-progress">
+        <div class="p-bar"><div class="p-fill" id="pFill"></div></div>
+        <div class="p-times mono"><span id="pPos">3:04:52</span><span id="pState">Paused</span><span id="pRem">-8:37:08</span></div>
+      </div>
+      <div class="p-ctrls">
+        <button onclick="playerSkip(-15)">↺15</button>
+        <button class="p-play" id="pPlay" onclick="togglePlayer()">▶</button>
+        <button onclick="playerSkip(30)">30↻</button>
+      </div>
+      <div class="p-actions">
+        <button class="p-act hot" onclick="openSheet()"><span class="ico">🔖</span>Bookmark</button>
+        <button class="p-act"><span class="ico">1.2×</span>Speed</button>
+        <button class="p-act"><span class="ico">☾</span>Sleep</button>
+        <button class="p-act"><span class="ico">≡</span>Chapters</button>
+      </div>
+    </div>
+
+    <div class="scrim" id="scrim" onclick="attemptDismiss()"></div>
+
+    <div class="sheet" id="sheet">
+      <div class="grab-zone" id="grab"><div class="grabber"></div></div>
+      <div class="sheet-body" id="sheetBody">
+        <div class="head">
+          <button class="txt-btn" onclick="closeSheet('cancel')">Cancel</button>
+          <h3 id="sheetHeading">New Bookmark</h3>
+          <button class="pill-btn" id="saveBtn" onclick="closeSheet('save')">Save</button>
+        </div>
+
+        <div class="title-wrap">
+          <input class="title-in" id="titleIn" value="" spellcheck="false" />
+          <span class="auto-badge" id="autoBadge">✦ auto</span>
+        </div>
+
+        <div class="pb-chip" id="pbChip"><span class="pb-dot"></span><span></span></div>
+
+        <div class="row">
+          <div class="seg">
+            <button id="segPoint" class="on" onclick="setMode('point')">Point</button>
+            <button id="segClip" onclick="setMode('clip')">Clip</button>
+          </div>
+          <div class="spacer"></div>
+          <button class="chip-btn" id="undoBtn" onclick="undo()" title="Undo last change" disabled>↶</button>
+          <button class="chip-btn" id="zoomBtn" onclick="toggleZoomMenu(event)"><span id="zoomLbl">1m</span> ▾
+            <div class="zoom-menu" id="zoomMenu"></div>
+          </button>
+        </div>
+
+        <div class="compact-ro medium-only point-only mono" id="compactRo"></div>
+
+        <div class="readout large-only grid">
+          <div class="ro-col"><span class="ro-lbl" id="roInLbl">In</span><span class="ro-val in mono" id="roIn">—</span></div>
+          <div class="ro-col c"><span class="ro-lbl">Length</span><span class="ro-val mono" id="roLen">—</span></div>
+          <div class="ro-col r"><span class="ro-lbl">Out</span><span class="ro-val out mono" id="roOut">—</span></div>
+        </div>
+
+        <div class="large-only block">
+          <div class="rail" id="rail"></div>
+          <div class="rail-lbls mono"><span>0:00</span><span id="railCh">Ch 6</span><span id="railEnd">11:42:00</span></div>
+        </div>
+
+        <div class="tape-wrap">
+          <div class="ruler mono" id="ruler"></div>
+          <div class="tape" id="tape"></div>
+          <div class="bubble mono" id="bubble"></div>
+          <div class="rate-lbl" id="rateLbl"></div>
+        </div>
+        <div class="hint" id="hint">Drag the pin · drag away from the tape to fine-scrub</div>
+
+        <button class="expand-cue medium-only" onclick="setDetent('large')">⌃ More — clip, preview, note</button>
+
+        <div class="transport large-only grid">
+          <button class="mark in" onclick="markIn()">[ Mark In</button>
+          <button class="tp-play" id="tpPlay" onclick="togglePreview()">▶</button>
+          <button class="mark out" onclick="markOut()">Mark Out ]</button>
+        </div>
+        <div class="aud-pill large-only block" id="audPill"></div>
+
+        <div class="large-only block">
+          <div class="sec-lbl">Note</div>
+          <textarea class="note" placeholder="Add a note…"></textarea>
+        </div>
+        <div class="large-only block clip-only">
+          <div class="sec-lbl">Share clip</div>
+          <div class="export"><button>⬆ Share Audio</button><button>❝ Share Text</button></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div></div>
+
+  <div class="panel">
+    <div>
+      <span class="tag">Prototype A</span><span class="tag">Review §2.1 §2.4 §2.5 §2.6 §1.1 §1.5 §2.9</span>
+      <h1 style="margin-top:8px">Two-Detent Progressive Sheet</h1>
+      <p style="color:var(--muted);margin-top:6px">Saving a point bookmark is the common case, so it should cost one tap and never stop the audio. The full Tape Deck only opens when you start editing a clip.</p>
+    </div>
+    <div>
+      <h2>Try this</h2>
+      <ol>
+        <li>Press <b>▶</b> on the player, then <b>Bookmark</b>. The sheet opens at the <b>medium detent</b> and the audio <b>keeps playing</b>. The pin sits 3s back (the gold ▲ marks where you tapped).</li>
+        <li>Press <b>Save</b> without touching anything else. The audio was never interrupted.</li>
+        <li>Open it again and drag the pin. Playback <b>pauses on that first touch</b>, not when the sheet opens.</li>
+        <li>While dragging, move the pointer <b>up or down away from the tape</b>. The drag slows to Half, Quarter, then Fine Scrubbing (the same model as the app’s Chapter Scrubber).</li>
+        <li>Switch to <b>Clip</b>. The sheet expands to the large detent and seeds <span class="mono">[anchor−15s, anchor]</span>, or <span class="mono">[pin, pin+15s]</span> if you had moved the pin.</li>
+        <li>Release handles several times quickly. Only <b>one</b> Edge Audition plays, 350 ms after the last release. The zoom then refits to the clip.</li>
+        <li>Drag a handle into the left or right edge of the tape to auto-scroll; the speed grows with depth into the edge zone. Scroll the wheel over the tape to zoom, and drag the rail to jump.</li>
+        <li>Press <b>↶</b> to undo a drag. Close with Cancel. If the sheet was open under 60s, playback resumes at the <b>exact</b> position; use “+10 min open” to see auto-rewind apply instead.</li>
+      </ol>
+    </div>
+    <div class="ctrls">
+      <button onclick="toggleTheme()">◐ Light / Dark</button>
+      <button onclick="simOpen += 600; log('Simulated: sheet open +10 min')">⏩ +10 min open</button>
+      <button onclick="auditionEnabled = !auditionEnabled; this.textContent = (auditionEnabled?'🔊':'🔇') + ' Audition on release'; log('Audition on release: ' + auditionEnabled)">🔊 Audition on release</button>
+    </div>
+    <div><h2>Event log</h2><div class="log" id="log"></div></div>
+    <div><h2>Saved bookmarks</h2><div class="saved" id="saved"><span style="color:var(--muted)">None yet</span></div></div>
+  </div>
+</div>
+
+<script>
+/* ---------- data ---------- */
+const DUR = 42120;
+const CHAPTERS = Array.from({ length: 21 }, (_, i) => ({ start: i === 0 ? 0 : Math.round(i * DUR / 21 + ((i * 7919) % 300) - 150), name: `Chapter ${i + 1}` }));
+const PRESETS = [15, 60, 300, 900, 3600];
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const SPEECH = (() => { const r = mulberry(42); const out = []; let t = 0.4; while (t < DUR) { const len = 1.6 + r() * 7; out.push([t, Math.min(DUR, t + len)]); t += len + 0.25 + r() * (r() < .15 ? 2.2 : .7); } return out; })();
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+function fmt(t) { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; }
+function fmtLen(s) { s = Math.round(s); if (s < 60) return `${s}s`; if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`; return `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m`; }
+function spanLbl(s) { return s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(s % 3600 ? 1 : 0)}h`; }
+function chapterAt(t) { let c = 0; for (let i = 0; i < CHAPTERS.length; i++) if (CHAPTERS[i].start <= t) c = i; return c; }
+function log(msg) { const el = $('log'); const d = document.createElement('div'); d.textContent = `${new Date().toLocaleTimeString([], { minute: '2-digit', second: '2-digit' })}  ${msg}`; el.prepend(d); while (el.children.length > 30) el.lastChild.remove(); }
+function toast(msg, ms = 3200) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), ms); }
+function toggleTheme() { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; }
+
+/* ---------- player (behind) ---------- */
+let playerPos = 11092, playerPlaying = false;
+setInterval(() => { if (playerPlaying) { playerPos = Math.min(DUR, playerPos + 1); renderPlayer(); if (sheetOpen) renderChip(); } }, 1000);
+function renderPlayer() { $('pPos').textContent = fmt(playerPos); $('pRem').textContent = '-' + fmt(DUR - playerPos); $('pFill').style.width = (playerPos / DUR * 100) + '%'; $('pPlay').textContent = playerPlaying ? '❚❚' : '▶'; $('pState').textContent = playerPlaying ? 'Playing' : 'Paused'; $('pChapter').textContent = `${CHAPTERS[chapterAt(playerPos)].name} · E. Marlow`; }
+function togglePlayer() { playerPlaying = !playerPlaying; renderPlayer(); }
+function playerSkip(d) { playerPos = clamp(playerPos + d, 0, DUR); renderPlayer(); }
+
+/* ---------- sheet state ---------- */
+let sheetOpen = false, detent = 'medium', mode = 'point';
+let anchor = 0, pin = 0, inT = 0, outT = 0, pinMoved = false;
+let win = { start: 0, span: 60 };
+let pausedBySheet = false, wasPlayingAtOpen = false, savedPos = 0, openedAt = 0, simOpen = 0;
+let titleAuto = true, undoStack = [];
+let preview = { state: 'idle', pos: null, end: null, label: '' };
+let auditionEnabled = true, auditionTimer = null, fitTimer = null;
+
+function openSheet() {
+  sheetOpen = true; $('autoBadge').style.display = ''; detent = 'medium'; mode = 'point'; pinMoved = false; titleAuto = true; undoStack = []; simOpen = 0;
+  anchor = playerPos; pin = Math.max(0, anchor - 3); inT = 0; outT = 0;
+  wasPlayingAtOpen = playerPlaying; pausedBySheet = false; savedPos = playerPos; openedAt = Date.now();
+  win = { start: pin - 30, span: 60 }; clampWin();
+  preview = { state: 'idle', pos: null, end: null, label: '' };
+  $('sheet').classList.add('open'); $('scrim').classList.add('on');
+  log(`Open sheet at medium detent · anchor ${fmt(anchor)} · pin ${fmt(pin)} (−3s lookback) · ${playerPlaying ? 'audio keeps playing' : 'audio was paused'}`);
+  applyClasses(); updateTitle(true); render();
+}
+function closeSheet(kind) {
+  stopPreview(true);
+  if (kind === 'save') {
+    const title = $('titleIn').value.trim(); if (!title) return;
+    const desc = mode === 'point' ? `🔖 ${fmt(pin)}` : `✂️ ${fmt(inT)} → ${fmt(outT)} (${fmtLen(outT - inT)})`;
+    const s = $('saved'); if (s.querySelector('span')) s.innerHTML = '';
+    const d = document.createElement('div'); d.innerHTML = `<b>${title}</b> · <span class="mono">${desc}</span>`; s.prepend(d);
+    log(`Saved ${mode}: “${title}”`);
+  } else log('Cancelled draft');
+  sheetOpen = false; $('sheet').classList.remove('open', 'large'); $('scrim').classList.remove('on');
+  if (pausedBySheet && wasPlayingAtOpen) {
+    const openSec = (Date.now() - openedAt) / 1000 + simOpen;
+    let rewind = 0;
+    if (openSec >= 60) rewind = openSec >= 3600 ? 30 : openSec >= 600 ? 15 : 1;
+    playerPos = Math.max(0, savedPos - rewind); playerPlaying = true;
+    const msg = rewind ? `Resumed with ${rewind}s auto-rewind (open ${fmtLen(openSec)})` : `Resumed at exactly ${fmt(savedPos)} — auto-rewind skipped (open ${fmtLen(openSec)})`;
+    toast(msg); log(msg);
+  } else if (wasPlayingAtOpen) { toast('Audio was never interrupted'); log('Closed without pausing — audio never interrupted'); }
+  renderPlayer();
+}
+function attemptDismiss() { closeSheet('cancel'); }
+
+function pauseForEditing(reason) {
+  if (playerPlaying && sheetOpen) { playerPlaying = false; pausedBySheet = true; savedPos = playerPos; renderPlayer(); log(`Paused Active Playback on first ${reason} · Listening Position frozen at ${fmt(savedPos)}`); renderChip(); }
+}
+
+function setDetent(d) { detent = d; applyClasses(); requestAnimationFrame(() => setTimeout(render, 360)); render(); }
+function applyClasses() { const s = $('sheet'); s.classList.toggle('large', detent === 'large'); s.classList.toggle('clip', mode === 'clip'); $('segPoint').classList.toggle('on', mode === 'point'); $('segClip').classList.toggle('on', mode === 'clip'); }
+
+function snapshot() { undoStack.push({ mode, pin, inT, outT, pinMoved }); if (undoStack.length > 20) undoStack.shift(); $('undoBtn').disabled = false; }
+function undo() { const s = undoStack.pop(); if (!s) return; ({ mode, pin, inT, outT, pinMoved } = s); applyClasses(); fitZoom(true); updateTitle(); render(); $('undoBtn').disabled = !undoStack.length; log('Undo'); }
+
+function setMode(m) {
+  if (m === mode) return; snapshot(); stopPreview();
+  if (m === 'clip') {
+    if (pinMoved) { inT = pin; outT = Math.min(DUR, pin + 15); log(`Point → Clip: pin was moved → seed [pin, pin+15s] = ${fmt(inT)}–${fmt(outT)}`); }
+    else { outT = Math.max(5, anchor); inT = Math.max(0, outT - 15); log(`Point → Clip: pin untouched → lookback [anchor−15s, anchor] = ${fmt(inT)}–${fmt(outT)}`); }
+    mode = 'clip'; detent = 'large';
+  } else { pin = inT; mode = 'point'; log(`Clip → Point: keeps start ${fmt(pin)}`); }
+  applyClasses(); fitZoom(true); updateTitle(); render();
+}
+
+/* ---------- window / zoom ---------- */
+function clampWin() { win.span = clamp(win.span, 15, 3600); win.start = clamp(win.start, 0, Math.max(0, DUR - win.span)); }
+function fitZoom(instant) {
+  const target = mode === 'clip' ? PRESETS.find(p => p >= (outT - inT) * 1.6) || 3600 : 60;
+  const center = mode === 'clip' ? (inT + outT) / 2 : pin;
+  animateWin({ start: center - target / 2, span: target }, instant ? 0 : 320);
+}
+let winAnim = null;
+function animateWin(to, ms) {
+  to.span = clamp(to.span, 15, 3600); to.start = clamp(to.start, 0, Math.max(0, DUR - to.span));
+  if (!ms) { win = to; render(); return; }
+  const from = { ...win }, t0 = performance.now(); cancelAnimationFrame(winAnim);
+  const step = now => { const k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 3); win = { start: from.start + (to.start - from.start) * e, span: from.span + (to.span - from.span) * e }; render(); if (k < 1) winAnim = requestAnimationFrame(step); };
+  winAnim = requestAnimationFrame(step);
+}
+function toggleZoomMenu(e) {
+  e.stopPropagation(); const m = $('zoomMenu');
+  if (e.target.closest('.zoom-menu')) return;
+  m.innerHTML = `<div data-z="fit">⤢ Fit ${mode === 'clip' ? 'clip' : 'pin'}</div>` + PRESETS.map(p => `<div data-z="${p}" class="${Math.abs(win.span - p) < 1 ? 'sel' : ''}">${spanLbl(p)} window</div>`).join('');
+  m.classList.toggle('on');
+  m.onclick = ev => { const z = ev.target.dataset.z; if (!z) return; m.classList.remove('on'); if (z === 'fit') fitZoom(); else { const c = win.start + win.span / 2; animateWin({ start: c - z / 2, span: +z }, 260); } ev.stopPropagation(); };
+}
+document.addEventListener('click', () => $('zoomMenu').classList.remove('on'));
+
+/* ---------- render ---------- */
+const tape = $('tape');
+function tx(t) { return (t - win.start) / win.span * tape.clientWidth; }
+function render() {
+  if (!sheetOpen) return;
+  const W = tape.clientWidth; let html = '';
+  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
+  const major = steps.find(s => win.span / s <= 6) || 1800; const minor = steps.slice().reverse().find(s => s < major && win.span / s <= 40);
+  if (minor) for (let t = Math.ceil(win.start / minor) * minor; t <= win.start + win.span; t += minor) html += `<div class="tick" style="left:${tx(t)}px"></div>`;
+  let ruler = '';
+  for (let t = Math.ceil(win.start / major) * major; t <= win.start + win.span; t += major) { html += `<div class="tick major" style="left:${tx(t)}px"></div>`; const x = tx(t); if (x > 14 && x < W - 14) ruler += `<span style="left:${x}px">${fmt(t)}</span>`; }
+  // speech blocks (binary search)
+  let lo = 0, hi = SPEECH.length; while (lo < hi) { const m = (lo + hi) >> 1; if (SPEECH[m][1] < win.start) lo = m + 1; else hi = m; }
+  for (let i = lo; i < SPEECH.length && SPEECH[i][0] < win.start + win.span; i++) { const a = tx(SPEECH[i][0]), b = tx(SPEECH[i][1]); if (b - a > .6) html += `<div class="speech" style="left:${a}px;width:${Math.max(1, b - a - .5)}px"></div>`; }
+  CHAPTERS.forEach(c => { if (c.start > win.start && c.start < win.start + win.span) html += `<div class="ch-line" style="left:${tx(c.start)}px" data-l="${c.name}"></div>`; });
+  if (anchor >= win.start && anchor <= win.start + win.span) html += `<div class="anchor" style="left:${tx(anchor)}px" title="Where you tapped Bookmark"></div>`;
+  if (mode === 'clip') {
+    html += `<div class="range" style="left:${tx(inT)}px;width:${tx(outT) - tx(inT)}px"></div>`;
+    html += `<div class="handle in" data-h="in" style="left:${tx(inT)}px"><div class="line"></div><div class="tab">[</div></div>`;
+    html += `<div class="handle out" data-h="out" style="left:${tx(outT)}px"><div class="line"></div><div class="tab">]</div></div>`;
+  } else html += `<div class="handle pin" data-h="pin" style="left:${tx(pin)}px"><div class="line"></div><div class="tab"></div></div>`;
+  if (preview.pos != null) html += `<div class="playhead" style="left:${tx(preview.pos)}px"></div>`;
+  tape.innerHTML = html; $('ruler').innerHTML = ruler;
+  if (drag && drag.kind !== 'pan') tape.querySelector(`[data-h="${drag.kind}"]`)?.classList.add('dragging');
+
+  $('zoomLbl').textContent = spanLbl(win.span);
+  $('compactRo').innerHTML = `Pin <b>${fmt(pin)}</b> · ${anchor - pin === 3 && !pinMoved ? '3s before you tapped' : (pin < anchor ? fmtLen(anchor - pin) + ' before' : fmtLen(pin - anchor) + ' after') + ' you tapped'} · ${CHAPTERS[chapterAt(pin)].name}`;
+  if (mode === 'clip') { $('roInLbl').textContent = 'In'; $('roIn').textContent = fmt(Math.floor(inT)); $('roOut').textContent = fmt(Math.ceil(outT)); $('roLen').textContent = fmtLen(Math.ceil(outT) - Math.floor(inT)); }
+  else { $('roInLbl').textContent = 'Pin'; $('roIn').textContent = fmt(pin); $('roOut').textContent = '—'; $('roLen').textContent = '—'; }
+  $('hint').textContent = mode === 'clip' ? 'Drag [ ] · drag away from the tape to fine-scrub · drag empty tape to pan · tap to set playhead' : 'Drag the pin · drag away from the tape to fine-scrub';
+  $('saveBtn').disabled = !$('titleIn').value.trim();
+  renderRail(); renderChip(); renderAudPill();
+}
+function renderRail() {
+  const r = $('rail'); const W = r.clientWidth || 1; const x = t => t / DUR * W; let h = '';
+  CHAPTERS.forEach(c => h += `<div class="rail-ch" style="left:${x(c.start)}px"></div>`);
+  if (mode === 'clip') h += `<div class="rail-clip" style="left:${x(inT)}px;width:${x(outT) - x(inT)}px"></div>`; else h += `<div class="rail-clip" style="left:${x(pin)}px;width:2px"></div>`;
+  h += `<div class="rail-win" style="left:${x(win.start)}px;width:${Math.max(6, x(win.span))}px"></div>`;
+  h += `<div class="rail-now" style="left:${x(anchor)}px"></div>`;
+  r.innerHTML = h; $('railCh').textContent = CHAPTERS[chapterAt(win.start + win.span / 2)].name; $('railEnd').textContent = fmt(DUR);
+}
+function renderChip() {
+  const c = $('pbChip'); const dot = c.firstElementChild, txt = c.lastElementChild;
+  if (preview.state !== 'idle') { dot.className = 'pb-dot live'; txt.innerHTML = `<b>Previewing</b> · your place stays at ${fmt(savedPos)}`; }
+  else if (playerPlaying) { dot.className = 'pb-dot live'; txt.innerHTML = `<b>Still playing</b> · ${fmt(playerPos)} · pauses when you touch the timeline`; }
+  else if (pausedBySheet) { dot.className = 'pb-dot paused'; txt.innerHTML = `<b>Paused for editing</b> · resumes from ${fmt(savedPos)} when you close`; }
+  else { dot.className = 'pb-dot paused'; txt.innerHTML = `<b>Paused</b> · your place stays at ${fmt(playerPos)}`; }
+}
+function renderAudPill() {
+  const p = $('audPill');
+  if (preview.state === 'auditioning') p.innerHTML = `🔊 <b>${preview.label}</b> ${fmt(preview.pos)}`;
+  else if (preview.state === 'previewing') p.innerHTML = `▶ Previewing from <b>${fmt(preview.pos)}</b>${preview.end ? ' to ' + fmt(preview.end) : ' — use Mark In / Mark Out live'}`;
+  else p.innerHTML = auditionEnabled ? 'Releasing a handle plays a 2.5s Edge Audition' : 'Edge Audition off';
+  $('tpPlay').textContent = preview.state === 'previewing' ? '❚❚' : '▶';
+}
+
+/* ---------- titles ---------- */
+function autoTitle() {
+  const t = mode === 'clip' ? inT : pin; const c = chapterAt(t); const rel = t - CHAPTERS[c].start;
+  return mode === 'clip' ? `Ch ${c + 1} · ${fmt(rel)}–${fmt(rel + (outT - inT))}` : `Ch ${c + 1} · ${fmt(rel)}`;
+}
+function updateTitle(instant) {
+  if (!titleAuto) return; const el = $('titleIn'); const next = autoTitle(); if (el.value === next) return;
+  if (instant) { el.value = next; return; }
+  el.classList.add('fade'); setTimeout(() => { el.value = next; el.classList.remove('fade'); render(); }, 160);
+}
+$('titleIn').addEventListener('input', () => { if (titleAuto) { titleAuto = false; $('autoBadge').style.display = 'none'; log('Title edited → stops auto-updating'); } render(); });
+
+/* ---------- preview engine ---------- */
+let prevRAF = null, prevLast = 0;
+function startPreview(from, to, state, label) {
+  pauseForEditing('preview'); cancelAnimationFrame(prevRAF);
+  preview = { state, pos: from, end: to, label }; prevLast = performance.now();
+  const step = now => { const dt = (now - prevLast) / 1000; prevLast = now; preview.pos += dt; if (preview.end != null && preview.pos >= preview.end) { preview.pos = preview.end; const was = preview.state; preview.state = 'idle'; render(); if (was === 'auditioning') log('Audition finished'); return; } render(); prevRAF = requestAnimationFrame(step); };
+  prevRAF = requestAnimationFrame(step); render();
+}
+function stopPreview(clear) { cancelAnimationFrame(prevRAF); if (preview.state !== 'idle') preview.state = 'idle'; if (clear) preview.pos = null; renderAudPill(); }
+function togglePreview() {
+  if (preview.state === 'previewing') { stopPreview(); render(); return; }
+  let from = preview.pos ?? (mode === 'clip' ? inT : pin), to = null;
+  if (mode === 'clip') { if (from < inT || from >= outT - .2) from = inT; to = outT; }
+  startPreview(from, to, 'previewing'); log(`Preview from ${fmt(from)}${to ? ' to ' + fmt(to) : ' (open-ended)'}`);
+}
+function scheduleAudition(edge) {
+  clearTimeout(auditionTimer); if (!auditionEnabled) return;
+  auditionTimer = setTimeout(() => {
+    if (drag) return;
+    let a, b, label;
+    if (mode === 'point') { a = pin; b = pin + 2.5; label = `Auditioning pin ${fmt(a)} →`; }
+    else if (edge === 'in') { a = inT; b = Math.min(outT, inT + 2.5); label = `Auditioning IN ${fmt(a)} →`; }
+    else { a = Math.max(inT, outT - 2.5); b = outT; label = `Auditioning OUT → ${fmt(b)} ·`; }
+    startPreview(a, b, 'auditioning', label); log(`Edge Audition (${edge}) ${fmt(a)}–${fmt(b)} · debounced 350ms`);
+  }, 350);
+}
+function markIn() {
+  const t = Math.floor(preview.pos ?? (mode === 'clip' ? inT : pin)); snapshot();
+  if (mode === 'point') { pin = t; pinMoved = true; } else { inT = clamp(t, Math.max(0, outT - 3600), outT - 5); }
+  log(`[ Mark In at ${fmt(t)}`); updateTitle(); render();
+}
+function markOut() {
+  const base = preview.pos ?? (mode === 'clip' ? outT : pin + 15); const t = Math.ceil(base); snapshot();
+  if (mode === 'point') { inT = pin; outT = clamp(t, pin + 5, Math.min(DUR, pin + 3600)); mode = 'clip'; applyClasses(); log(`Mark Out ] converts point → clip ${fmt(inT)}–${fmt(outT)}`); }
+  else { outT = clamp(t, inT + 5, Math.min(DUR, inT + 3600)); log(`Mark Out ] at ${fmt(outT)}`); }
+  if (preview.state === 'previewing') stopPreview();
+  updateTitle(); fitZoom(); render();
+}
+
+/* ---------- gestures ---------- */
+let drag = null, autoRAF = null;
+const RATES = [{ d: 150, r: .125, l: 'Fine Scrubbing' }, { d: 100, r: .25, l: 'Quarter-Speed Scrubbing' }, { d: 50, r: .5, l: 'Half-Speed Scrubbing' }];
+function rateFor(y) { const rect = tape.getBoundingClientRect(); const d = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0; for (const k of RATES) if (d >= k.d) return k; return { r: 1, l: '' }; }
+
+tape.addEventListener('pointerdown', e => {
+  const h = e.target.closest('.handle'); tape.setPointerCapture(e.pointerId);
+  pauseForEditing('touch of the timeline'); clearTimeout(auditionTimer); clearTimeout(fitTimer);
+  if (h) { stopPreview(); snapshot(); drag = { kind: h.dataset.h, lastX: e.clientX, px: e.clientX, py: e.clientY, moved: false }; startAutoScroll(); }
+  else drag = { kind: 'pan', lastX: e.clientX, startX: e.clientX, moved: false };
+  render();
+});
+tape.addEventListener('pointermove', e => {
+  if (!drag) return; const spp = win.span / tape.clientWidth;
+  if (drag.kind === 'pan') { const dx = e.clientX - drag.lastX; drag.lastX = e.clientX; if (Math.abs(e.clientX - drag.startX) > 4) drag.moved = true; win.start -= dx * spp; clampWin(); render(); return; }
+  const rate = rateFor(e.clientY); const dx = (e.clientX - drag.lastX) * spp * rate.r; drag.lastX = e.clientX; drag.px = e.clientX; drag.py = e.clientY; if (Math.abs(dx) > 0) drag.moved = true;
+  applyHandleDelta(dx);
+  $('rateLbl').textContent = rate.l; showBubble(); render();
+});
+function applyHandleDelta(dx) {
+  if (drag.kind === 'pin') { pin = clamp(pin + dx, 0, DUR); pinMoved = true; }
+  else if (drag.kind === 'in') inT = clamp(inT + dx, Math.max(0, outT - 3600), outT - 5);
+  else if (drag.kind === 'out') outT = clamp(outT + dx, inT + 5, Math.min(DUR, inT + 3600));
+}
+function showBubble() {
+  const b = $('bubble'); const t = drag.kind === 'pin' ? pin : drag.kind === 'in' ? inT : outT;
+  const q = drag.kind === 'out' ? Math.ceil(t) : Math.floor(t);
+  b.textContent = (drag.kind === 'in' ? '[ ' : drag.kind === 'out' ? '] ' : '') + fmt(q) + (mode === 'clip' ? ` · ${fmtLen(Math.ceil(outT) - Math.floor(inT))}` : '');
+  b.style.left = clamp(tx(t), 40, tape.clientWidth - 40) + 'px'; b.style.top = (tape.offsetTop - 30) + 'px'; b.classList.add('on');
+}
+function endDrag(e) {
+  if (!drag) return; const d = drag; drag = null; cancelAnimationFrame(autoRAF); $('bubble').classList.remove('on'); $('rateLbl').textContent = '';
+  if (d.kind === 'pan') { if (!d.moved) { const r = tape.getBoundingClientRect(); const t = win.start + (e.clientX - r.left) / r.width * win.span; preview.pos = clamp(t, 0, DUR); if (preview.state === 'previewing') { prevLast = performance.now(); } log(`Playhead set to ${fmt(preview.pos)}`); } render(); return; }
+  if (!d.moved) { undoStack.pop(); $('undoBtn').disabled = !undoStack.length; render(); return; }
+  if (d.kind === 'pin') pin = Math.floor(pin); else if (d.kind === 'in') inT = Math.floor(inT); else outT = Math.ceil(outT);
+  log(`Released ${d.kind === 'pin' ? 'pin' : d.kind === 'in' ? '[ IN' : 'OUT ]'} → ${fmt(d.kind === 'pin' ? pin : d.kind === 'in' ? inT : outT)} (start rounds down, end rounds up)`);
+  updateTitle(); scheduleAudition(d.kind === 'pin' ? 'pin' : d.kind);
+  if (mode === 'clip') fitTimer = setTimeout(() => { if (!drag) fitZoom(); }, 650);
+  render();
+}
+tape.addEventListener('pointerup', endDrag); tape.addEventListener('pointercancel', endDrag);
+function startAutoScroll() {
+  let last = performance.now();
+  const step = now => {
+    if (!drag || drag.kind === 'pan') return; const dt = (now - last) / 1000; last = now;
+    const r = tape.getBoundingClientRect(); const x = drag.px - r.left; const zone = r.width * .12; let v = 0;
+    if (x < zone) v = -Math.min(1, (zone - x) / zone); else if (x > r.width - zone) v = Math.min(1, (x - (r.width - zone)) / zone);
+    if (v) { const before = win.start; win.start += v * win.span * dt; clampWin(); const moved = win.start - before; if (moved) { applyHandleDelta(moved); showBubble(); render(); } }
+    autoRAF = requestAnimationFrame(step);
+  };
+  autoRAF = requestAnimationFrame(step);
+}
+tape.addEventListener('wheel', e => {
+  e.preventDefault(); const r = tape.getBoundingClientRect(); const f = (e.clientX - r.left) / r.width; const t = win.start + f * win.span;
+  const span = clamp(win.span * Math.exp(e.deltaY * .003), 15, 3600); win = { start: t - f * span, span }; clampWin(); render();
+}, { passive: false });
+
+// rail
+const rail = $('rail'); let railDrag = false;
+function railTo(e) { const r = rail.getBoundingClientRect(); const t = (e.clientX - r.left) / r.width * DUR; win.start = t - win.span / 2; clampWin(); render(); }
+rail.addEventListener('pointerdown', e => { rail.setPointerCapture(e.pointerId); railDrag = true; railTo(e); });
+rail.addEventListener('pointermove', e => { if (railDrag) railTo(e); });
+rail.addEventListener('pointerup', () => { if (railDrag) log(`Rail jump → window at ${fmt(win.start)}`); railDrag = false; });
+
+// grabber detent drag
+const grab = $('grab'); let gy = null;
+grab.addEventListener('pointerdown', e => { gy = e.clientY; grab.setPointerCapture(e.pointerId); });
+grab.addEventListener('pointerup', e => {
+  if (gy == null) return; const dy = e.clientY - gy; gy = null;
+  if (Math.abs(dy) < 6) setDetent(detent === 'large' ? 'medium' : 'large');
+  else if (dy < 0) setDetent('large');
+  else if (detent === 'large') { if (mode === 'clip') { toast('Clip editing needs the large detent — swipe again to close'); log('Collapse blocked in Clip mode'); } else setDetent('medium'); }
+  else closeSheet('cancel');
+});
+window.addEventListener('resize', render);
+renderPlayer();
+log('Ready — press ▶ on the player, then Bookmark');
+</script>
+</body>
+</html>

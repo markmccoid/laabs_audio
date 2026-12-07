@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Workflow 2 — Tape Deck Loupe (Direct Waveform &amp; Live Punch-In)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 332px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    width: 100%;
+  }
+  @media (max-width: 660px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+
+  /* ── iPhone Frame ─────────────────────────────────────────── */
+  .phone-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .phone {
+    width: 326px;
+    max-width: 100%;
+    height: 678px;
+    border-radius: 44px;
+    padding: 10px;
+    background: linear-gradient(145deg, #27272a, #111114);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.38), inset 0 0 0 1.5px rgba(255, 255, 255, 0.12);
+  }
+  .screen {
+    width: 100%;
+    height: 100%;
+    border-radius: 35px;
+    overflow: hidden;
+    position: relative;
+    background: #101412;
+    color: #f3f7f4;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  /* Blurred background glimpse of player at top */
+  .bg-peek {
+    height: 68px;
+    background: linear-gradient(180deg, #3c342a 0%, #1b221e 100%);
+    padding: 10px 20px 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .status-bar {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.85);
+    position: relative;
+  }
+  .island {
+    position: absolute;
+    left: 50%;
+    top: -2px;
+    transform: translateX(-50%);
+    width: 86px;
+    height: 22px;
+    border-radius: 13px;
+    background: #050506;
+  }
+  .peek-pill {
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.72);
+    text-align: center;
+    padding-bottom: 6px;
+  }
+
+  /* Tactile Hardware-Inspired Sheet */
+  .sheet {
+    flex: 1;
+    background: linear-gradient(180deg, #181e1b 0%, #111614 100%);
+    border-top-left-radius: 26px;
+    border-top-right-radius: 26px;
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 10px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: relative;
+  }
+  .grabber {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.24);
+    margin: 0 auto;
+  }
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .title-editable {
+    flex: 1;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 800;
+    padding: 3px 6px;
+    outline: none;
+  }
+  .title-editable:focus, .title-editable:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.15);
+  }
+  .save-pill {
+    border: none;
+    background: #22c55e;
+    color: #052e16;
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+
+  /* Mode Switcher: Point <-> Clip Continuum */
+  .mode-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .seg-ctrl {
+    display: flex;
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 10px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: #9ca3af;
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .seg-btn.active { background: #26322c; color: #6ee7b7; }
+  .magnet-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    color: #cbd5e1;
+    border-radius: 9px;
+    padding: 5px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .magnet-btn.on {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.16);
+    color: #fcd34d;
+  }
+
+  /* Precision LCD Readout */
+  .lcd {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    background: #0a0e0c;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+    padding: 9px 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .lcd-col { display: flex; flex-direction: column; gap: 2px; }
+  .lcd-col.center { align-items: center; }
+  .lcd-col.right { align-items: flex-end; }
+  .lcd-lbl { font-size: 9px; font-weight: 800; letter-spacing: 0.08em; color: #6b7d73; text-transform: uppercase; }
+  .lcd-val { font-size: 16px; font-weight: 800; color: #f8fafc; font-family: var(--font-mono, ui-monospace, monospace); }
+  .lcd-val.accent { color: #34d399; }
+
+  /* Tape Deck Waveform Loupe */
+  .deck-box {
+    background: #0b100e;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    border-radius: 18px;
+    padding: 10px 10px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ruler {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9px;
+    color: #6b7d73;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    padding: 0 2px;
+  }
+  .tape-stage {
+    position: relative;
+    height: 112px;
+    border-radius: 12px;
+    background:
+      repeating-linear-gradient(90deg, rgba(255,255,255,0.03) 0 1px, transparent 1px 24px),
+      #060908;
+    overflow: hidden;
+    touch-action: none;
+    cursor: crosshair;
+  }
+  .wave-bars {
+    position: absolute;
+    inset: 14px 4px;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .bar {
+    flex: 1;
+    border-radius: 2px;
+    background: #2e3b34;
+    transition: background 0.08s;
+  }
+  .bar.in { background: #34d399; }
+  .bar.pause-dip { opacity: 0.45; }
+
+  /* Pause snap ticks */
+  .pause-marker {
+    position: absolute;
+    bottom: 3px;
+    width: 4px;
+    height: 4px;
+    border-radius: 999px;
+    background: #f59e0b;
+    transform: translateX(-50%);
+    opacity: 0.75;
+    pointer-events: none;
+  }
+
+  /* Selected Bracket Window */
+  .clip-window {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    background: rgba(52, 211, 153, 0.14);
+    border-top: 2px solid #34d399;
+    border-bottom: 2px solid #34d399;
+    pointer-events: none;
+  }
+  .bracket {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    width: 18px;
+    border-radius: 7px;
+    background: #34d399;
+    color: #052e16;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 900;
+    cursor: ew-resize;
+    z-index: 6;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+  }
+  .bracket.out { background: #f59e0b; color: #2b1402; }
+  .playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: #ffffff;
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+    z-index: 5;
+    pointer-events: none;
+  }
+  .loupe-bubble {
+    position: absolute;
+    top: 6px;
+    transform: translateX(-50%);
+    background: #ffffff;
+    color: #09090b;
+    font-size: 10px;
+    font-weight: 800;
+    font-family: var(--font-mono, monospace);
+    padding: 2px 7px;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s;
+    z-index: 10;
+  }
+  .loupe-bubble.show { opacity: 1; }
+
+  .deck-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    color: #8fa397;
+  }
+  .zoom-row { display: flex; gap: 4px; }
+  .z-btn {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: #9ca3af;
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 9.5px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .z-btn.active { background: #26322c; color: #34d399; border-color: #34d399; }
+
+  /* Punch-In / Punch-Out Transport Deck */
+  .punch-grid {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 8px;
+    align-items: center;
+  }
+  .punch-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.06);
+    color: #f4f7f5;
+    border-radius: 14px;
+    padding: 10px 8px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  .punch-btn:active { transform: scale(0.95); }
+  .punch-btn.in:hover { border-color: #34d399; background: rgba(52, 211, 153, 0.15); }
+  .punch-btn.out:hover { border-color: #f59e0b; background: rgba(245, 158, 11, 0.15); }
+  .punch-btn strong { font-size: 12px; }
+  .punch-btn span { font-size: 9.5px; color: #9ca3af; }
+
+  .play-big {
+    width: 54px;
+    height: 54px;
+    border-radius: 999px;
+    border: none;
+    background: #34d399;
+    color: #052e16;
+    font-size: 18px;
+    font-weight: 900;
+    cursor: pointer;
+    box-shadow: 0 8px 18px rgba(52, 211, 153, 0.3);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* Quick Note + One-Tap Export Bar */
+  .note-input {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    color: #e2e8f0;
+    padding: 8px 10px;
+    font-size: 11.5px;
+    outline: none;
+  }
+  .note-input:focus { border-color: #34d399; }
+
+  .export-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: auto;
+  }
+  .exp-btn {
+    border: 1px solid rgba(52, 211, 153, 0.3);
+    background: rgba(52, 211, 153, 0.1);
+    color: #a7f3d0;
+    border-radius: 12px;
+    padding: 9px 8px;
+    font-size: 11px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+  }
+  .exp-btn:hover { background: rgba(52, 211, 153, 0.2); }
+
+  .audition-toast {
+    position: absolute;
+    bottom: 66px;
+    left: 16px;
+    right: 16px;
+    background: #34d399;
+    color: #052e16;
+    font-size: 11px;
+    font-weight: 800;
+    padding: 7px 11px;
+    border-radius: 10px;
+    text-align: center;
+    opacity: 0;
+    transform: translateY(6px);
+    transition: all 0.18s;
+    pointer-events: none;
+    z-index: 20;
+  }
+  .audition-toast.show { opacity: 1; transform: translateY(0); }
+
+  .try-hint {
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+    text-align: center;
+  }
+
+  /* ── Right Inspector ──────────────────────────────────────── */
+  .panel {
+    background: var(--card, #18181b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: var(--radius, 14px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .kicker {
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--warning, #f59e0b);
+  }
+  .panel h2 { font-size: 19px; font-weight: 800; color: var(--foreground, #f4f4f5); }
+  .lead { font-size: 13px; line-height: 1.5; color: var(--muted-foreground, #a1a1aa); }
+
+  .compare-box {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .cmp {
+    border-radius: 10px;
+    padding: 9px 10px;
+    border: 1px solid var(--border, #27272a);
+    background: var(--secondary, rgba(255,255,255,0.03));
+    font-size: 11px;
+    line-height: 1.45;
+  }
+  .cmp h5 { font-size: 11px; font-weight: 800; margin-bottom: 4px; }
+  .cmp.old h5 { color: var(--destructive, #f87171); }
+  .cmp.new h5 { color: var(--success, #34d399); }
+  .cmp ul { padding-left: 14px; color: var(--muted-foreground, #a1a1aa); }
+
+  .tabs {
+    display: flex;
+    gap: 4px;
+    background: var(--secondary, rgba(255, 255, 255, 0.05));
+    padding: 3px;
+    border-radius: 10px;
+  }
+  .tab {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #a1a1aa);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .tab.active {
+    background: var(--card, #27272a);
+    color: var(--foreground, #fff);
+  }
+  .tab-body { display: none; flex-direction: column; gap: 10px; }
+  .tab-body.active { display: flex; }
+
+  .flow-step {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--secondary, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  }
+  .step-num {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    background: var(--warning, #f59e0b);
+    color: #1c1002;
+    font-size: 11px;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .step-title { font-size: 12.5px; font-weight: 700; color: var(--foreground, #f4f4f5); }
+  .step-desc { font-size: 11.5px; line-height: 1.45; color: var(--muted-foreground, #a1a1aa); margin-top: 2px; }
+
+  pre {
+    background: var(--code-background, #09090b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: 10px;
+    padding: 11px 12px;
+    overflow-x: auto;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10.6px;
+    line-height: 1.48;
+    color: var(--foreground, #e4e4e7);
+  }
+  .kw { color: var(--chart-1, #c084fc); font-weight: 600; }
+  .fn { color: var(--chart-2, #60a5fa); }
+  .str { color: var(--chart-3, #34d399); }
+  .cm { color: var(--muted-foreground, #71717a); }
+</style>
+</head>
+<body>
+<div class="layout">
+  <!-- LEFT: Interactive Tape Deck Phone -->
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="screen">
+        <div class="bg-peek">
+          <div class="status-bar">
+            <span>11:01</span>
+            <div class="island"></div>
+            <span>5G 100%</span>
+          </div>
+          <div class="peek-pill">Frankenstein · Listening position 49:18 protected</div>
+        </div>
+
+        <div class="sheet">
+          <div class="grabber"></div>
+
+          <div class="sheet-head">
+            <input class="title-editable" id="clipTitle" value="Beware; for I am fearless" aria-label="Bookmark title" />
+            <button class="save-pill" onclick="flash('Saved Clip · 49:12 → 49:31 (19s)')">Save</button>
+          </div>
+
+          <!-- Point <-> Clip Continuum + Smart Pause Snap -->
+          <div class="mode-bar">
+            <div class="seg-ctrl">
+              <button class="seg-btn" id="btnPoint" onclick="setMode('point')">Point Pin</button>
+              <button class="seg-btn active" id="btnClip" onclick="setMode('clip')">Clip Range</button>
+            </div>
+            <button class="magnet-btn on" id="snapBtn" onclick="toggleSnap()">
+              <span>🧲</span> Pause Snap
+            </button>
+          </div>
+
+          <!-- Precision Readout -->
+          <div class="lcd">
+            <div class="lcd-col">
+              <span class="lcd-lbl">In</span>
+              <span class="lcd-val" id="lcdIn">49:12</span>
+            </div>
+            <div class="lcd-col center">
+              <span class="lcd-lbl">Length</span>
+              <span class="lcd-val accent" id="lcdLen">19s</span>
+            </div>
+            <div class="lcd-col right">
+              <span class="lcd-lbl">Out</span>
+              <span class="lcd-val" id="lcdOut">49:31</span>
+            </div>
+          </div>
+
+          <!-- Waveform Loupe -->
+          <div class="deck-box">
+            <div class="ruler" id="ruler"></div>
+            <div class="tape-stage" id="tapeStage">
+              <div class="wave-bars" id="waveBars"></div>
+              <div class="clip-window" id="clipWindow"></div>
+              <div class="playhead" id="playhead"></div>
+              <div class="bracket in" id="bIn" title="Drag IN bracket">[</div>
+              <div class="bracket out" id="bOut" title="Drag OUT bracket">]</div>
+              <div class="loupe-bubble" id="loupe">49:12</div>
+            </div>
+            <div class="deck-foot">
+              <span id="deckHint">Drag [ or ] · snaps to narrator pauses</span>
+              <div class="zoom-row">
+                <button class="z-btn active" onclick="setZoom(1, this)">1×</button>
+                <button class="z-btn" onclick="setZoom(2, this)">2×</button>
+                <button class="z-btn" onclick="setZoom(4, this)">4×</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Punch-In / Punch-Out Controls -->
+          <div class="punch-grid">
+            <button class="punch-btn in" onclick="punchIn()">
+              <strong style="color:#34d399;">[ Mark In</strong>
+              <span>Set start now</span>
+            </button>
+            <button class="play-big" id="deckPlay" onclick="toggleDeckPlay()">▶</button>
+            <button class="punch-btn out" onclick="punchOut()">
+              <strong style="color:#f59e0b;">Mark Out ]</strong>
+              <span>Set end now</span>
+            </button>
+          </div>
+
+          <input class="note-input" placeholder="Add an optional personal note…" value="Great monologue before the glacier scene" />
+
+          <!-- Auto-Save + Instant Export -->
+          <div class="export-bar">
+            <button class="exp-btn" onclick="flash('Auto-saved & exporting .m4a clip…')">
+              <span>♫</span> Share Audio
+            </button>
+            <button class="exp-btn" onclick="flash('Auto-saved & exporting quote .md…')">
+              <span>❝</span> Share Text
+            </button>
+          </div>
+
+          <div class="audition-toast" id="audToast"></div>
+        </div>
+      </div>
+    </div>
+    <div class="try-hint">Interactive: <strong>Drag [ and ]</strong> across the waveform, or hit <strong>▶</strong> and tap <strong>Mark In / Mark Out</strong> live!</div>
+  </div>
+
+  <!-- RIGHT: Comparison, Steps & Code -->
+  <div class="panel">
+    <div class="kicker">Concept 2 of 3 · Direct-Manipulation Audio Studio</div>
+    <h2>Tape Deck Loupe</h2>
+    <p class="lead">
+      Replaces the current 2-screen, 12-nudge-button, padlock-riddled form with a single tactile audio workbench. Works identically for books with or without transcripts, Podcasts, and Imported Audiobooks.
+    </p>
+
+    <div class="compare-box">
+      <div class="cmp old">
+        <h5>Current Clip Editor</h5>
+        <ul>
+          <li>Title required before opening</li>
+          <li>12 tiny <code>±1s/10s/1m</code> buttons</li>
+          <li>Hidden start scrubber icon</li>
+          <li>Cryptic "Lock End" padlock</li>
+          <li>Save → Exit → Re-open to export</li>
+        </ul>
+      </div>
+      <div class="cmp new">
+        <h5>Tape Deck Loupe</h5>
+        <ul>
+          <li>Smart default title, editable inline</li>
+          <li>Direct draggable <code>[ IN</code> / <code>OUT ]</code></li>
+          <li>Live Punch-In / Punch-Out cutting</li>
+          <li>Magnet snap to speech pauses</li>
+          <li>Auto-save + 1-tap Share right here</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab(this, 't2-flow')">How It Works</button>
+      <button class="tab" onclick="switchTab(this, 't2-code')">Waveform &amp; Snap Code</button>
+    </div>
+
+    <div id="t2-flow" class="tab-body active">
+      <div class="flow-step">
+        <div class="step-num">1</div>
+        <div>
+          <div class="step-title">No "Create as Clip" Toggle or Duration Math</div>
+          <div class="step-desc">Point Pin and Clip Range live on one continuum. Switch to Clip or pull the <code>]</code> handle open — never think about "Duration + End Lock".</div>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-num">2</div>
+        <div>
+          <div class="step-title">Live Punch-In / Punch-Out Cutting</div>
+          <div class="step-desc">Hit Play and tap <strong>[ Mark In</strong> when the line begins and <strong>Mark Out ]</strong> when it ends. Fine-tune by dragging the brackets at 2× or 4× zoom.</div>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-num">3</div>
+        <div>
+          <div class="step-title">Magnetic Pause-Snap (No Mid-Word Cuts)</div>
+          <div class="step-desc">Samples local audio RMS peaks (or transcript segment boundaries when present) to snap brackets onto natural narrator breaths with a light haptic tick.</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="t2-code" class="tab-body">
+<pre><span class="cm">// Smart snap target: uses Book Transcript pauses if available,</span>
+<span class="cm">// otherwise low-RMS silence valleys from the local audio buffer.</span>
+<span class="kw">export function</span> <span class="fn">snapToSpeechBoundary</span>(
+  rawSec: number,
+  pausesSec: readonly number[],
+  snapEnabled: boolean,
+  zoomFactor: number,
+): { snapped: number; didSnap: boolean } {
+  <span class="kw">if</span> (!snapEnabled) <span class="kw">return</span> { snapped: Math.<span class="fn">round</span>(rawSec), didSnap: false };
+  <span class="kw">const</span> radius = 1.4 / zoomFactor;
+  <span class="kw">let</span> best = rawSec, minDist = radius;
+  <span class="kw">for</span> (<span class="kw">const</span> p <span class="kw">of</span> pausesSec) {
+    <span class="kw">const</span> d = Math.<span class="fn">abs</span>(p - rawSec);
+    <span class="kw">if</span> (d &lt; minDist) { minDist = d; best = p; }
+  }
+  <span class="kw">const</span> didSnap = best !== rawSec;
+  <span class="kw">if</span> (didSnap) Haptics.<span class="fn">selectionAsync</span>();
+  <span class="kw">return</span> { snapped: Math.<span class="fn">round</span>(best), didSnap };
+}
+
+<span class="cm">// Note: Auto-saving on Share revisits ADR-0002's "Save first" gate</span>
+<span class="cm">// so users aren't forced through a disabled button dead-end.</span></pre>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Waveform data: 60-second window (49:00 to 50:00)
+  const baseSec = 49 * 60;
+  let zoom = 1; // 1 => 60s, 2 => 30s, 4 => 15s
+  let viewStart = baseSec;
+  let mode = "clip";
+  let snapOn = true;
+
+  let inSec = baseSec + 12;   // 49:12
+  let outSec = baseSec + 31;  // 49:31
+  let headSec = baseSec + 12;
+  let isPlaying = false;
+
+  // Natural narrator pauses (low-amplitude valleys)
+  const pauses = [baseSec + 5, baseSec + 12, baseSec + 20, baseSec + 31, baseSec + 42, baseSec + 51];
+
+  const barCount = 54;
+  const waveBars = document.getElementById("waveBars");
+  const bars = [];
+  for (let i = 0; i < barCount; i++) {
+    const sec = baseSec + (i / barCount) * 60;
+    const nearPause = pauses.some((p) => Math.abs(p - sec) < 1.1);
+    const amp = nearPause ? 12 + (i % 7) : 34 + Math.abs(Math.sin(i * 0.72) * 52) + (i % 5) * 3;
+    const el = document.createElement("div");
+    el.className = "bar" + (nearPause ? " pause-dip" : "");
+    el.style.height = Math.min(96, amp) + "%";
+    waveBars.appendChild(el);
+    bars.push({ el, amp });
+  }
+
+  const fmt = (s) => {
+    s = Math.max(0, Math.round(s));
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+  };
+
+  function getSpan() { return 60 / zoom; }
+
+  function flash(msg) {
+    const t = document.getElementById("audToast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(t._tm);
+    t._tm = setTimeout(() => t.classList.remove("show"), 1900);
+  }
+
+  function renderDeck() {
+    const span = getSpan();
+    // Keep view centered around clip midpoint when zoomed
+    const mid = mode === "clip" ? (inSec + outSec) / 2 : inSec;
+    viewStart = Math.max(baseSec, Math.min(baseSec + 60 - span, mid - span / 2));
+
+    // Ruler labels
+    const r = document.getElementById("ruler");
+    r.innerHTML = [0, 0.25, 0.5, 0.75, 1]
+      .map((f) => `<span>${fmt(viewStart + f * span)}</span>`)
+      .join("");
+
+    // Pause dots
+    const stage = document.getElementById("tapeStage");
+    stage.querySelectorAll(".pause-marker").forEach((n) => n.remove());
+    if (snapOn) {
+      pauses.forEach((p) => {
+        const pct = ((p - viewStart) / span) * 100;
+        if (pct >= 2 && pct <= 98) {
+          const dot = document.createElement("div");
+          dot.className = "pause-marker";
+          dot.style.left = pct + "%";
+          stage.appendChild(dot);
+        }
+      });
+    }
+
+    const pIn = Math.max(2, Math.min(96, ((inSec - viewStart) / span) * 100));
+    const pOut = Math.max(pIn + 4, Math.min(98, ((outSec - viewStart) / span) * 100));
+    const pHead = Math.max(1, Math.min(99, ((headSec - viewStart) / span) * 100));
+
+    const bIn = document.getElementById("bIn");
+    const bOut = document.getElementById("bOut");
+    const win = document.getElementById("clipWindow");
+    document.getElementById("playhead").style.left = pHead + "%";
+
+    if (mode === "point") {
+      bIn.style.left = `calc(${pIn}% - 9px)`;
+      bOut.style.display = "none";
+      win.style.display = "none";
+      document.getElementById("lcdIn").textContent = fmt(inSec);
+      document.getElementById("lcdLen").textContent = "POINT";
+      document.getElementById("lcdOut").textContent = "—";
+    } else {
+      bIn.style.left = `calc(${pIn}% - 9px)`;
+      bOut.style.display = "flex";
+      bOut.style.left = `calc(${pOut}% - 9px)`;
+      win.style.display = "block";
+      win.style.left = pIn + "%";
+      win.style.width = Math.max(4, pOut - pIn) + "%";
+      document.getElementById("lcdIn").textContent = fmt(inSec);
+      document.getElementById("lcdLen").textContent = `${outSec - inSec}s`;
+      document.getElementById("lcdOut").textContent = fmt(outSec);
+    }
+
+    bars.forEach((b, i) => {
+      const sec = viewStart + (i / barCount) * span;
+      const nearPause = pauses.some((p) => Math.abs(p - sec) < 0.9);
+      b.el.classList.toggle("pause-dip", nearPause);
+      b.el.classList.toggle("in", mode === "clip" ? (sec >= inSec && sec <= outSec) : Math.abs(sec - inSec) < 0.8);
+    });
+  }
+
+  function snap(sec) {
+    if (!snapOn) return Math.round(sec);
+    const radius = 1.6 / zoom;
+    for (const p of pauses) {
+      if (Math.abs(p - sec) <= radius) return p;
+    }
+    return Math.round(sec);
+  }
+
+  function setMode(m) {
+    mode = m;
+    document.getElementById("btnPoint").classList.toggle("active", m === "point");
+    document.getElementById("btnClip").classList.toggle("active", m === "clip");
+    if (m === "clip" && outSec - inSec < 5) outSec = Math.min(baseSec + 58, inSec + 15);
+    renderDeck();
+  }
+
+  function toggleSnap() {
+    snapOn = !snapOn;
+    document.getElementById("snapBtn").classList.toggle("on", snapOn);
+    document.getElementById("deckHint").textContent = snapOn
+      ? "Drag [ or ] · snaps to narrator pauses"
+      : "Free trim mode · 1s precision";
+    renderDeck();
+  }
+
+  function setZoom(z, btn) {
+    zoom = z;
+    btn.parentElement.querySelectorAll(".z-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    renderDeck();
+  }
+
+  // Playhead loop
+  setInterval(() => {
+    if (!isPlaying) return;
+    headSec += 0.25;
+    if (mode === "clip" && headSec >= outSec) {
+      headSec = inSec;
+    } else if (headSec >= baseSec + 59) {
+      headSec = baseSec;
+    }
+    renderDeck();
+  }, 250);
+
+  function toggleDeckPlay() {
+    isPlaying = !isPlaying;
+    document.getElementById("deckPlay").textContent = isPlaying ? "❚❚" : "▶";
+    if (isPlaying && (headSec < inSec || headSec >= outSec)) headSec = inSec;
+  }
+
+  function punchIn() {
+    const next = snap(headSec);
+    inSec = Math.min(next, outSec - 5);
+    if (mode === "point") outSec = inSec + 15;
+    renderDeck();
+    flash(`[ Marked IN at ${fmt(inSec)}`);
+  }
+
+  function punchOut() {
+    mode = "clip";
+    document.getElementById("btnPoint").classList.remove("active");
+    document.getElementById("btnClip").classList.add("active");
+    const next = snap(headSec);
+    outSec = Math.max(inSec + 5, Math.min(baseSec + 59, next));
+    renderDeck();
+    flash(`Marked OUT ] at ${fmt(outSec)} (${outSec - inSec}s)`);
+  }
+
+  // Dragging IN / OUT brackets
+  let dragTarget = null;
+  const stage = document.getElementById("tapeStage");
+  const loupe = document.getElementById("loupe");
+
+  document.getElementById("bIn").addEventListener("pointerdown", (e) => { e.stopPropagation(); dragTarget = "in"; });
+  document.getElementById("bOut").addEventListener("pointerdown", (e) => { e.stopPropagation(); dragTarget = "out"; });
+  stage.addEventListener("pointerdown", (e) => {
+    if (dragTarget) return;
+    const rect = stage.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    headSec = viewStart + frac * getSpan();
+    renderDeck();
+  });
+
+  window.addEventListener("pointermove", (e) => {
+    if (!dragTarget) return;
+    const rect = stage.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const raw = viewStart + frac * getSpan();
+    const s = snap(raw);
+    const snapped = snapOn && pauses.includes(s);
+    if (dragTarget === "in") {
+      inSec = mode === "clip" ? Math.max(baseSec, Math.min(outSec - 5, s)) : Math.max(baseSec, Math.min(baseSec + 58, s));
+      headSec = inSec;
+      loupe.textContent = fmt(inSec) + (snapped ? " 🧲" : "");
+      loupe.style.left = Math.max(12, Math.min(88, frac * 100)) + "%";
+    } else {
+      outSec = Math.min(baseSec + 59, Math.max(inSec + 5, s));
+      headSec = Math.max(inSec, outSec - 2);
+      loupe.textContent = fmt(outSec) + (snapped ? " 🧲" : "");
+      loupe.style.left = Math.max(12, Math.min(88, frac * 100)) + "%";
+    }
+    loupe.classList.add("show");
+    renderDeck();
+  });
+
+  window.addEventListener("pointerup", () => {
+    if (!dragTarget) return;
+    const target = dragTarget;
+    dragTarget = null;
+    loupe.classList.remove("show");
+    if (target === "in") {
+      flash(`🔊 Auditioning IN: ${fmt(inSec)} → ${fmt(inSec + 2)}`);
+    } else {
+      flash(`🔊 Auditioning OUT: ${fmt(outSec - 2)} → ${fmt(outSec)}`);
+    }
+  });
+
+  function switchTab(btn, id) {
+    btn.parentElement.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
+    document.getElementById(id).classList.add("active");
+  }
+
+  renderDeck();
+</script>
+</body>
+</html>

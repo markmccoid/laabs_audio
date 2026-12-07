@@ -335,17 +335,21 @@ _Avoid_: Apply bookmark
 The canonical whole-second audiobook position where a Clip Bookmark's Clip Range ends.
 _Avoid_: Duration lock
 
-**Starting Position Scrubber**:
-The coarse whole-book drag control for choosing a Clip Bookmark's Starting Position.
-_Avoid_: Starting Position lock
+**Overview Rail**:
+The coarse whole-book or Episode navigation bar above the Trim Window showing where the Clip Range and visible Trim Window sit within the full playable.
+_Avoid_: Starting Position Scrubber, minimap slider
 
 **Audiobook Duration**:
 The total length of an audiobook used as the upper reference for whole-book position controls.
 _Avoid_: Book duration
 
-**Starting Position Nudge Controls**:
-The small step controls for adjusting a Clip Bookmark's Starting Position by fixed intervals.
-_Avoid_: Starting Position buttons
+**Edge Audition**:
+A brief automatic temporary preview played around a Clip Range's start or end boundary when the user releases a range handle, without changing the Listening Position.
+_Avoid_: Handle preview, clip bounce
+
+**Pause Snap**:
+Optional magnetic snapping of a Clip Range boundary to a nearby speech pause or Transcript Segment boundary.
+_Avoid_: Word snap, silence lock
 
 **Listening Position**:
 The position in the current playable (audiobook or Episode) where normal listening should continue. Native playback retains owner-scoped committed checkpoints independently of JavaScript; setup positions, temporary previews, and failed seeks do not replace a confirmed checkpoint. See ADR-0041.
@@ -460,15 +464,15 @@ A user-facing surface for reviewing saved Bookmarks for the Current Audiobook an
 _Avoid_: Bookmarks view, bookmark manager
 
 **Bookmark Detail**:
-A user-facing surface for reviewing and editing a saved Bookmark's Bookmark Title, Local Note, and bookmark-specific actions.
+The unified bookmark sheet when opened on an existing saved Bookmark to review, trim, annotate, or export it.
 _Avoid_: Edit bookmark screen, clip detail
 
-**Clip Editor**:
-A surface for creating or editing a Clip Bookmark's Clip Range.
-_Avoid_: Clip controls, clip form
+**Bookmark Sheet**:
+The single user-facing sheet for creating or editing a Point Bookmark or Clip Bookmark—combining Bookmark Title, Local Note, direct-manipulation Trim Window, live preview, and clip exports in one surface.
+_Avoid_: Clip Editor screen, Add bookmark/clip toggle, Bookmark form
 
 **Add Bookmark Sheet**:
-The user-facing flow for creating a new Bookmark. It captures the Bookmark Title, Bookmark Position or Clip Range, and Local Note before the Bookmark is saved.
+The Bookmark Sheet when opened to create a new Bookmark, pre-filled with a smart default Bookmark Title and positioned with a brief reaction lookback from the current Listening Position.
 _Avoid_: Add bookmark/clip toggle
 
 **Clip Export**:
@@ -584,11 +588,11 @@ A user-initiated metadata export of saved Bookmarks intended to support future r
 _Avoid_: Clip export, audio export
 
 **Clip Range**:
-The selected start-to-end span of a Clip Bookmark inside a Clip Editor.
+The selected start-to-end span of a Clip Bookmark inside the Bookmark Sheet.
 _Avoid_: Trim range
 
 **Trim Window**:
-The bounded span of audiobook time visible in a Clip Editor while editing a Clip Bookmark's start and end positions.
+The zoomable, pannable span of playable time currently visible in the Bookmark Sheet's timeline while positioning a Point Bookmark or trimming a Clip Range.
 _Avoid_: Five minute window, scrubber window
 
 ### Assistant surfaces
@@ -799,19 +803,13 @@ _Avoid_: Siri response, dialog, snippet
 - A **Point Bookmark** has exactly one **Bookmark Position**.
 - A **Clip Bookmark** has a start **Bookmark Position** and an **End Position**.
 - A **Clip Bookmark** uses its start **Bookmark Position** for ordering and navigation.
-- In the **Clip Editor**, **Starting Position** is the Clip Bookmark's start **Bookmark Position**.
-- The **Clip Editor** may lock the **End Position** of a Clip Range while the user adjusts Starting Position.
 - A **Clip Bookmark** has a bounded duration so clips remain practical to play, export, and transcribe.
 - A **Clip Bookmark** duration must be at least 5 seconds and no more than 1 hour.
-- The **Add Bookmark Sheet** starts with a Point Bookmark draft.
-- Continuing from the **Add Bookmark Sheet** to the **Clip Editor** converts the unsaved draft into a Clip Bookmark draft.
-- An unsaved Clip Bookmark draft may be converted back into a Point Bookmark draft before saving.
-- Converting an unsaved Clip Bookmark draft back to a Point Bookmark draft preserves the clip's **Starting Position** as the **Bookmark Position**.
-- The **Add Bookmark Sheet** and **Clip Editor** share the same unsaved Bookmark draft.
-- The **Add Bookmark Sheet** owns the final save or discard decision for the shared unsaved Bookmark draft.
-- The **Add Bookmark Sheet** may summarize a Clip Bookmark draft's Clip Range while the **Clip Editor** owns Clip Range editing.
-- Editing an existing Bookmark uses an unsaved Bookmark draft seeded from the saved **Local Bookmark Record**.
-- Editing an existing Bookmark does not change its **Local Bookmark Record** until the user saves the draft.
+- The **Add Bookmark Sheet** opens in **Point Bookmark** mode by default (or directly in **Clip Bookmark** mode when seeded from a **Read-Along** **Clip Selection**), pre-filled with a smart default **Bookmark Title** and a brief reaction lookback from the current **Listening Position**.
+- Switching a fresh **Point Bookmark** draft to a **Clip Bookmark** in the **Bookmark Sheet** seeds a lookback **Clip Range** ending near the current point so it captures audio the listener just heard.
+- A draft in the **Bookmark Sheet** may switch freely between **Point Bookmark** and **Clip Bookmark** in place without leaving the sheet; converting a **Clip Bookmark** back to a **Point Bookmark** preserves its start **Bookmark Position**.
+- Opening the **Bookmark Sheet** while **Active Playback** is playing pauses **Active Playback** to protect the **Listening Position**, drives all in-sheet listening through transient preview state, and restores the **Listening Position** and prior playing/paused state on close.
+- Editing an existing Bookmark seeds the **Bookmark Sheet** from the saved **Local Bookmark Record** and does not alter that record until the user saves or triggers an export that commits pending edits.
 - A **Clip Export** belongs to exactly one Clip Bookmark.
 - A **Clip Export File** contains the audio from a Clip Bookmark's Clip Range.
 - A **Clip Transcription** belongs to exactly one Clip Bookmark.
@@ -863,8 +861,8 @@ _Avoid_: Siri response, dialog, snippet
 - A **Bookmark Backup Export** may contain Point Bookmarks and Clip Bookmarks.
 - A **Bookmark Backup Export** must include enough Bookmark Title, Bookmark Position, Clip Range, and Local Note data to support future restore.
 - A **Clip Range** is the selected audio span of a Clip Bookmark.
-- A **Clip Range** must remain within the audiobook's available duration.
-- A **Clip Range** must fit within the Trim Window while being edited.
+- A **Clip Range** must remain within the playable's available duration.
+- A **Clip Range** may be narrower or wider than the currently zoomed **Trim Window**; users pan the **Trim Window**, drag handles to auto-scroll its edges, zoom out up to 1 hour, or use the **Overview Rail** and live punch-in/out to span long ranges.
 - Every **Bookmark** has a **Bookmark Title** before it can be saved.
 - A **Clip Bookmark** uses the same **Bookmark Title** concept as a Point Bookmark; it does not have a separate clip title.
 - A **Bookmark** may change between **Point Bookmark** and **Clip Bookmark** without becoming a different **Bookmark**.
@@ -955,27 +953,18 @@ _Avoid_: Siri response, dialog, snippet
 - Previewing a **Clip Bookmark** must not accidentally change the user's intended **Listening Position**.
 - A **Preview Position** must not replace the user's **Listening Position**.
 - The app stores **Preview Position** in transient preview state, not in the main playback state.
-- **Clip Editor** preview requires the previewed audiobook to already be the loaded audiobook.
+- Previewing in the **Bookmark Sheet** requires the viewed playable to already be **Active Playback**.
 - A **Bookmark Detail** belongs to exactly one **Bookmark**.
 - A **Local Bookmark Record** belongs to an **Audiobookshelf User Identity**.
-- A **Clip Bookmark** is edited from its **Bookmark Detail**.
-- A **Clip Editor** may be used to create an unsaved Clip Bookmark or to edit an existing Clip Bookmark.
-- Creating an unsaved Clip Bookmark continues from the **Add Bookmark Sheet** into the **Clip Editor** before saving.
-- Returning from the **Clip Editor** to the **Add Bookmark Sheet** preserves the unsaved Clip Bookmark draft.
-- An unsaved Clip Bookmark is not represented as a **Local Bookmark Record** until the user saves it.
-- Previewing an unsaved Clip Bookmark uses transient preview state rather than creating a Local Bookmark Record.
-- The **Clip Editor** may preview only the final five seconds of a Clip Range to help verify the end boundary.
-- A **Clip Export** is available only for a saved Clip Bookmark without unsaved draft changes.
-- A **Clip Transcript Export** is available only for a saved Clip Bookmark without unsaved draft changes.
-- A **Trim Window** is the visible editing span used to inspect and adjust a Clip Range.
-- A **Trim Window** translates a Clip Bookmark's start and end positions together without changing the clip duration.
-- Moving a **Trim Window** updates the draft Clip Bookmark positions but does not drive clip preview playback.
-- In the **Clip Editor**, the **Trim Window** may automatically keep the **Clip Range** visible while users adjust Starting Position and duration.
-- Changing a **Clip Range** or **Trim Window** while previewing stops clip preview, restores the **Listening Position**, and returns the **Preview Position** to the start of the Clip Range.
-- Playback inside **Bookmark Detail** must not accidentally change the user's intended **Listening Position**.
-- When clip preview ends or Bookmark Detail closes, LAABS Audio restores the **Listening Position**.
-- Starting a **Clip Transcript Export** stops clip preview and restores the **Listening Position** before transcription begins.
-- Choosing a **Bookmark** is an explicit navigation action and takes precedence over clip preview restoration.
+- Both creating and editing a **Point Bookmark** or **Clip Bookmark** happen directly inside the **Bookmark Sheet** without navigating to a separate clip editor screen.
+- An unsaved draft in the **Bookmark Sheet** is not represented as a **Local Bookmark Record** until the user saves it or starts an export that commits it.
+- Previewing an unsaved draft uses transient preview state rather than creating a Local Bookmark Record.
+- Releasing a **Clip Range** start or end handle in the **Bookmark Sheet** plays an automatic **Edge Audition** around that boundary when the playable is **Active Playback**.
+- Starting a **Clip Export** or **Clip Transcript Export** from the **Bookmark Sheet** automatically saves any valid unsaved draft changes first (honoring the one-bookmark-per-second collision confirmation), restores the **Listening Position**, and keeps the sheet open after sharing.
+- The **Trim Window** is zoomable and pannable independently of the **Clip Range**, while dragging a handle past the edge of the **Trim Window** auto-scrolls the window to expand the **Clip Range**.
+- Playback inside the **Bookmark Sheet** must not accidentally change the user's intended **Listening Position**.
+- When the **Bookmark Sheet** closes, LAABS Audio restores the **Listening Position** and the pre-open playing/paused state.
+- Choosing **Play from Bookmark** is an explicit navigation action and takes precedence over preview restoration.
 - The **Bookmark List** shows saved Bookmarks for the Current Audiobook.
 - A saved **Bookmark** is reviewed and edited from **Bookmark Detail**.
 - A **Local Bookmark Record** may be linked to a **Server Bookmark**.

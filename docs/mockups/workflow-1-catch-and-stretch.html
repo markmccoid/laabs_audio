@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Workflow 1 — Catch &amp; Stretch (Zero-Modal Player Capture)</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif);
+    color: var(--foreground, #e5e7eb);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 332px minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    width: 100%;
+  }
+  @media (max-width: 660px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+
+  /* ── iPhone Frame ─────────────────────────────────────────── */
+  .phone-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+  }
+  .phone {
+    width: 326px;
+    max-width: 100%;
+    height: 678px;
+    border-radius: 44px;
+    padding: 10px;
+    background: linear-gradient(145deg, #27272a, #111114);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.38), inset 0 0 0 1.5px rgba(255, 255, 255, 0.12);
+    position: relative;
+  }
+  .screen {
+    width: 100%;
+    height: 100%;
+    border-radius: 35px;
+    overflow: hidden;
+    position: relative;
+    background: linear-gradient(180deg, #b8ada2 0%, #cfc6bc 38%, #ebe7e1 72%, #f4f2ee 100%);
+    color: #161a18;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  .notch-bar {
+    height: 36px;
+    padding: 8px 22px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    font-weight: 700;
+    color: #161a18;
+    position: relative;
+    z-index: 5;
+  }
+  .island {
+    position: absolute;
+    left: 50%;
+    top: 8px;
+    transform: translateX(-50%);
+    width: 88px;
+    height: 24px;
+    border-radius: 14px;
+    background: #09090b;
+  }
+
+  /* Player Content */
+  .player-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 16px 14px;
+    gap: 10px;
+    position: relative;
+  }
+  .cover-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .cover-art {
+    width: 158px;
+    height: 158px;
+    border-radius: 16px;
+    overflow: hidden;
+    box-shadow: 0 14px 28px rgba(22, 26, 24, 0.28);
+    position: relative;
+  }
+  .book-title { font-size: 18px; font-weight: 800; color: #141916; letter-spacing: -0.02em; }
+  .book-author { font-size: 13px; color: #545b56; margin-top: -5px; }
+  .ambient-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.85);
+    border: 1.5px solid #1f6b43;
+    font-size: 11px;
+    font-weight: 700;
+    color: #141916;
+  }
+
+  /* Scrubber Card */
+  .card-surface {
+    background: rgba(255, 255, 255, 0.94);
+    border-radius: 18px;
+    padding: 12px 14px;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+    border: 1px solid rgba(20, 25, 22, 0.06);
+  }
+  .track-bg {
+    height: 6px;
+    border-radius: 999px;
+    background: #dde3df;
+    position: relative;
+    margin: 4px 0 10px;
+  }
+  .track-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #1f6b43;
+    width: 24%;
+    position: relative;
+    transition: width 0.25s linear;
+  }
+  .track-thumb {
+    position: absolute;
+    right: -8px;
+    top: -5px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #1f6b43;
+    box-shadow: 0 2px 6px rgba(31, 107, 67, 0.4);
+  }
+  .bookmark-pip {
+    position: absolute;
+    top: -3px;
+    width: 4px;
+    height: 12px;
+    border-radius: 2px;
+    background: #d97706;
+    transform: translateX(-50%);
+    transition: opacity 0.2s;
+  }
+  .chapter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    color: #161a18;
+    margin-bottom: 4px;
+  }
+  .time-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: #616a64;
+  }
+  .time-row strong { color: #161a18; }
+
+  /* Transport Card */
+  .transport {
+    display: flex;
+    align-items: center;
+    justify-content: space-around;
+    padding: 10px 12px;
+  }
+  .t-btn {
+    border: none;
+    background: transparent;
+    color: #161a18;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .t-btn:hover { background: rgba(31, 107, 67, 0.1); }
+  .play-btn {
+    width: 52px;
+    height: 52px;
+    border-radius: 999px;
+    border: none;
+    background: #1f6b43;
+    color: #fff;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 14px rgba(31, 107, 67, 0.32);
+  }
+
+  /* Bottom Action Bar */
+  .action-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    padding: 8px 8px;
+    gap: 4px;
+    margin-top: auto;
+    position: relative;
+  }
+  .act-btn {
+    border: none;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    cursor: pointer;
+    position: relative;
+    padding: 4px 2px;
+    border-radius: 14px;
+    transition: transform 0.12s, background 0.15s;
+  }
+  .act-btn:active { transform: scale(0.93); }
+  .act-circle {
+    width: 38px;
+    height: 38px;
+    border-radius: 19px;
+    background: #eff3f0;
+    color: #1f6b43;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    transition: all 0.2s;
+  }
+  .act-btn.catch-primary .act-circle {
+    background: #1f6b43;
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(31, 107, 67, 0.35);
+  }
+  .act-btn.recording .act-circle {
+    background: #dc2626;
+    color: #fff;
+    transform: scale(1.14);
+    box-shadow: 0 0 0 6px rgba(220, 38, 38, 0.22);
+  }
+  .act-label {
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #4b554e;
+    white-space: nowrap;
+  }
+  .badge-count {
+    position: absolute;
+    top: -3px;
+    right: -4px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1.5px solid #1f6b43;
+    color: #1f6b43;
+    font-size: 9px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  /* ── Floating Catch & Stretch Dock (Zero-Modal!) ──────────── */
+  .catch-dock {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 84px;
+    background: rgba(20, 27, 23, 0.96);
+    color: #f4f7f5;
+    border-radius: 22px;
+    padding: 12px 13px;
+    box-shadow: 0 18px 36px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(14px);
+    transform: translateY(20px) scale(0.95);
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 20;
+  }
+  .catch-dock.open {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .dock-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .dock-status {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    color: #6ee7b7;
+  }
+  .pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: #34d399;
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.25);
+  }
+  .dock-title-input {
+    width: 100%;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 9px;
+    outline: none;
+    margin-bottom: 8px;
+  }
+  .dock-title-input:focus { border-color: #34d399; }
+
+  /* Mini Stretch Timeline */
+  .stretch-box {
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 13px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+  }
+  .stretch-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    color: #a7b5ad;
+    margin-bottom: 6px;
+  }
+  .stretch-meta strong { color: #ffffff; }
+  .wave-track {
+    position: relative;
+    height: 40px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.28);
+    display: flex;
+    align-items: center;
+    padding: 0 4px;
+    gap: 2px;
+    overflow: hidden;
+    touch-action: none;
+  }
+  .w-bar {
+    flex: 1;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.2);
+    transition: background 0.12s;
+  }
+  .w-bar.in-range { background: #34d399; }
+  .range-box {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    border-top: 2px solid #34d399;
+    border-bottom: 2px solid #34d399;
+    background: rgba(52, 211, 153, 0.16);
+    pointer-events: none;
+  }
+  .handle {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 16px;
+    background: #34d399;
+    color: #062b1c;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 900;
+    cursor: ew-resize;
+    z-index: 4;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  }
+  .audition-pill {
+    margin-top: 6px;
+    font-size: 10px;
+    color: #a7f3d0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 15px;
+  }
+
+  .dock-actions {
+    display: flex;
+    gap: 6px;
+  }
+  .d-btn {
+    flex: 1;
+    border: none;
+    border-radius: 10px;
+    padding: 7px 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.11);
+    color: #f4f7f5;
+    transition: background 0.15s;
+  }
+  .d-btn:hover { background: rgba(255, 255, 255, 0.2); }
+  .d-btn.primary { background: #22c55e; color: #052e16; }
+  .d-btn.primary:hover { background: #4ade80; }
+
+  /* Live Hold Pill */
+  .hold-banner {
+    position: absolute;
+    left: 18px;
+    right: 18px;
+    bottom: 88px;
+    background: #dc2626;
+    color: #fff;
+    border-radius: 999px;
+    padding: 9px 14px;
+    font-size: 11.5px;
+    font-weight: 800;
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    box-shadow: 0 12px 26px rgba(220, 38, 38, 0.45);
+    z-index: 25;
+  }
+  .hold-banner.active { display: flex; }
+
+  /* Drawer Overlay (Saved List) */
+  .drawer {
+    position: absolute;
+    inset: 44px 0 0 0;
+    background: #f6f7f6;
+    border-top-left-radius: 26px;
+    border-top-right-radius: 26px;
+    padding: 12px 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transform: translateY(104%);
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 30;
+    box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.22);
+  }
+  .drawer.open { transform: translateY(0); }
+  .grabber {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: #c8d0cb;
+    margin: 0 auto 2px;
+  }
+  .drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .drawer-head h4 { font-size: 16px; font-weight: 800; color: #141916; }
+  .close-chip {
+    border: 1px solid #d1d9d4;
+    background: #fff;
+    color: #37413b;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .bm-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    flex: 1;
+  }
+  .bm-card {
+    background: #fff;
+    border: 1px solid #dfe5e1;
+    border-radius: 14px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .bm-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .bm-kind {
+    font-size: 9.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .bm-kind.point { background: #e8f3ec; color: #1f6b43; }
+  .bm-kind.clip { background: #fef3c7; color: #b45309; }
+  .bm-actions-mini {
+    display: flex;
+    gap: 6px;
+  }
+  .mini-pill {
+    border: 1px solid #d6ded9;
+    background: #f5f8f6;
+    color: #1f6b43;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .mini-pill:hover { background: #e5f2ea; }
+
+  .try-hint {
+    font-size: 11px;
+    color: var(--muted-foreground, #9ca3af);
+    text-align: center;
+  }
+
+  /* ── Right Side: Concept Inspector ────────────────────────── */
+  .panel {
+    background: var(--card, #18181b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: var(--radius, 14px);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--primary, #34d399);
+  }
+  .panel h2 {
+    font-size: 19px;
+    font-weight: 800;
+    line-height: 1.25;
+    color: var(--foreground, #f4f4f5);
+  }
+  .lead {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--muted-foreground, #a1a1aa);
+  }
+
+  /* Tabs */
+  .tabs {
+    display: flex;
+    gap: 4px;
+    background: var(--secondary, rgba(255, 255, 255, 0.05));
+    padding: 3px;
+    border-radius: 10px;
+  }
+  .tab {
+    flex: 1;
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, #a1a1aa);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 6px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .tab.active {
+    background: var(--card, #27272a);
+    color: var(--foreground, #fff);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  }
+  .tab-body { display: none; flex-direction: column; gap: 10px; }
+  .tab-body.active { display: flex; }
+
+  /* Visual Flow Steps */
+  .flow-step {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: var(--secondary, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  }
+  .step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    background: var(--primary, #22c55e);
+    color: var(--primary-foreground, #052e16);
+    font-size: 11.5px;
+    font-weight: 800;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .step-title { font-size: 12.5px; font-weight: 700; color: var(--foreground, #f4f4f5); }
+  .step-desc { font-size: 11.5px; line-height: 1.45; color: var(--muted-foreground, #a1a1aa); margin-top: 2px; }
+
+  /* Gesture Legend SVG Box */
+  .diagram-box {
+    background: var(--code-background, rgba(0, 0, 0, 0.22));
+    border: 1px solid var(--border, #27272a);
+    border-radius: 12px;
+    padding: 12px;
+  }
+
+  pre {
+    background: var(--code-background, #09090b);
+    border: 1px solid var(--border, #27272a);
+    border-radius: 10px;
+    padding: 11px 12px;
+    overflow-x: auto;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10.8px;
+    line-height: 1.5;
+    color: var(--foreground, #e4e4e7);
+  }
+  .kw { color: var(--chart-1, #c084fc); font-weight: 600; }
+  .fn { color: var(--chart-2, #60a5fa); }
+  .str { color: var(--chart-3, #34d399); }
+  .cm { color: var(--muted-foreground, #71717a); }
+
+  .metrics-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .metric {
+    background: var(--secondary, rgba(255, 255, 255, 0.04));
+    border: 1px solid var(--border, #27272a);
+    border-radius: 10px;
+    padding: 8px;
+    text-align: center;
+  }
+  .metric .big {
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--primary, #34d399);
+    font-variant-numeric: tabular-nums;
+  }
+  .metric .lbl {
+    font-size: 10px;
+    color: var(--muted-foreground, #a1a1aa);
+    margin-top: 2px;
+  }
+
+  .toast-msg {
+    position: absolute;
+    top: 42px;
+    left: 16px;
+    right: 16px;
+    background: #141916;
+    color: #fff;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 8px 12px;
+    border-radius: 12px;
+    text-align: center;
+    opacity: 0;
+    transform: translateY(-8px);
+    transition: all 0.2s;
+    pointer-events: none;
+    z-index: 40;
+  }
+  .toast-msg.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="layout">
+  <!-- LEFT: Interactive Phone Simulator -->
+  <div class="phone-wrap">
+    <div class="phone">
+      <div class="screen">
+        <div class="notch-bar">
+          <span>11:01</span>
+          <div class="island"></div>
+          <span>5G 100%</span>
+        </div>
+
+        <div id="toast" class="toast-msg"></div>
+
+        <div class="player-body">
+          <div class="cover-box">
+            <!-- Bespoke illustrated SVG book cover matching Frankenstein -->
+            <div class="cover-art">
+              <svg viewBox="0 0 180 180" width="100%" height="100%" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#2b2620"/>
+                    <stop offset="55%" stop-color="#5c4e3c"/>
+                    <stop offset="100%" stop-color="#1d1812"/>
+                  </linearGradient>
+                  <radialGradient id="glow" cx="50%" cy="62%" r="48%">
+                    <stop offset="0%" stop-color="#f6e3b4" stop-opacity="0.9"/>
+                    <stop offset="60%" stop-color="#a68a5e" stop-opacity="0.35"/>
+                    <stop offset="100%" stop-color="#1d1812" stop-opacity="0"/>
+                  </radialGradient>
+                </defs>
+                <rect width="180" height="180" fill="url(#sky)"/>
+                <rect width="180" height="180" fill="url(#glow)"/>
+                <!-- Stylized dark pines -->
+                <path d="M0 180 L0 65 L28 98 L16 112 L42 138 L22 180 Z" fill="#18130e"/>
+                <path d="M180 180 L180 58 L148 96 L160 112 L134 142 L152 180 Z" fill="#18130e"/>
+                <!-- Snowy forest trail -->
+                <path d="M84 95 Q90 135 66 180 L114 180 Q96 135 94 95 Z" fill="#e9dcc2" opacity="0.82"/>
+                <!-- Lone traveler silhouette -->
+                <circle cx="90" cy="113" r="4" fill="#1b1510"/>
+                <path d="M84 134 L87 118 L93 118 L96 134 Z" fill="#1b1510"/>
+                <text x="90" y="20" text-anchor="middle" fill="#dfd2b9" font-size="6.5" font-weight="700" letter-spacing="1.2">LIBRIVOX RECORDING</text>
+                <text x="90" y="42" text-anchor="middle" fill="#f7eedc" font-size="11" font-family="Georgia, serif">MARY SHELLEY</text>
+                <text x="90" y="64" text-anchor="middle" fill="#ffffff" font-size="16" font-weight="800" font-family="Georgia, serif" letter-spacing="1">FRANKENSTEIN</text>
+                <text x="90" y="77" text-anchor="middle" fill="#e6d7bb" font-size="6.5" letter-spacing="1.4">OR THE MODERN PROMETHEUS</text>
+              </svg>
+            </div>
+            <div class="book-title">Frankenstein</div>
+            <div class="book-author">by Mary Shelley</div>
+            <div class="ambient-pill">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#1f6b43" stroke-width="2.5"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              Rain on Glass · 22%
+            </div>
+          </div>
+
+          <!-- Chapter Scrubber Card -->
+          <div class="card-surface">
+            <div class="track-bg" id="mainTrack">
+              <div class="track-fill" id="mainFill">
+                <div class="track-thumb"></div>
+              </div>
+              <div class="bookmark-pip" style="left: 18%;" title="Existing bookmark"></div>
+              <div class="bookmark-pip" id="newPip" style="left: 24%; opacity: 0;"></div>
+            </div>
+            <div class="chapter-row">
+              <span>Chapter 03 · Ingolstadt</span>
+              <span style="font-size:10px; color:#1f6b43;">1.00×</span>
+            </div>
+            <div class="time-row">
+              <span id="chElapsed">02:14</span>
+              <strong id="bookPos">49:18 of 8:16:57</strong>
+              <span>-17:08</span>
+            </div>
+          </div>
+
+          <!-- Transport -->
+          <div class="card-surface transport">
+            <button class="t-btn" onclick="skip(-15)" title="Back 15s">↺15</button>
+            <button class="play-btn" id="playBtn" onclick="togglePlay()">
+              <svg id="playIcon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1.5"/><rect x="14" y="4" width="4" height="16" rx="1.5"/></svg>
+            </button>
+            <button class="t-btn" onclick="skip(15)" title="Forward 15s">15↻</button>
+          </div>
+
+          <!-- Unified Action Bar -->
+          <div class="card-surface action-bar">
+            <button class="act-btn" onclick="showToast('Sleep timer: Off')">
+              <div class="act-circle">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>
+              </div>
+              <span class="act-label">Sleep</span>
+            </button>
+
+            <button class="act-btn" onclick="toggleDrawer(true)">
+              <div class="act-circle">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"/></svg>
+                <span class="badge-count" id="bmBadge">2</span>
+              </div>
+              <span class="act-label">Saved</span>
+            </button>
+
+            <button class="act-btn catch-primary" id="catchBtn"
+              onpointerdown="onCatchDown(event)"
+              onpointerup="onCatchUp(event)"
+              onpointerleave="onCatchCancel()">
+              <div class="act-circle">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              </div>
+              <span class="act-label" id="catchLabel">Tap / Hold</span>
+            </button>
+
+            <button class="act-btn" onclick="showToast('Read-Along view')">
+              <div class="act-circle">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              </div>
+              <span class="act-label">Read</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Live Hold-to-Clip Banner -->
+        <div class="hold-banner" id="holdBanner">
+          <span>● Recording Clip Live…</span>
+          <span id="holdTimer" style="font-variant-numeric:tabular-nums;">0:00</span>
+        </div>
+
+        <!-- Floating Catch & Stretch Dock -->
+        <div class="catch-dock" id="catchDock">
+          <div class="dock-top">
+            <div class="dock-status">
+              <span class="pulse-dot"></span>
+              <span id="dockStatusText">Caught at 49:15 (3s lookback)</span>
+            </div>
+            <button style="border:none;background:transparent;color:#9ca3af;font-size:11px;font-weight:700;cursor:pointer;" onclick="closeDock()">Done</button>
+          </div>
+
+          <input id="dockTitle" class="dock-title-input" value="Chapter 03 · 49:15" aria-label="Optional bookmark title" />
+
+          <div class="stretch-box">
+            <div class="stretch-meta">
+              <span id="rangeTypeLabel">Point Bookmark</span>
+              <span><strong id="rangeReadout">49:15</strong> <span id="durReadout">(tap handle to stretch)</span></span>
+            </div>
+            <div class="wave-track" id="waveTrack">
+              <div class="range-box" id="rangeBox"></div>
+              <div class="handle" id="handleL" title="Drag start">‹</div>
+              <div class="handle" id="handleR" title="Drag end">›</div>
+            </div>
+            <div class="audition-pill">
+              <span id="auditionText">Listening pos 49:18 safely protected</span>
+              <button style="border:none;background:rgba(52,211,153,0.2);color:#6ee7b7;border-radius:6px;padding:2px 7px;font-size:10px;font-weight:800;cursor:pointer;" onclick="quickExpandClip()">+15s Clip</button>
+            </div>
+          </div>
+
+          <div class="dock-actions">
+            <button class="d-btn" onclick="auditionClip()">▶ Preview</button>
+            <button class="d-btn" onclick="shareArtifact('audio')">♫ Audio</button>
+            <button class="d-btn" onclick="shareArtifact('quote')">❝ Quote</button>
+            <button class="d-btn primary" onclick="closeDock(true)">Keep</button>
+          </div>
+        </div>
+
+        <!-- Bookmarks Drawer -->
+        <div class="drawer" id="drawer">
+          <div class="grabber"></div>
+          <div class="drawer-head">
+            <h4>Saved Bookmarks</h4>
+            <button class="close-chip" onclick="toggleDrawer(false)">Close</button>
+          </div>
+          <div class="bm-list" id="bmList"></div>
+        </div>
+      </div>
+    </div>
+    <div class="try-hint">Interactive: <strong>Tap "+"</strong> to instant-drop, <strong>Hold "+"</strong> to live-clip, or <strong>drag ‹ › handles</strong> in the dock.</div>
+  </div>
+
+  <!-- RIGHT: Narrative, Diagram & React Native Code -->
+  <div class="panel">
+    <div class="kicker">Concept 1 of 3 · Zero-Modal Player Capture</div>
+    <h2>Catch &amp; Stretch</h2>
+    <p class="lead">
+      Kills the full-screen form and required-title roadblock. One tap drops a smart-titled bookmark with a 3-second reaction lookback; holding records a clip live; an inline dock lets you stretch handles and audition edges without ever leaving the player.
+    </p>
+
+    <div class="metrics-row">
+      <div class="metric">
+        <div class="big">1 tap</div>
+        <div class="lbl">Point Bookmark (was 4+)</div>
+      </div>
+      <div class="metric">
+        <div class="big">0 modals</div>
+        <div class="lbl">Inline floating dock</div>
+      </div>
+      <div class="metric">
+        <div class="big">Auto</div>
+        <div class="lbl">Edge audition on drag</div>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="switchTab(this, 'tab-flow')">Workflow &amp; Diagram</button>
+      <button class="tab" onclick="switchTab(this, 'tab-code')">RN Gesture Code</button>
+    </div>
+
+    <div id="tab-flow" class="tab-body active">
+      <!-- Gesture State Diagram SVG -->
+      <div class="diagram-box">
+        <svg viewBox="0 0 340 108" width="100%" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+            </marker>
+          </defs>
+          <!-- Start Node -->
+          <rect x="4" y="34" width="76" height="40" rx="10" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.5"/>
+          <text x="42" y="51" text-anchor="middle" fill="currentColor" font-size="9.5" font-weight="800">Catch Button</text>
+          <text x="42" y="64" text-anchor="middle" fill="var(--muted-foreground, #a1a1aa)" font-size="8">Tap or Hold</text>
+
+          <!-- Top Branch: Tap -->
+          <path d="M80 46 C102 46, 102 22, 122 22" fill="none" stroke="#10b981" stroke-width="1.5" marker-end="url(#arr)"/>
+          <rect x="125" y="4" width="102" height="36" rx="8" fill="rgba(128,128,128,0.10)" stroke="var(--border, rgba(255,255,255,0.22))"/>
+          <text x="176" y="19" text-anchor="middle" fill="currentColor" font-size="9" font-weight="700">Tap: Instant Point</text>
+          <text x="176" y="31" text-anchor="middle" fill="var(--muted-foreground, #a1a1aa)" font-size="7.8">pos - 3s · auto-title</text>
+
+          <!-- Bottom Branch: Hold -->
+          <path d="M80 62 C102 62, 102 86, 122 86" fill="none" stroke="#10b981" stroke-width="1.5" marker-end="url(#arr)"/>
+          <rect x="125" y="68" width="102" height="36" rx="8" fill="rgba(220,38,38,0.14)" stroke="#ef4444"/>
+          <text x="176" y="83" text-anchor="middle" fill="currentColor" font-size="9" font-weight="700">Hold: Live Clip</text>
+          <text x="176" y="95" text-anchor="middle" fill="var(--muted-foreground, #a1a1aa)" font-size="7.8">IN on press → OUT</text>
+
+          <!-- Merge into Dock -->
+          <path d="M227 22 C244 22, 244 48, 256 48" fill="none" stroke="#10b981" stroke-width="1.5" marker-end="url(#arr)"/>
+          <path d="M227 86 C244 86, 244 60, 256 60" fill="none" stroke="#10b981" stroke-width="1.5" marker-end="url(#arr)"/>
+          <rect x="259" y="28" width="77" height="52" rx="10" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.5"/>
+          <text x="297.5" y="47" text-anchor="middle" fill="currentColor" font-size="9" font-weight="800">Inline Dock</text>
+          <text x="297.5" y="59" text-anchor="middle" fill="var(--muted-foreground, #a1a1aa)" font-size="7.5">Stretch · Audition</text>
+          <text x="297.5" y="70" text-anchor="middle" fill="var(--muted-foreground, #a1a1aa)" font-size="7.5">1-Tap Share</text>
+        </svg>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-num">1</div>
+        <div>
+          <div class="step-title">Instant Drop with 3s Reaction Lookback</div>
+          <div class="step-desc">Tapping saves immediately using <code>defaultAssistantBookmarkTitle()</code>. No keyboard takeover, no red error box, safe while walking or driving.</div>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-num">2</div>
+        <div>
+          <div class="step-title">Hold-to-Clip or Stretch Any Point</div>
+          <div class="step-desc">Press-and-hold captures IN → OUT in real time, or drag the <code>‹ ›</code> brackets in the floating dock to stretch a Point into a Clip effortlessly.</div>
+        </div>
+      </div>
+
+      <div class="flow-step">
+        <div class="step-num">3</div>
+        <div>
+          <div class="step-title">Auto-Audition Edges (Protected Position)</div>
+          <div class="step-desc">Releasing a handle plays a 2.5s edge audition via <code>playerService.playClipPreview()</code> without touching your main Listening Position.</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="tab-code" class="tab-body">
+<pre><span class="cm">// Reuses LAABS's GestureDetector pattern (like RateActionButton)</span>
+<span class="kw">const</span> tap = Gesture.<span class="fn">Tap</span>().<span class="fn">onEnd</span>(() => {
+  <span class="kw">const</span> start = Math.<span class="fn">max</span>(0, posSec - 3); <span class="cm">// reaction lookback</span>
+  <span class="kw">const</span> id = <span class="fn">saveInstantBookmark</span>({
+    start, title: <span class="fn">defaultAssistantBookmarkTitle</span>(chapter, start),
+  });
+  <span class="fn">openCatchDock</span>({ bookmarkId: id, mode: <span class="str">"point"</span> });
+});
+
+<span class="kw">const</span> holdToClip = Gesture.<span class="fn">LongPress</span>()
+  .<span class="fn">minDuration</span>(280)
+  .<span class="fn">onStart</span>(() => <span class="fn">beginLiveClipCapture</span>(posSec - 2))
+  .<span class="fn">onFinalize</span>((_, ok) => {
+    <span class="kw">if</span> (!ok) <span class="kw">return</span>;
+    <span class="kw">const</span> id = <span class="fn">commitLiveClip</span>(Math.<span class="fn">max</span>(clipStart + 5, posSec));
+    <span class="fn">openCatchDock</span>({ bookmarkId: id, mode: <span class="str">"clip"</span> });
+  });
+
+<span class="cm">// Edge-audition on handle release (protected Listening Position)</span>
+<span class="kw">const</span> <span class="fn">auditionEdge</span> = (edge: <span class="str">"start"</span> | <span class="str">"end"</span>) =>
+  playerService.<span class="fn">playClipPreview</span>({
+    libraryItemId, bookmarkId,
+    startTimeSeconds: edge === <span class="str">"start"</span> ? start : Math.<span class="fn">max</span>(start, end - 2.5),
+    endTimeSeconds: edge === <span class="str">"start"</span> ? Math.<span class="fn">min</span>(end, start + 2.5) : end,
+  });</pre>
+      <div class="step-desc" style="padding: 0 2px;">
+        <strong>Fits existing architecture:</strong> writes directly through <code>useDeviceBooksActions().addBookmark</code>, uses <code>temporaryPlaybackStore</code> for non-destructive auditioning, and honors ADR-0036/0046 sidecar sync automatically.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // Simulated player + Catch & Stretch state
+  let playing = true;
+  let posSec = 49 * 60 + 18; // 49:18
+  const chStart = 47 * 60 + 4;
+  let holdTimer = null;
+  let isHolding = false;
+  let holdStartSec = 0;
+  let holdElapsed = 0;
+  let holdInterval = null;
+
+  // Dock state (window of 60s centered around catch point)
+  let winOrigin = posSec - 25;
+  const winSpan = 60;
+  let clipStart = posSec - 3;
+  let clipEnd = posSec - 3; // equal => point bookmark
+  let activeId = null;
+
+  const bookmarks = [
+    { id: "b1", kind: "clip", title: "Beware; for I am fearless", start: 2110, end: 2134, note: "Key turning point" },
+    { id: "b2", kind: "point", title: "Chapter 02 · 28:10", start: 1690, end: null, note: "" },
+  ];
+
+  const fmt = (s) => {
+    s = Math.max(0, Math.round(s));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const p = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
+  };
+
+  function showToast(msg) {
+    const t = document.getElementById("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(t._tm);
+    t._tm = setTimeout(() => t.classList.remove("show"), 2000);
+  }
+
+  function updateClock() {
+    document.getElementById("bookPos").textContent = `${fmt(posSec)} of 8:16:57`;
+    document.getElementById("chElapsed").textContent = fmt(posSec - chStart);
+    const pct = Math.min(96, Math.max(5, ((posSec - chStart) / 1160) * 100));
+    document.getElementById("mainFill").style.width = pct + "%";
+  }
+
+  setInterval(() => {
+    if (playing) {
+      posSec += 1;
+      updateClock();
+    }
+  }, 1000);
+
+  function togglePlay() {
+    playing = !playing;
+    document.getElementById("playIcon").innerHTML = playing
+      ? '<rect x="6" y="4" width="4" height="16" rx="1.5"/><rect x="14" y="4" width="4" height="16" rx="1.5"/>'
+      : '<polygon points="7,4 20,12 7,20"/>';
+  }
+  function skip(d) { posSec = Math.max(chStart, posSec + d); updateClock(); }
+
+  // Build mini waveform bars
+  const waveTrack = document.getElementById("waveTrack");
+  const heights = [28,45,62,40,78,86,54,32,20,48,74,92,80,66,35,24,58,84,96,72,60,44,30,68,88,76,52,38,62,80,70,42,26,55,78,64,40,28];
+  const barEls = [];
+  heights.forEach((h) => {
+    const b = document.createElement("div");
+    b.className = "w-bar";
+    b.style.height = h + "%";
+    waveTrack.insertBefore(b, document.getElementById("rangeBox"));
+    barEls.push(b);
+  });
+
+  function renderDockRange(auditionMsg) {
+    const isClip = clipEnd - clipStart >= 5;
+    const pL = Math.max(0, Math.min(92, ((clipStart - winOrigin) / winSpan) * 100));
+    const pR = Math.max(pL + (isClip ? 8 : 0), Math.min(96, ((clipEnd - winOrigin) / winSpan) * 100));
+
+    const hL = document.getElementById("handleL");
+    const hR = document.getElementById("handleR");
+    const box = document.getElementById("rangeBox");
+
+    if (!isClip) {
+      hL.style.left = `calc(${pL}% - 8px)`;
+      hR.style.left = `calc(${pL}% + 10px)`;
+      box.style.left = pL + "%";
+      box.style.width = "0%";
+      document.getElementById("rangeTypeLabel").textContent = "Point Bookmark";
+      document.getElementById("rangeReadout").textContent = fmt(clipStart);
+      document.getElementById("durReadout").textContent = "(drag › to clip)";
+    } else {
+      hL.style.left = `calc(${pL}% - 8px)`;
+      hR.style.left = `calc(${pR}% - 8px)`;
+      box.style.left = pL + "%";
+      box.style.width = Math.max(6, pR - pL) + "%";
+      document.getElementById("rangeTypeLabel").textContent = "Clip Bookmark";
+      document.getElementById("rangeReadout").textContent = `${fmt(clipStart)} – ${fmt(clipEnd)}`;
+      document.getElementById("durReadout").textContent = `(${clipEnd - clipStart}s)`;
+    }
+
+    barEls.forEach((b, i) => {
+      const barSec = winOrigin + (i / barEls.length) * winSpan;
+      b.classList.toggle("in-range", isClip ? (barSec >= clipStart && barSec <= clipEnd) : Math.abs(barSec - clipStart) < 1.2);
+    });
+
+    if (auditionMsg) {
+      document.getElementById("auditionText").textContent = auditionMsg;
+    }
+  }
+
+  function openDockWith(start, end, statusText) {
+    winOrigin = Math.max(0, start - 18);
+    clipStart = start;
+    clipEnd = end;
+    activeId = "b_" + Date.now();
+    const title = `Chapter 03 · ${fmt(start)}`;
+    document.getElementById("dockTitle").value = title;
+    document.getElementById("dockStatusText").textContent = statusText;
+    document.getElementById("newPip").style.opacity = "1";
+    document.getElementById("newPip").style.left = document.getElementById("mainFill").style.width;
+    document.getElementById("catchDock").classList.add("open");
+    renderDockRange(`Listening pos ${fmt(posSec)} protected`);
+
+    bookmarks.unshift({
+      id: activeId,
+      kind: end - start >= 5 ? "clip" : "point",
+      title,
+      start,
+      end: end - start >= 5 ? end : null,
+      note: "",
+    });
+    renderList();
+  }
+
+  function syncActiveBookmark() {
+    const bm = bookmarks.find((b) => b.id === activeId);
+    if (!bm) return;
+    bm.title = document.getElementById("dockTitle").value.trim() || `Chapter 03 · ${fmt(clipStart)}`;
+    bm.start = clipStart;
+    bm.kind = clipEnd - clipStart >= 5 ? "clip" : "point";
+    bm.end = bm.kind === "clip" ? clipEnd : null;
+    renderList();
+  }
+
+  document.getElementById("dockTitle").addEventListener("input", syncActiveBookmark);
+
+  function closeDock(kept) {
+    syncActiveBookmark();
+    document.getElementById("catchDock").classList.remove("open");
+    if (kept) showToast(clipEnd - clipStart >= 5 ? `Clip kept (${clipEnd - clipStart}s)` : "Bookmark kept");
+  }
+
+  function quickExpandClip() {
+    if (clipEnd - clipStart < 5) {
+      clipEnd = clipStart + 15;
+    } else {
+      clipEnd = Math.min(winOrigin + winSpan - 2, clipEnd + 10);
+    }
+    syncActiveBookmark();
+    renderDockRange(`🔊 Auditioning tail ${fmt(clipEnd - 2)} → ${fmt(clipEnd)}`);
+  }
+
+  function auditionClip() {
+    const isClip = clipEnd - clipStart >= 5;
+    renderDockRange(isClip ? `🔊 Previewing ${fmt(clipStart)} → ${fmt(clipEnd)}…` : `🔊 Previewing from ${fmt(clipStart)}…`);
+    showToast("Temporary preview — position protected");
+  }
+
+  function shareArtifact(type) {
+    syncActiveBookmark();
+    if (clipEnd - clipStart < 5) {
+      clipEnd = clipStart + 15;
+      syncActiveBookmark();
+      renderDockRange("Auto-expanded 15s clip for export");
+    }
+    showToast(type === "audio" ? "Exporting Frankenstein_clip.m4a…" : "Exporting quote from Book Transcript…");
+  }
+
+  // Tap vs Press-and-Hold gesture on Catch button
+  function onCatchDown(e) {
+    e.preventDefault();
+    isHolding = false;
+    holdStartSec = Math.max(0, posSec - 2);
+    holdElapsed = 0;
+    holdTimer = setTimeout(() => {
+      isHolding = true;
+      document.getElementById("catchBtn").classList.add("recording");
+      document.getElementById("holdBanner").classList.add("active");
+      document.getElementById("holdTimer").textContent = "0:02";
+      holdInterval = setInterval(() => {
+        holdElapsed += 1;
+        document.getElementById("holdTimer").textContent = `0:${String(holdElapsed + 2).padStart(2, "0")}`;
+      }, 1000);
+    }, 280);
+  }
+  function onCatchUp(e) {
+    e.preventDefault();
+    clearTimeout(holdTimer);
+    clearInterval(holdInterval);
+    document.getElementById("catchBtn").classList.remove("recording");
+    document.getElementById("holdBanner").classList.remove("active");
+    if (isHolding) {
+      const end = Math.max(holdStartSec + 8, holdStartSec + holdElapsed + 5);
+      openDockWith(holdStartSec, end, `Live-clipped ${end - holdStartSec}s`);
+    } else {
+      const start = Math.max(0, posSec - 3);
+      openDockWith(start, start, `Caught at ${fmt(start)} (3s lookback)`);
+    }
+    isHolding = false;
+  }
+  function onCatchCancel() {
+    clearTimeout(holdTimer);
+    clearInterval(holdInterval);
+    document.getElementById("catchBtn").classList.remove("recording");
+    document.getElementById("holdBanner").classList.remove("active");
+    isHolding = false;
+  }
+
+  // Drag handlers for stretch handles
+  let dragging = null;
+  document.getElementById("handleL").addEventListener("pointerdown", (e) => { e.stopPropagation(); dragging = "L"; });
+  document.getElementById("handleR").addEventListener("pointerdown", (e) => { e.stopPropagation(); dragging = "R"; });
+  window.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    const rect = waveTrack.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const sec = Math.round(winOrigin + frac * winSpan);
+    if (dragging === "L") {
+      clipStart = Math.min(sec, clipEnd >= clipStart + 5 ? clipEnd - 5 : sec);
+      if (clipEnd < clipStart) clipEnd = clipStart;
+    } else {
+      clipEnd = Math.max(clipStart + 5, sec);
+    }
+    syncActiveBookmark();
+    renderDockRange(`Dragging ${dragging === "L" ? "start" : "end"}…`);
+  });
+  window.addEventListener("pointerup", () => {
+    if (!dragging) return;
+    const edge = dragging;
+    dragging = null;
+    if (edge === "L") {
+      renderDockRange(`🔊 Auditioning start ${fmt(clipStart)} → ${fmt(clipStart + 2)}`);
+    } else {
+      renderDockRange(`🔊 Auditioning end ${fmt(clipEnd - 2)} → ${fmt(clipEnd)}`);
+    }
+  });
+
+  // Saved Drawer
+  function toggleDrawer(open) {
+    document.getElementById("drawer").classList.toggle("open", open);
+  }
+  function renderList() {
+    document.getElementById("bmBadge").textContent = bookmarks.length;
+    const list = document.getElementById("bmList");
+    list.innerHTML = bookmarks.map((b) => `
+      <div class="bm-card">
+        <div class="bm-row">
+          <strong style="font-size:12.5px;color:#141916;">${b.title}</strong>
+          <span class="bm-kind ${b.kind}">${b.kind === "clip" ? `${b.end - b.start}s clip` : "point"}</span>
+        </div>
+        <div style="font-size:11px;color:#5f6b64;font-variant-numeric:tabular-nums;">
+          ${b.kind === "clip" ? `${fmt(b.start)} – ${fmt(b.end)}` : fmt(b.start)}
+        </div>
+        <div class="bm-actions-mini">
+          <button class="mini-pill" onclick="showToast('Previewing without moving progress')">▶ Preview</button>
+          <button class="mini-pill" onclick="showToast('Jumped to ${fmt(b.start)} · Undo 15s')">↳ Jump</button>
+          ${b.kind === "clip" ? `<button class="mini-pill" onclick="showToast('Sharing audio/quote…')">↗ Share</button>` : ""}
+        </div>
+      </div>
+    `).join("");
+  }
+
+  function switchTab(btn, id) {
+    btn.parentElement.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll(".tab-body").forEach((b) => b.classList.remove("active"));
+    document.getElementById(id).classList.add("active");
+  }
+
+  updateClock();
+  renderList();
+  // Open dock immediately on load so the Catch & Stretch floating overlay is visible right away.
+  openDockWith(posSec - 3, posSec + 14, "Caught at 49:15 (drag ‹ › to tune)");
+</script>
+</body>
+</html>

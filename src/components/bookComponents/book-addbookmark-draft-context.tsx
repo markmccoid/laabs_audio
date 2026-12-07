@@ -1,6 +1,7 @@
 import { usePlaybackStore } from "@/player";
 import type { LocalBookmarkRecord } from "@/store/device-books-store";
 import { DEFAULT_CREATE_CLIP_DURATION_SECONDS } from "@/bookmarks/bookmark-draft";
+import { resolvePointSeedSeconds } from "@/bookmarks/bookmark-sheet-model";
 import { useLocalSearchParams } from "expo-router";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import {
@@ -21,6 +22,8 @@ type BookmarkDraftState = {
   positionSeconds: number;
   clipEndSeconds: number | null;
   createdAt?: number;
+  /** The Listening Position when the sheet opened; seeds Point → Clip. */
+  anchorSeconds?: number;
 };
 
 export type BookmarkDraftContextValue = BookmarkDraftState & {
@@ -92,11 +95,15 @@ export const BookAddBookmarkDraftProvider = ({ children }: { children: ReactNode
       libraryItemId,
       title: "",
       localNote: "",
+      // A fresh pin lands a few seconds back: people bookmark what they just heard.
       positionSeconds: hasSeededClip
         ? seededStartSeconds
-        : Math.max(0, Math.round(playbackPositionMs / 1000)),
+        : resolvePointSeedSeconds(playbackPositionMs / 1000),
       clipEndSeconds: hasSeededClip ? seededEndSeconds : null,
       createdAt: Date.now(),
+      anchorSeconds: hasSeededClip
+        ? seededEndSeconds
+        : Math.max(0, Math.round(playbackPositionMs / 1000)),
     };
   });
 

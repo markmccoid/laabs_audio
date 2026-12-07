@@ -1,15 +1,12 @@
 import { BookAddBookmarkDraftProvider } from "@/components/bookComponents/book-addbookmark-draft-context";
-import { Stack } from "expo-router";
+import { Slot } from "expo-router";
 
-const BookAddBookmarkLayout = () => {
-  return (
-    <BookAddBookmarkDraftProvider>
-      <Stack screenOptions={{ headerShown: false }}>
-        <Stack.Screen name="index" />
-        <Stack.Screen name="clip-editor" />
-      </Stack>
-    </BookAddBookmarkDraftProvider>
-  );
-};
+// One screen, no inner stack: the sheet itself is the root route, so its
+// unsaved-changes guard sees the swipe-to-dismiss.
+const BookAddBookmarkLayout = () => (
+  <BookAddBookmarkDraftProvider>
+    <Slot />
+  </BookAddBookmarkDraftProvider>
+);
 
 export default BookAddBookmarkLayout;

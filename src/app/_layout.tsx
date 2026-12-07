@@ -152,6 +152,11 @@ const sheetScreenOptions = (
   ...overrides,
 });
 
+const BOOKMARK_SHEET_DETENTS = [0.62, 0.95];
+
+const hasClipSeedParams = (params: unknown) =>
+  Boolean(params && typeof params === "object" && "clipStartSeconds" in params);
+
 // Cheap synchronous check (no queue building): does this book have audio on the device?
 const hasLocalAudioForStartupRestore = (libraryItemId: string) => {
   if (isImportedAudiobookId(libraryItemId)) return true;
@@ -904,31 +909,27 @@ export default function RootLayout() {
                   gestureEnabled: true,
                 })}
               />
+              {/* Two-detent Bookmark Sheet (ADR 0047): medium for a quick bookmark,
+                  drag up for the full editor. A Read-Along clip opens large. */}
               <Stack.Screen
                 name="book-bookmark-detail"
-                options={{
+                options={sheetScreenOptions(themeColors.bg, {
                   headerShown: false,
-                  presentation: "fullScreenModal",
-                  animation: "slide_from_bottom",
-                  gestureEnabled: false,
-                  sheetGrabberVisible: false,
-                  contentStyle: {
-                    backgroundColor: themeColors.surface,
-                  },
-                }}
+                  gestureEnabled: true,
+                  sheetAllowedDetents: BOOKMARK_SHEET_DETENTS,
+                  sheetInitialDetentIndex: 0,
+                })}
               />
               <Stack.Screen
                 name="book-addbookmark"
-                options={{
-                  headerShown: false,
-                  presentation: "fullScreenModal",
-                  animation: "slide_from_bottom",
-                  gestureEnabled: false,
-                  sheetGrabberVisible: false,
-                  contentStyle: {
-                    backgroundColor: themeColors.surface,
-                  },
-                }}
+                options={({ route }) =>
+                  sheetScreenOptions(themeColors.bg, {
+                    headerShown: false,
+                    gestureEnabled: true,
+                    sheetAllowedDetents: BOOKMARK_SHEET_DETENTS,
+                    sheetInitialDetentIndex: hasClipSeedParams(route.params) ? 1 : 0,
+                  })
+                }
               />
               <Stack.Screen
                 name="book-series"
