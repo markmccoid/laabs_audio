@@ -311,26 +311,41 @@ export const BookmarkSheetView = ({
     );
   };
 
+  /** The live playhead readout, kept up here between the edges, away from the finger on the Tape. */
+  const renderPlayheadReadout = () =>
+    shownPlayheadSeconds !== null ? (
+      <View
+        accessible
+        accessibilityLabel={`Playhead at ${formatBookmarkDraftTime(shownPlayheadSeconds)}`}
+        style={{ alignItems: "center", paddingHorizontal: 4 }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: playheadColor }} />
+          <Text style={{ color: playheadColor, fontSize: 10, fontWeight: "800", letterSpacing: 0.6 }}>
+            {model.preview.isPlaying ? "PLAYING" : "PLAYHEAD"}
+          </Text>
+        </View>
+        <Text style={{ color: playheadColor, fontSize: 15, fontWeight: "700", fontVariant: ["tabular-nums"] }}>
+          {formatBookmarkDraftTime(shownPlayheadSeconds)}
+        </Text>
+      </View>
+    ) : null;
+
   const renderReadouts = () => (
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         {isClip ? (
           <>
             {readout("start", "IN", model.startSeconds, themeColors.accent, "left")}
-            <Text
-              style={{
-                color: themeColors.textMuted,
-                fontSize: 13,
-                fontWeight: "700",
-                fontVariant: ["tabular-nums"],
-              }}
-            >
-              {formatBookmarkDraftDuration(lengthSeconds)}
-            </Text>
+            {renderPlayheadReadout()}
             {readout("end", "OUT", model.endSeconds, OUT_HANDLE_COLOR, "right")}
           </>
         ) : (
-          readout("pin", "AT", model.startSeconds, themeColors.accent, "left")
+          <>
+            {readout("pin", "AT", model.startSeconds, themeColors.accent, "left")}
+            {renderPlayheadReadout()}
+            <View style={{ flex: 1 }} />
+          </>
         )}
       </View>
       {activeNudgeEdge ? (
@@ -606,22 +621,20 @@ export const BookmarkSheetView = ({
       {renderTitle()}
       {renderModeSwitch()}
       {renderReadouts()}
-      {shownPlayheadSeconds !== null ? (
-        <View
-          accessible
-          accessibilityLabel={`Playhead at ${formatBookmarkDraftTime(shownPlayheadSeconds)}`}
-          style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginBottom: -4 }}
+      {isClip ? (
+        <Text
+          accessibilityLabel={`Clip length ${formatBookmarkDraftDuration(lengthSeconds)}`}
+          style={{
+            textAlign: "center",
+            color: themeColors.textMuted,
+            fontSize: 13,
+            fontWeight: "700",
+            fontVariant: ["tabular-nums"],
+            marginBottom: -4,
+          }}
         >
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: playheadColor }} />
-          <Text style={{ color: playheadColor, fontSize: 10, fontWeight: "800", letterSpacing: 0.6 }}>
-            {model.preview.isPlaying ? "PLAYING" : "PLAYHEAD"}
-          </Text>
-          <Text
-            style={{ color: playheadColor, fontSize: 15, fontWeight: "700", fontVariant: ["tabular-nums"] }}
-          >
-            {formatBookmarkDraftTime(shownPlayheadSeconds)}
-          </Text>
-        </View>
+          {formatBookmarkDraftDuration(lengthSeconds)}
+        </Text>
       ) : null}
       <BookmarkTape
         rangeVersion={model.rangeVersion}

@@ -147,6 +147,7 @@ describe("Bookmark Sheet playback handoff", () => {
         currentTrackIndex: 1,
         stoppedAtEnd: true,
         retainEndedState: true,
+        startConfirmed: true,
       };
 
       await playerService.playBookmarkSheetPreview({
@@ -162,6 +163,50 @@ describe("Bookmark Sheet playback handoff", () => {
         expect.objectContaining({ initialPositionMs: 30_000 }),
       );
       expect(service.temporaryPlaybackSession.restoreState.positionMs).toBe(50_000);
+    });
+
+    it("does not end a Last 5s preview on a stale tick from past the new clip end", async () => {
+      jest.spyOn(service, "listeningContext").mockReturnValue(undefined);
+      jest.spyOn(service, "performPlay").mockResolvedValue(undefined);
+      const status = (positionMs: number) =>
+        service.handleTemporaryPlaybackStatus(
+          { positionMs, durationMs: 120_000, isPlaying: true, didJustFinish: false },
+          playbackStore.getState(),
+        );
+      // An open-ended preview is playing at 1:01; Mark Out just put the clip end at 1:00.
+      await playerService.playBookmarkSheetPreview({
+        libraryItemId: "book-1",
+        previewId: "bookmark-sheet:test",
+        kind: "point",
+        startTimeSeconds: 55,
+      });
+      await status(61_000);
+
+      // Last 5s switches in place; a tick from before its seek still says 1:01.
+      let releaseSeek: () => void = () => undefined;
+      service.engine.seek.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (releaseSeek = resolve)),
+      );
+      const tail = playerService.playBookmarkSheetPreview({
+        libraryItemId: "book-1",
+        previewId: "bookmark-sheet:test",
+        kind: "clip",
+        startTimeSeconds: 55,
+        endTimeSeconds: 60,
+      });
+      await Promise.resolve();
+      await status(61_000);
+      releaseSeek();
+      await tail;
+      await status(61_000);
+
+      expect(service.temporaryPlaybackSession.stoppedAtEnd).toBe(false);
+      expect(temporaryPlaybackStore.getState().status).toBe("playing");
+
+      await status(56_000);
+      expect(temporaryPlaybackStore.getState().positionMs).toBe(56_000);
+      await status(60_000);
+      expect(service.temporaryPlaybackSession.stoppedAtEnd).toBe(true);
     });
   });
 });

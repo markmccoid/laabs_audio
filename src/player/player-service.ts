@@ -125,6 +125,8 @@ const LOCAL_PLAYBACK_PROGRESS_MIN_DELTA_MS = 250;
 const STALE_ZERO_PROGRESS_GUARD_SECONDS = 5;
 const LOAD_PROGRESS_FETCH_TIMEOUT_MS = 350;
 const POST_PREVIEW_STATUS_GUARD_MS = 2000;
+/** How far before its start a preview's first reported position may land and still count. */
+const TEMPORARY_START_TOLERANCE_MS = 1500;
 const POST_PREVIEW_RESTORED_POSITION_TOLERANCE_MS = 1500;
 const SKIP_BURST_SETTLE_MS = 300;
 const SKIP_BURST_MAX_MS = 2000;
@@ -179,6 +181,12 @@ type TemporaryPlaybackSession = {
   currentTrackIndex: number;
   stoppedAtEnd: boolean;
   retainEndedState: boolean;
+  /**
+   * False until the engine has been seeked to the start and has reported a position
+   * inside the range. Until then status ticks may still carry the previous preview's
+   * position (for instance past a just-moved clip end) and must not end this one.
+   */
+  startConfirmed: boolean;
 };
 
 export type DownloadedBookDeletionPlaybackSnapshot = {
@@ -404,6 +412,8 @@ class PlayerService {
   private nativeSeekPauseGuardUntilMs = 0;
   private temporaryPlaybackSession: TemporaryPlaybackSession | null = null;
   private temporaryPlaybackOperationId = 0;
+  /** The temporary session whose start seek has finished (see `startConfirmed`). */
+  private temporaryPositionSettledId: number | null = null;
   private unsubscribeSettings: (() => void) | null = null;
   private unsubscribeBookDownloads: (() => void) | null = null;
   private unsubscribeEpisodeDownloads: (() => void) | null = null;
@@ -4073,6 +4083,7 @@ class PlayerService {
           : stateBeforePlayback.currentTrackIndex,
       stoppedAtEnd: false,
       retainEndedState: payload.retainEndedState,
+      startConfirmed: false,
     };
     if (nativeListeningPosition.capability() === "native") await nativeListeningPosition.capture(false);
     this.temporaryPlaybackSession = temporarySession;
@@ -4092,6 +4103,7 @@ class PlayerService {
     try {
       await this.seekTemporaryEngineTo(startMs, operationId);
       if (!this.isCurrentTemporaryPlaybackOperation(operationId)) return;
+      this.temporaryPositionSettledId = operationId;
       await this.performPlay({
         touchProgressCache: false,
         updatePlaybackStore: false,
@@ -4924,6 +4936,15 @@ class PlayerService {
 
     const trackPositionMs = Math.max(0, status.positionMs);
     const positionMs = currentTemporaryTrack.startOffsetMs + trackPositionMs;
+    if (!temporarySession.startConfirmed) {
+      // Ticks from before the start seek (an in-place switch) still report where the
+      // previous preview was; ignore them until the engine is inside this range.
+      const inRange =
+        positionMs >= temporarySession.startMs - TEMPORARY_START_TOLERANCE_MS &&
+        (temporarySession.endMs === null || positionMs < temporarySession.endMs);
+      if (this.temporaryPositionSettledId !== temporarySession.id || !inRange) return true;
+      this.temporaryPlaybackSession = { ...temporarySession, startConfirmed: true };
+    }
     const boundedPositionMs =
       temporarySession.endMs === null ? positionMs : Math.min(positionMs, temporarySession.endMs);
     temporaryPlaybackStore.getState().actions.setPosition(boundedPositionMs);
