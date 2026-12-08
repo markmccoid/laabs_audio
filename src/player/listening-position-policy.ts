@@ -42,3 +42,10 @@ export const resolveNativeResumePosition = (payload: {
   if (payload.nativeSequence > payload.syncedThroughSequence) return payload.nativePositionMs;
   return Math.max(payload.fallbackPositionMs, payload.nativePositionMs);
 };
+
+/** Within this of the end a Listening Position counts as finished (the player's isFinished rule). */
+export const LISTENING_END_TOLERANCE_MS = 3000;
+
+/** True when resuming would start with no audio left to play. */
+export const isAtListeningEnd = (state: { positionMs: number; durationMs: number }) =>
+  state.durationMs > 0 && state.positionMs >= state.durationMs - LISTENING_END_TOLERANCE_MS;

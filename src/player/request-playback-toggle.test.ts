@@ -1,5 +1,6 @@
 import { requestPlaybackToggleForIdentity } from "./request-playback-toggle";
 import { playerService } from "./player-service";
+import { confirmStartOverFinishedBook, isAudiobookFinishedAtTapTime } from "./finished-book-start-over";
 
 let mockState = {
   libraryItemId: "book", episodeId: null as string | null, playbackState: "paused",
@@ -13,11 +14,17 @@ jest.mock("./player-service", () => ({ playerService: {
   requestPause: jest.fn(() => { mockState.requestedPlaybackState = "paused"; return Promise.resolve({ status: "accepted" }); }),
   requestStart: jest.fn(() => Promise.resolve({ status: "accepted" })),
   requestStartEpisode: jest.fn(() => Promise.resolve({ status: "accepted" })),
+  requestStartOver: jest.fn(() => Promise.resolve({ status: "accepted" })),
 } }));
+jest.mock("./finished-book-start-over", () => ({
+  isAudiobookFinishedAtTapTime: jest.fn(() => false),
+  confirmStartOverFinishedBook: jest.fn(() => Promise.resolve(false)),
+}));
 
 describe("tap time playback dispatch", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(isAudiobookFinishedAtTapTime).mockReturnValue(false);
     mockState = { libraryItemId: "book", episodeId: null, playbackState: "paused",
       requestedPlaybackState: "paused", isPreparingPlayback: false, playbackControlIntent: null };
   });
@@ -56,5 +63,27 @@ describe("tap time playback dispatch", () => {
     mockState.requestedPlaybackState = "playing";
     void requestPlaybackToggleForIdentity({ libraryItemId: "book" }, false);
     expect(playerService.requestPause).toHaveBeenCalled();
+  });
+  it("asks to start a finished audiobook over instead of resuming at its end", async () => {
+    jest.mocked(isAudiobookFinishedAtTapTime).mockReturnValueOnce(true);
+    jest.mocked(confirmStartOverFinishedBook).mockResolvedValueOnce(true);
+    await requestPlaybackToggleForIdentity({ libraryItemId: "book" });
+    expect(playerService.requestStartOver).toHaveBeenCalledWith("book");
+    expect(playerService.requestPlay).not.toHaveBeenCalled();
+  });
+  it("does nothing when the listener declines to start a finished audiobook over", async () => {
+    jest.mocked(isAudiobookFinishedAtTapTime).mockReturnValueOnce(true);
+    await expect(requestPlaybackToggleForIdentity({ libraryItemId: "other" })).resolves.toBeUndefined();
+    expect(playerService.requestStartOver).not.toHaveBeenCalled();
+    expect(playerService.requestStart).not.toHaveBeenCalled();
+  });
+  it("never asks for Episodes or for Pause", () => {
+    jest.mocked(isAudiobookFinishedAtTapTime).mockReturnValue(true);
+    mockState.requestedPlaybackState = "playing";
+    void requestPlaybackToggleForIdentity({ libraryItemId: "book" });
+    expect(playerService.requestPause).toHaveBeenCalled();
+    void requestPlaybackToggleForIdentity({ libraryItemId: "podcast", episodeId: "ep" });
+    expect(playerService.requestStartEpisode).toHaveBeenCalled();
+    expect(confirmStartOverFinishedBook).not.toHaveBeenCalled();
   });
 });

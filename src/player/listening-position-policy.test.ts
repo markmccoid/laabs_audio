@@ -1,4 +1,4 @@
-import { isStaleListeningPositionEvent, resolveConfirmedLoadPosition, resolveNativeResumePosition } from "./listening-position-policy";
+import { isAtListeningEnd, isStaleListeningPositionEvent, resolveConfirmedLoadPosition, resolveNativeResumePosition } from "./listening-position-policy";
 
 describe("Listening Position ordering", () => {
   it("keeps a recovered native 45:00 rather than the requested 3:00", () => {
@@ -19,5 +19,16 @@ describe("Listening Position ordering", () => {
   });
   it("allows later server advancement after local progress is synced", () => {
     expect(resolveNativeResumePosition({ fallbackPositionMs: 2_800_000, nativePositionMs: 2_700_000, nativeSequence: 9, syncedThroughSequence: 9 })).toBe(2_800_000);
+  });
+});
+
+describe("isAtListeningEnd", () => {
+  it("treats the final tolerance window and beyond as the end", () => {
+    expect(isAtListeningEnd({ positionMs: 97_000, durationMs: 100_000 })).toBe(true);
+    expect(isAtListeningEnd({ positionMs: 100_000, durationMs: 100_000 })).toBe(true);
+    expect(isAtListeningEnd({ positionMs: 96_999, durationMs: 100_000 })).toBe(false);
+  });
+  it("never reports the end for an unknown duration", () => {
+    expect(isAtListeningEnd({ positionMs: 0, durationMs: 0 })).toBe(false);
   });
 });
