@@ -1,4 +1,5 @@
 import {
+  deriveClipTextFromSegments,
   buildClipText,
   findSectionTitle,
   isRangeCovered,
@@ -57,6 +58,18 @@ describe("selectSegmentsForRange", () => {
 
   it("returns nothing for a range with no words", () => {
     expect(selectSegmentsForRange(segments, { startSeconds: 30, endSeconds: 40 })).toEqual([]);
+  });
+});
+
+describe("deriveClipTextFromSegments", () => {
+  it("leaves out a next sentence that only the ceiled end reached into", () => {
+    const segments = [
+      segment(22_100, 30_350, "The selected sentence."),
+      segment(30_700, 36_000, "The next one."),
+    ];
+    expect(deriveClipTextFromSegments(segments, { startSeconds: 22, endSeconds: 31 }).text).toBe(
+      "The selected sentence.",
+    );
   });
 });
 

@@ -79,4 +79,39 @@ describe("book clip source planning compatibility", () => {
       }),
     ).toBeNull();
   });
+
+  it("cuts a clip in a later track at its exact offset, not a rounded one", () => {
+    const plan = resolveClipExportSourcePlan({
+      libraryItemId: "book-1",
+      downloadInfo: {
+        audioTracks: [
+          track("track-1", 0, 3601.62, "books/book-1/track-1.mp3"),
+          track("track-2", 3601.62, 3600, "books/book-1/track-2.mp3"),
+        ],
+      },
+      range: { startTimeSeconds: 3700, endTimeSeconds: 3710.525 },
+    });
+
+    expect(plan?.requiresConcatenation).toBe(false);
+    expect(plan?.segments).toHaveLength(1);
+    expect(plan?.segments[0].trackIndex).toBe(1);
+    expect(plan?.segments[0].sourceStartSeconds).toBeCloseTo(98.38, 6);
+    expect(plan?.segments[0].durationSeconds).toBeCloseTo(10.525, 6);
+  });
+
+  it("does not treat a sub-tolerance sliver of the previous track as cross-track", () => {
+    const plan = resolveClipExportSourcePlan({
+      libraryItemId: "book-1",
+      downloadInfo: {
+        audioTracks: [
+          track("track-1", 0, 60.02, "books/book-1/track-1.mp3"),
+          track("track-2", 60.02, 60, "books/book-1/track-2.mp3"),
+        ],
+      },
+      range: { startTimeSeconds: 60, endTimeSeconds: 70 },
+    });
+
+    expect(plan?.requiresConcatenation).toBe(false);
+    expect(plan?.segments).toMatchObject([{ trackIndex: 1, sourceStartSeconds: 0 }]);
+  });
 });
