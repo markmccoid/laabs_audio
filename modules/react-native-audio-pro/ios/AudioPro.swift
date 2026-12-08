@@ -1040,6 +1040,9 @@ class AudioPro: RCTEventEmitter {
 		DispatchQueue.main.async {
 			var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
 			nowPlayingInfo[MPMediaItemPropertyTitle] = title
+			// The previous track's duration must not linger on the lock screen / CarPlay while
+			// this one loads; the status observer publishes the new one at readyToPlay.
+			nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyPlaybackDuration)
 			if let album = album {
 				nowPlayingInfo[MPMediaItemPropertyAlbumTitle] = album
 			}
@@ -1100,10 +1103,14 @@ class AudioPro: RCTEventEmitter {
 		// Set up volume to ensure it's applied before playback starts
 		player?.volume = activeVolume
 
+		// Do NOT read item.asset.duration here. It is a synchronous AVAsset load on the main
+		// thread, and with AVURLAssetPreferPreciseDurationAndTimingKey a remote VBR file can make
+		// AVFoundation scan the stream before it answers: the whole UI and every touch froze for
+		// 5-9s on a cold-start restore. Omitting duration falls back to item.duration, which never
+		// blocks (indefinite until ready); the status observer publishes it at readyToPlay.
 		updateNowPlayingInfo(
 			time: 0,
             rate: 0,
-            duration: item.asset.duration.seconds,
             playbackState: .paused
 		)
 
@@ -1816,6 +1823,10 @@ class AudioPro: RCTEventEmitter {
 				switch item.status {
 				case .readyToPlay:
 					log("Player item ready to play")
+					// Non-blocking now that the item is ready (see the load path for why the
+					// asset's duration is never read synchronously).
+					let readyDuration = item.duration.seconds
+					if readyDuration.isFinite { updateNowPlayingInfo(duration: readyDuration) }
                     applyInitialSeek()
 				case .failed:
 					if let error = item.error {
