@@ -122,7 +122,6 @@ export const BookBookmarkSheet = ({ mode }: { mode: "add" | "detail" }) => {
   const activeEpisodeId = usePlaybackStore((state) => state.episodeId);
   const activeQueueLength = usePlaybackStore((state) => state.queue.length);
   const activeDurationMs = usePlaybackStore((state) => state.durationMs);
-  const activePositionMs = usePlaybackStore((state) => state.positionMs);
   const activeChapterIndex = usePlaybackStore((state) => state.chapterIndex);
   const isActiveItem = Boolean(libraryItemId && activeLibraryItemId === libraryItemId && !activeEpisodeId);
 
@@ -367,7 +366,6 @@ export const BookBookmarkSheet = ({ mode }: { mode: "add" | "detail" }) => {
         window: range.trimWindow,
         rangeVersion: range.rangeVersion,
         playheadSeconds: previewAvailability.available ? playback.playheadSeconds : null,
-        listeningSeconds: isActiveItem ? activePositionMs / 1000 : null,
         chapterStartsSeconds,
         chapterLabel: findChapterAt(chapters, range.shownRange.startSeconds)?.title ?? null,
         preview: {

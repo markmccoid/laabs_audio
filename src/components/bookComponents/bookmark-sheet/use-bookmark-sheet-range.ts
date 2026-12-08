@@ -23,7 +23,7 @@ import type { BookmarkSheetDraft } from "../book-addbookmark-draft-context";
 
 /**
  * The Bookmark Sheet's range and Trim Window: what the draft marks (a pin or a clip),
- * every way the listener changes it (drag, nudge, Mark In/Out, kind switch), and the
+ * every way the listener changes it (drag, nudge, Set Start/End, kind switch), and the
  * window the Tape shows. Edits are snapped to chapter starts, held to the clip rules,
  * and quantized to whole seconds before they reach the draft. `onStartChanged` fires
  * whenever an edit moves the start, so the suggested title can follow it.
@@ -92,7 +92,7 @@ export const useBookmarkSheetRange = ({
     onStartChanged(pin, "point");
   };
 
-  const commitClip = (range: ClipRange, edge: "start" | "end", options?: { startMoved?: boolean }) => {
+  const commitClip = (range: ClipRange, edge: "start" | "end" | undefined, options?: { startMoved?: boolean }) => {
     const quantized = quantizeClipRange(clampClipRange(range, durationSeconds, edge), durationSeconds);
     commit("clip", quantized);
     if (options?.startMoved ?? edge === "start") onStartChanged(quantized.startSeconds, "clip");
@@ -138,16 +138,31 @@ export const useBookmarkSheetRange = ({
   };
 
   /** While a finger is down: whole seconds, without touching the draft. */
-  const showDrag = (edge: TapeEdge, startSeconds: number, endSeconds: number) =>
+  const showDrag = (edge: TapeEdge, startSeconds: number, endSeconds: number) => {
+    if (edge === "clip") {
+      // A whole-clip move keeps its length: round the start and carry the length along.
+      const start = Math.round(startSeconds);
+      setLiveRange({ startSeconds: start, endSeconds: start + Math.round(endSeconds - startSeconds) });
+      return;
+    }
     setLiveRange(
       edge === "pin"
         ? { startSeconds: Math.round(startSeconds), endSeconds: Math.round(startSeconds) }
         : { startSeconds: Math.floor(startSeconds), endSeconds: Math.ceil(endSeconds) },
     );
+  };
 
   const endDrag = (edge: TapeEdge, rawStart: number, rawEnd: number) => {
     if (edge === "pin") {
       commitPin(snapEdge(rawStart));
+      return;
+    }
+    if (edge === "clip") {
+      // The start snaps to a chapter boundary; the length never changes.
+      const length = Math.round(rawEnd - rawStart);
+      const maxStart = Math.max(0, Math.floor(durationSeconds) - length);
+      const start = Math.min(Math.max(Math.round(snapEdge(rawStart)), 0), maxStart);
+      commitClip({ startSeconds: start, endSeconds: start + length }, undefined, { startMoved: true });
       return;
     }
     commitClip(
@@ -164,6 +179,10 @@ export const useBookmarkSheetRange = ({
       return;
     }
     const { startSeconds, endSeconds } = committedRange;
+    if (edge === "clip") {
+      endDrag("clip", startSeconds + delta, endSeconds + delta);
+      return;
+    }
     commitClip(
       edge === "start"
         ? { startSeconds: startSeconds + delta, endSeconds }
@@ -172,7 +191,7 @@ export const useBookmarkSheetRange = ({
     );
   };
 
-  /** Mark In at the playhead (Pin Here for a point). */
+  /** Set Start at the playhead (Pin Here for a point). */
   const markIn = (at: number) => {
     if (!isClip) {
       commitPin(at);
@@ -186,7 +205,7 @@ export const useBookmarkSheetRange = ({
     }
   };
 
-  /** Mark Out at the playhead ("Make Clip" for a point). */
+  /** Set End at the playhead ("Make Clip" for a point). */
   const markOut = (at: number) => {
     const start = committedRange.startSeconds;
     if (!isClip) {

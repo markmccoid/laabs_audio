@@ -21,6 +21,7 @@ import Animated, {
   useAnimatedStyle,
   useFrameCallback,
   useSharedValue,
+  withSpring,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
@@ -33,14 +34,16 @@ import { scheduleOnRN } from "react-native-worklets";
  * - Drag a handle to move it (relative drag, like the Chapter Scrubber); drag the finger
  *   away from the tape for Fine Scrubbing. Hold a handle near either edge and the window
  *   scrolls with it.
+ * - Clip: drag the grip under the clip (which shows its length) to move the whole clip.
  * - Drag the empty tape to pan; tap it to set the playhead there.
- * - The playhead (red) rises above the track to a dot; drag the dot to move it.
+ * - The playhead (red) rises above the track to a dot; drag the dot to move it. Touching
+ *   the dot engages it (haptic + the dot and the sheet's readout spring larger).
  *
  * Everything that moves per frame lives on the UI thread; React only hears whole-second
  * changes and the final release.
  */
 
-export type TapeEdge = "start" | "end" | "pin";
+export type TapeEdge = "start" | "end" | "pin" | "clip";
 
 export type BookmarkTapeColors = {
   text: string;
@@ -49,8 +52,8 @@ export type BookmarkTapeColors = {
   surface: string;
   bg: string;
   accent: string;
+  accentForeground: string;
   outHandle: string;
-  listening: string;
   playhead: string;
 };
 
@@ -63,7 +66,10 @@ type Props = {
   /** Bumped by the owner on every committed range, so a snapped release re-syncs. */
   rangeVersion: number;
   playheadSeconds: number | null;
-  listeningSeconds: number | null;
+  /** Shown on the clip's move grip, e.g. "42s". */
+  clipLengthLabel?: string;
+  /** Springs 0 → 1 while a finger holds the playhead dot; the sheet scales its readout by it. */
+  playheadEngaged?: SharedValue<number>;
   chapterStartsSeconds: readonly number[];
   disabled?: boolean;
   colors: BookmarkTapeColors;
@@ -91,8 +97,18 @@ const TARGET_START = 2;
 const TARGET_END = 3;
 const TARGET_PIN = 4;
 const TARGET_PLAYHEAD = 5;
+const TARGET_CLIP = 6;
 const PLAYHEAD_DOT_SIZE = 12;
 const PLAYHEAD_HIT_SLOP = 24;
+const PLAYHEAD_ENGAGED_SCALE = 0.5;
+const ENGAGE_SPRING = { damping: 12, stiffness: 260, mass: 0.6 };
+/** The row under a clip's track that holds its move grip. */
+const MOVE_ROW_HEIGHT = 30;
+const MOVE_GRIP_WIDTH = 84;
+const MOVE_GRIP_HIT_SLOP = 14;
+const BUBBLE_WIDTH = 180;
+const CLIP_FILL_OPACITY = 0.18;
+const MOVE_BAND_OPACITY = 0.1;
 
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
 
@@ -194,39 +210,6 @@ const Tick = ({
   );
 };
 
-const MarkerLine = ({
-  seconds,
-  windowStart,
-  span,
-  width,
-  color,
-  thickness = 2,
-  top = RULER_HEIGHT,
-}: {
-  seconds: SharedValue<number>;
-  windowStart: SharedValue<number>;
-  span: SharedValue<number>;
-  width: SharedValue<number>;
-  color: string;
-  thickness?: number;
-  top?: number;
-}) => {
-  const style = useAnimatedStyle(() => {
-    const x = toX(seconds.get(), windowStart.get(), span.get(), width.get());
-    const visible = seconds.get() >= 0 && x >= -2 && x <= width.get() + 2;
-    return { opacity: visible ? 1 : 0, transform: [{ translateX: x - thickness / 2 }] };
-  });
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[
-        { position: "absolute", left: 0, top, bottom: 0, width: thickness, backgroundColor: color },
-        style,
-      ]}
-    />
-  );
-};
-
 export const BookmarkTape = ({
   kind,
   startSeconds,
@@ -235,7 +218,8 @@ export const BookmarkTape = ({
   window,
   rangeVersion,
   playheadSeconds,
-  listeningSeconds,
+  clipLengthLabel,
+  playheadEngaged,
   chapterStartsSeconds,
   disabled = false,
   colors,
@@ -255,7 +239,11 @@ export const BookmarkTape = ({
   const end = useSharedValue(endSeconds);
   const isClip = useSharedValue(kind === "clip" ? 1 : 0);
   const playhead = useSharedValue(playheadSeconds ?? -1);
-  const listening = useSharedValue(listeningSeconds ?? -1);
+  const ownEngaged = useSharedValue(0);
+  const engaged = playheadEngaged ?? ownEngaged;
+  const fingerX = useSharedValue(0);
+  /** Springs 0 → 1 while the clip's move grip is held. */
+  const gripLift = useSharedValue(0);
   const target = useSharedValue(TARGET_NONE);
   const dragging = useSharedValue(false);
   const panOrigin = useSharedValue(0);
@@ -267,6 +255,8 @@ export const BookmarkTape = ({
   const [dragBubble, setDragBubble] = useState<{
     edge: TapeEdge;
     seconds: number;
+    /** Set for a whole-clip move, which shows the range. */
+    endSeconds?: number;
     rate: number;
   } | null>(null);
 
@@ -292,9 +282,6 @@ export const BookmarkTape = ({
     playhead.set(playheadSeconds ?? -1);
   }, [dragging, playhead, playheadSeconds, target]);
   useEffect(() => {
-    listening.set(listeningSeconds ?? -1);
-  }, [listening, listeningSeconds]);
-  useEffect(() => {
     if (dragging.get() && target.get() === TARGET_WINDOW) return;
     if (Math.abs(windowStart.get() - window.startSeconds) > 0.001) {
       windowStart.set(withTiming(window.startSeconds, WINDOW_ANIMATION));
@@ -305,6 +292,12 @@ export const BookmarkTape = ({
   }, [dragging, span, target, window.spanSeconds, window.startSeconds, windowStart]);
 
   // The playhead has no bubble: the sheet shows its position in a live readout.
+  const handlePlayheadGrab = useCallback(() => {
+    void impactAsync(ImpactFeedbackStyle.Medium).catch(() => undefined);
+  }, []);
+  const handlePlayheadRelease = useCallback(() => {
+    void selectionAsync().catch(() => undefined);
+  }, []);
   const handlePlayheadChange = useCallback((seconds: number) => {
     latest.current.onPlayheadDrag?.(seconds);
   }, []);
@@ -318,7 +311,12 @@ export const BookmarkTape = ({
   }, []);
   const handleDragChange = useCallback(
     (edge: TapeEdge, nextStart: number, nextEnd: number, rate: number) => {
-      setDragBubble({ edge, seconds: edge === "end" ? Math.ceil(nextEnd) : Math.floor(nextStart), rate });
+      setDragBubble({
+        edge,
+        seconds: edge === "end" ? Math.ceil(nextEnd) : edge === "clip" ? Math.round(nextStart) : Math.floor(nextStart),
+        endSeconds: edge === "clip" ? Math.round(nextStart) + Math.round(nextEnd - nextStart) : undefined,
+        rate,
+      });
       latest.current.onDragChange(edge, nextStart, nextEnd, rate);
     },
     [],
@@ -344,12 +342,27 @@ export const BookmarkTape = ({
 
   const edgeForTarget = (value: number): TapeEdge => {
     "worklet";
-    return value === TARGET_START ? "start" : value === TARGET_END ? "end" : "pin";
+    return value === TARGET_START ? "start" : value === TARGET_END ? "end" : value === TARGET_CLIP ? "clip" : "pin";
+  };
+
+  /**
+   * Where the move grip sits: centred on the visible part of the clip; null when the clip is off-screen.
+   * Pure on purpose: an animated style only re-runs for shared values it reads itself, so callers
+   * read them and pass them in.
+   */
+  const moveGripCenterX = (clip: number, startS: number, endS: number, ws: number, sp: number, w: number) => {
+    "worklet";
+    const left = toX(startS, ws, sp, w);
+    const right = toX(endS, ws, sp, w);
+    if (clip !== 1 || right < 0 || left > w || w <= 0) return null;
+    const center = (Math.max(left, 0) + Math.min(right, w)) / 2;
+    return Math.min(Math.max(center, MOVE_GRIP_WIDTH / 2 + 2), w - MOVE_GRIP_WIDTH / 2 - 2);
   };
 
   /** The value the finger is moving. */
   const valueOfTarget = (current: number) => {
     "worklet";
+    if (current === TARGET_CLIP) return (start.get() + end.get()) / 2;
     return current === TARGET_END ? end.get() : current === TARGET_PLAYHEAD ? playhead.get() : start.get();
   };
 
@@ -360,6 +373,11 @@ export const BookmarkTape = ({
     const total = duration.get();
     if (current === TARGET_PLAYHEAD) {
       playhead.set(Math.min(Math.max(playhead.get() + deltaSeconds, 0), total));
+    } else if (current === TARGET_CLIP) {
+      // The whole clip slides; its length never changes.
+      const delta = Math.min(Math.max(deltaSeconds, -start.get()), total - end.get());
+      start.set(start.get() + delta);
+      end.set(end.get() + delta);
     } else if (current === TARGET_PIN) {
       start.set(Math.min(Math.max(start.get() + deltaSeconds, 0), total));
       end.set(start.get());
@@ -384,7 +402,12 @@ export const BookmarkTape = ({
       }
       return;
     }
-    const second = current === TARGET_END ? Math.ceil(value) : Math.floor(value);
+    const second =
+      current === TARGET_END
+        ? Math.ceil(value)
+        : current === TARGET_CLIP
+          ? Math.round(start.get())
+          : Math.floor(value);
     if (second !== lastReportedSecond.get()) {
       lastReportedSecond.set(second);
       scheduleOnRN(handleDragChange, edgeForTarget(current), start.get(), end.get(), lastRate.get());
@@ -398,8 +421,11 @@ export const BookmarkTape = ({
     const current = target.get();
     if (!dragging.get() || current === TARGET_WINDOW || current === TARGET_NONE) return;
     if (travel.get() < 8) return;
-    const value = valueOfTarget(current);
-    const x = toX(value, windowStart.get(), span.get(), width.get());
+    // A moving clip follows the finger, which may hold the grip anywhere along the clip.
+    const x =
+      current === TARGET_CLIP
+        ? fingerX.get()
+        : toX(valueOfTarget(current), windowStart.get(), span.get(), width.get());
     const speed = resolveEdgeAutoScroll(x, width.get());
     if (speed === 0 || Math.sign(speed) !== lastDirection.get()) return;
     const dt = Math.min(0.05, (frame.timeSincePreviousFrame ?? 16) / 1000);
@@ -427,9 +453,18 @@ export const BookmarkTape = ({
       const sp = span.get();
       const x = event.x;
       // The playhead dot lives in the ruler, above the brackets' reach.
+      fingerX.set(x);
       const playheadX = toX(playhead.get(), ws, sp, w);
+      const gripX = moveGripCenterX(isClip.get(), start.get(), end.get(), ws, sp, w);
       if (playhead.get() >= 0 && event.y <= RULER_HEIGHT + 6 && Math.abs(x - playheadX) <= PLAYHEAD_HIT_SLOP) {
         target.set(TARGET_PLAYHEAD);
+        engaged.set(withSpring(1, ENGAGE_SPRING));
+        scheduleOnRN(handlePlayheadGrab);
+      } else if (isClip.get() === 1 && event.y >= RULER_HEIGHT + TRACK_HEIGHT - 4) {
+        // The move row under the track: the grip moves the clip, anywhere else pans.
+        const onGrip = gripX !== null && Math.abs(x - gripX) <= MOVE_GRIP_WIDTH / 2 + MOVE_GRIP_HIT_SLOP;
+        target.set(onGrip ? TARGET_CLIP : TARGET_WINDOW);
+        if (onGrip) gripLift.set(withSpring(1, ENGAGE_SPRING));
       } else if (isClip.get() === 1) {
         const inX = toX(start.get(), ws, sp, w);
         const outX = toX(end.get(), ws, sp, w);
@@ -491,6 +526,7 @@ export const BookmarkTape = ({
       lastTranslationX.set(event.translationX);
       if (deltaX !== 0) lastDirection.set(Math.sign(deltaX));
       travel.set(travel.get() + Math.abs(deltaX));
+      fingerX.set(event.x);
       moveHandle((deltaX / w) * span.get() * rate);
       reportHandle();
     },
@@ -500,6 +536,11 @@ export const BookmarkTape = ({
       const wasDragging = dragging.get();
       dragging.set(false);
       target.set(TARGET_NONE);
+      if (current === TARGET_CLIP) gripLift.set(withSpring(0, ENGAGE_SPRING));
+      if (current === TARGET_PLAYHEAD) {
+        engaged.set(withSpring(0, ENGAGE_SPRING));
+        scheduleOnRN(handlePlayheadRelease);
+      }
       if (!wasDragging) return;
       if (current === TARGET_WINDOW) {
         scheduleOnRN(handleWindowEnd, windowStart.get(), span.get());
@@ -546,8 +587,9 @@ export const BookmarkTape = ({
     const w = width.get();
     const left = toX(start.get(), windowStart.get(), span.get(), w);
     const right = toX(end.get(), windowStart.get(), span.get(), w);
+    // Animated opacity replaces the static one, so the faint fill level lives here.
     return {
-      opacity: isClip.get(),
+      opacity: isClip.get() * CLIP_FILL_OPACITY,
       transform: [{ translateX: left }],
       width: Math.max(0, right - left),
     };
@@ -560,9 +602,40 @@ export const BookmarkTape = ({
     transform: [{ translateX: toX(end.get(), windowStart.get(), span.get(), width.get()) - 14 }],
   }));
   const bubbleStyle = useAnimatedStyle(() => {
-    const value = valueOfTarget(target.get());
+    // Read here, not only inside valueOfTarget: the style re-runs only for values it reads itself.
+    const current = target.get();
+    const startS = start.get();
+    const endS = end.get();
+    const value =
+      current === TARGET_CLIP
+        ? (startS + endS) / 2
+        : current === TARGET_END
+          ? endS
+          : current === TARGET_PLAYHEAD
+            ? playhead.get()
+            : startS;
     const x = toX(value, windowStart.get(), span.get(), width.get());
-    return { transform: [{ translateX: Math.min(Math.max(x - 60, 0), Math.max(0, width.get() - 120)) }] };
+    return {
+      transform: [
+        { translateX: Math.min(Math.max(x - BUBBLE_WIDTH / 2, 0), Math.max(0, width.get() - BUBBLE_WIDTH)) },
+      ],
+    };
+  });
+  const moveGripStyle = useAnimatedStyle(() => {
+    // The lift is its own spring: an animation started inside this style on every frame
+    // would hold the whole transform (and so the grip's position) until the finger lifts.
+    const center = moveGripCenterX(isClip.get(), start.get(), end.get(), windowStart.get(), span.get(), width.get());
+    return {
+      opacity: center === null ? 0 : 1,
+      transform: [{ translateX: (center ?? 0) - MOVE_GRIP_WIDTH / 2 }, { scale: 1 + gripLift.get() * 0.08 }],
+    };
+  });
+  /** Ties the grip to the clip it moves: a faint band from the clip down to the grip row. */
+  const moveBandStyle = useAnimatedStyle(() => {
+    const w = width.get();
+    const left = Math.max(0, toX(start.get(), windowStart.get(), span.get(), w));
+    const right = Math.min(w, toX(end.get(), windowStart.get(), span.get(), w));
+    return { opacity: isClip.get() * MOVE_BAND_OPACITY, transform: [{ translateX: left }], width: Math.max(0, right - left) };
   });
 
   // Chapter boundaries: only those near the window are rendered.
@@ -590,7 +663,7 @@ export const BookmarkTape = ({
             kind === "clip" ? "Clip timeline. Drag the brackets to trim." : "Bookmark timeline. Drag the pin to move it."
           }
           style={{
-            height: RULER_HEIGHT + TRACK_HEIGHT,
+            height: RULER_HEIGHT + TRACK_HEIGHT + (kind === "clip" ? MOVE_ROW_HEIGHT : 0),
             borderRadius: 12,
             borderCurve: "continuous",
             borderWidth: 1,
@@ -655,28 +728,94 @@ export const BookmarkTape = ({
                 position: "absolute",
                 left: 0,
                 top: RULER_HEIGHT,
-                bottom: 0,
+                height: TRACK_HEIGHT,
                 backgroundColor: colors.accent,
-                opacity: 0.18,
               },
               clipFillStyle,
             ]}
           />
 
-          <MarkerLine
-            seconds={listening}
+          {kind === "clip" ? (
+            <>
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  right: 0,
+                  top: RULER_HEIGHT + TRACK_HEIGHT,
+                  height: 1,
+                  backgroundColor: colors.border,
+                }}
+              />
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  {
+                    position: "absolute",
+                    left: 0,
+                    top: RULER_HEIGHT + TRACK_HEIGHT,
+                    height: MOVE_ROW_HEIGHT,
+                    backgroundColor: colors.accent,
+                  },
+                  moveBandStyle,
+                ]}
+              />
+              <Animated.View
+                pointerEvents="none"
+                accessible
+                accessibilityLabel={`Clip length ${clipLengthLabel ?? ""}. Drag to move the whole clip.`}
+                style={[
+                  {
+                    position: "absolute",
+                    left: 0,
+                    top: RULER_HEIGHT + TRACK_HEIGHT + 4,
+                    height: MOVE_ROW_HEIGHT - 8,
+                    width: MOVE_GRIP_WIDTH,
+                    borderRadius: (MOVE_ROW_HEIGHT - 8) / 2,
+                    borderCurve: "continuous",
+                    backgroundColor: colors.accent,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: 6,
+                  },
+                  moveGripStyle,
+                ]}
+              >
+                <View style={{ gap: 2 }}>
+                  <View style={{ width: 9, height: 1.5, backgroundColor: colors.accentForeground, opacity: 0.8 }} />
+                  <View style={{ width: 9, height: 1.5, backgroundColor: colors.accentForeground, opacity: 0.8 }} />
+                  <View style={{ width: 9, height: 1.5, backgroundColor: colors.accentForeground, opacity: 0.8 }} />
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color: colors.accentForeground,
+                    fontSize: 12,
+                    fontWeight: "800",
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {clipLengthLabel ?? ""}
+                </Text>
+              </Animated.View>
+            </>
+          ) : null}
+
+          <PlayheadMarker
+            seconds={playhead}
+            engaged={engaged}
             windowStart={windowStart}
             span={span}
             width={width}
-            color={colors.listening}
-            thickness={2}
+            color={colors.playhead}
           />
-          <PlayheadMarker seconds={playhead} windowStart={windowStart} span={span} width={width} color={colors.playhead} />
 
           {/* IN bracket (or the pin) */}
           <Animated.View
             pointerEvents="none"
-            style={[{ position: "absolute", left: 0, top: RULER_HEIGHT - 2, bottom: 0, width: 28 }, inHandleStyle]}
+            style={[{ position: "absolute", left: 0, top: RULER_HEIGHT - 2, height: TRACK_HEIGHT + 2, width: 28 }, inHandleStyle]}
           >
             {kind === "clip" ? (
               <BracketShape color={colors.accent} side="in" />
@@ -687,7 +826,7 @@ export const BookmarkTape = ({
           {kind === "clip" ? (
             <Animated.View
               pointerEvents="none"
-              style={[{ position: "absolute", left: 0, top: RULER_HEIGHT - 2, bottom: 0, width: 28 }, outHandleStyle]}
+              style={[{ position: "absolute", left: 0, top: RULER_HEIGHT - 2, height: TRACK_HEIGHT + 2, width: 28 }, outHandleStyle]}
             >
               <BracketShape color={colors.outHandle} side="out" />
             </Animated.View>
@@ -703,7 +842,7 @@ export const BookmarkTape = ({
               position: "absolute",
               left: 0,
               top: -30,
-              width: 120,
+              width: BUBBLE_WIDTH,
               alignItems: "center",
             },
             bubbleStyle,
@@ -728,6 +867,7 @@ export const BookmarkTape = ({
               }}
             >
               {formatTickLabel(dragBubble.seconds)}
+              {dragBubble.endSeconds !== undefined ? ` – ${formatTickLabel(dragBubble.endSeconds)}` : ""}
               {rateLabel ? ` · ${rateLabel}` : ""}
             </Text>
           </View>
@@ -740,12 +880,14 @@ export const BookmarkTape = ({
 /** The playhead: a line through the track that rises into the ruler to a draggable dot. */
 const PlayheadMarker = ({
   seconds,
+  engaged,
   windowStart,
   span,
   width,
   color,
 }: {
   seconds: SharedValue<number>;
+  engaged: SharedValue<number>;
   windowStart: SharedValue<number>;
   span: SharedValue<number>;
   width: SharedValue<number>;
@@ -756,21 +898,40 @@ const PlayheadMarker = ({
     const visible = seconds.get() >= 0 && x >= -PLAYHEAD_DOT_SIZE && x <= width.get() + PLAYHEAD_DOT_SIZE;
     return { opacity: visible ? 1 : 0, transform: [{ translateX: x - PLAYHEAD_DOT_SIZE / 2 }] };
   });
+  const dotStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + engaged.get() * PLAYHEAD_ENGAGED_SCALE }],
+  }));
+  const lineStyle = useAnimatedStyle(() => ({ width: 2 + engaged.get() }));
   return (
     <Animated.View
       pointerEvents="none"
-      style={[{ position: "absolute", left: 0, top: 2, bottom: 0, width: PLAYHEAD_DOT_SIZE, alignItems: "center" }, style]}
-    >
-      <View style={{ position: "absolute", top: PLAYHEAD_DOT_SIZE / 2, bottom: 0, width: 2, backgroundColor: color }} />
-      <View
-        style={{
+      style={[
+        {
+          position: "absolute",
+          left: 0,
+          top: 3,
+          height: RULER_HEIGHT + TRACK_HEIGHT - 3,
           width: PLAYHEAD_DOT_SIZE,
-          height: PLAYHEAD_DOT_SIZE,
-          borderRadius: PLAYHEAD_DOT_SIZE / 2,
-          backgroundColor: color,
-          borderWidth: 2,
-          borderColor: "rgba(255,255,255,0.9)",
-        }}
+          alignItems: "center",
+        },
+        style,
+      ]}
+    >
+      <Animated.View
+        style={[{ position: "absolute", top: PLAYHEAD_DOT_SIZE / 2, bottom: 0, backgroundColor: color }, lineStyle]}
+      />
+      <Animated.View
+        style={[
+          {
+            width: PLAYHEAD_DOT_SIZE,
+            height: PLAYHEAD_DOT_SIZE,
+            borderRadius: PLAYHEAD_DOT_SIZE / 2,
+            backgroundColor: color,
+            borderWidth: 2,
+            borderColor: "rgba(255,255,255,0.9)",
+          },
+          dotStyle,
+        ]}
       />
     </Animated.View>
   );
@@ -800,7 +961,7 @@ const ChapterMark = ({
           position: "absolute",
           left: 0,
           top: RULER_HEIGHT,
-          bottom: 0,
+          height: TRACK_HEIGHT,
           width: 0,
           borderLeftWidth: 1,
           borderStyle: "dashed",

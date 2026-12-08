@@ -9,6 +9,7 @@ import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BookmarkTape, type TapeEdge } from "./bookmark-tape";
 
@@ -48,7 +49,6 @@ export type BookmarkSheetViewModel = {
   window: TrimWindow;
   rangeVersion: number;
   playheadSeconds: number | null;
-  listeningSeconds: number | null;
   chapterStartsSeconds: readonly number[];
   chapterLabel: string | null;
   preview: {
@@ -90,6 +90,9 @@ const OUT_HANDLE_COLOR = "#c9812b";
 const PLAYHEAD_COLOR_LIGHT = "#c62828";
 const PLAYHEAD_COLOR_DARK = "#ff6b5e";
 
+/** How much larger the playhead readout grows while the playhead dot is held. */
+const PLAYHEAD_READOUT_ENGAGED_SCALE = 0.45;
+
 const zoomLabel = (span: number) => (span < 60 ? `${span}s` : `${span / 60}m`);
 
 export const BookmarkSheetView = ({
@@ -107,6 +110,12 @@ export const BookmarkSheetView = ({
   /** Live position while the playhead dot is being dragged. */
   const [draggedPlayheadSeconds, setDraggedPlayheadSeconds] = useState<number | null>(null);
   const shownPlayheadSeconds = draggedPlayheadSeconds ?? model.playheadSeconds;
+  /** Driven by the Tape on the UI thread: springs to 1 while the playhead dot is held. */
+  const playheadEngaged = useSharedValue(0);
+  const playheadReadoutStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 + playheadEngaged.get() * PLAYHEAD_READOUT_ENGAGED_SCALE }],
+  }));
+  const playheadHaloStyle = useAnimatedStyle(() => ({ opacity: playheadEngaged.get() * 0.16 }));
   const isClip = model.kind === "clip";
   const isBusy = model.lifecycle === "busy";
   const lengthSeconds = isClip ? model.endSeconds - model.startSeconds : 0;
@@ -311,14 +320,33 @@ export const BookmarkSheetView = ({
     );
   };
 
-  /** The live playhead readout, kept up here between the edges, away from the finger on the Tape. */
+  /**
+   * The live playhead readout, kept up here between the edges, away from the finger on the Tape.
+   * While the playhead dot is held it springs larger over a soft halo, so the grab reads at a glance.
+   */
   const renderPlayheadReadout = () =>
     shownPlayheadSeconds !== null ? (
-      <View
+      <Animated.View
         accessible
         accessibilityLabel={`Playhead at ${formatBookmarkDraftTime(shownPlayheadSeconds)}`}
-        style={{ alignItems: "center", paddingHorizontal: 4 }}
+        style={[{ alignItems: "center", paddingHorizontal: 10, paddingVertical: 2 }, playheadReadoutStyle]}
       >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            {
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: 0,
+              right: 0,
+              borderRadius: 10,
+              borderCurve: "continuous",
+              backgroundColor: playheadColor,
+            },
+            playheadHaloStyle,
+          ]}
+        />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
           <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: playheadColor }} />
           <Text style={{ color: playheadColor, fontSize: 10, fontWeight: "800", letterSpacing: 0.6 }}>
@@ -328,7 +356,7 @@ export const BookmarkSheetView = ({
         <Text style={{ color: playheadColor, fontSize: 15, fontWeight: "700", fontVariant: ["tabular-nums"] }}>
           {formatBookmarkDraftTime(shownPlayheadSeconds)}
         </Text>
-      </View>
+      </Animated.View>
     ) : null;
 
   const renderReadouts = () => (
@@ -413,7 +441,7 @@ export const BookmarkSheetView = ({
     return (
       <View style={{ gap: 6 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {transportButton(isClip ? "Mark In" : "Pin Here", isClip ? "arrow.right.to.line" : "mappin.and.ellipse", actions.onMarkIn, {
+          {transportButton(isClip ? "Set Start" : "Pin Here", isClip ? "arrow.right.to.line" : "mappin.and.ellipse", actions.onMarkIn, {
             disabled: previewDisabled,
             accessibilityLabel: isClip ? "Set clip start at the playhead" : "Move bookmark to the playhead",
             tint: themeColors.accent,
@@ -455,7 +483,7 @@ export const BookmarkSheetView = ({
                 accessibilityLabel: "Play the last five seconds of the clip",
               })
             : null}
-          {transportButton(isClip ? "Mark Out" : "Make Clip", isClip ? "arrow.left.to.line" : "scissors", actions.onMarkOut, {
+          {transportButton(isClip ? "Set End" : "Make Clip", isClip ? "arrow.left.to.line" : "scissors", actions.onMarkOut, {
             disabled: isClip ? previewDisabled : isBusy,
             accessibilityLabel: isClip
               ? "Set clip end at the playhead"
@@ -621,21 +649,6 @@ export const BookmarkSheetView = ({
       {renderTitle()}
       {renderModeSwitch()}
       {renderReadouts()}
-      {isClip ? (
-        <Text
-          accessibilityLabel={`Clip length ${formatBookmarkDraftDuration(lengthSeconds)}`}
-          style={{
-            textAlign: "center",
-            color: themeColors.textMuted,
-            fontSize: 13,
-            fontWeight: "700",
-            fontVariant: ["tabular-nums"],
-            marginBottom: -4,
-          }}
-        >
-          {formatBookmarkDraftDuration(lengthSeconds)}
-        </Text>
-      ) : null}
       <BookmarkTape
         rangeVersion={model.rangeVersion}
         kind={model.kind}
@@ -644,7 +657,8 @@ export const BookmarkSheetView = ({
         durationSeconds={model.durationSeconds}
         window={model.window}
         playheadSeconds={model.playheadSeconds}
-        listeningSeconds={model.listeningSeconds}
+        playheadEngaged={playheadEngaged}
+        clipLengthLabel={isClip ? formatBookmarkDraftDuration(lengthSeconds) : undefined}
         chapterStartsSeconds={model.chapterStartsSeconds}
         disabled={isBusy}
         colors={{
@@ -654,8 +668,8 @@ export const BookmarkSheetView = ({
           surface: themeColors.surface,
           bg: themeColors.bg,
           accent: themeColors.accent,
+          accentForeground: themeColors.accentForeground,
           outHandle: OUT_HANDLE_COLOR,
-          listening: themeColors.textMuted,
           playhead: playheadColor,
         }}
         onWindowChange={actions.onWindowChange}
