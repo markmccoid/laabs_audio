@@ -17,6 +17,10 @@ export type PlaybackSource = {
   headers?: Record<string, string>;
   mimeType?: string;
   isLocal?: boolean;
+  /** Audio codec from Audiobookshelf (e.g. "mp3", "aac"); decides whether precise timing can matter. */
+  codec?: string;
+  /** Stable identity of the underlying file, for caching the precise-timing verdict. */
+  timingKey?: string;
 };
 
 export type PlaybackQueueItem = {

@@ -52,8 +52,21 @@ export const resolveTrackSource = (
   const requiresAuthHeader = track.mimeType !== "application/vnd.apple.mpegurl";
   const streamUri = appendToken(uri, accessToken);
 
+  // Identity of the file itself (not the session URL, which changes every load), so the
+  // precise-timing probe runs once per file. Changes if the file is replaced on the server.
+  const fileMeta = track.metadata;
+  const timingKey = [
+    session.libraryItem.id,
+    fileMeta?.relPath ?? track.contentUrl?.replace(/\?.*$/, "") ?? `track-${trackIndex}`,
+    fileMeta?.size ?? "",
+    fileMeta?.mtimeMs ?? "",
+    Math.round((track.duration ?? 0) * 1000),
+  ].join("|");
+
   return {
     uri: streamUri,
+    codec: track.codec ?? undefined,
+    timingKey,
     headers: requiresAuthHeader
       ? {
           Authorization: `Bearer ${accessToken}`,

@@ -65,6 +65,12 @@ export type AudioProPlayOptions = {
 	positionIntent?: 'resume' | 'relocate' | 'preview';
 	positionCommandId?: string;
 	loadId?: string;
+	/**
+	 * Open a remote source with AVURLAssetPreferPreciseDurationAndTimingKey (iOS). Costly on a
+	 * remote MP3 (AVFoundation reads most of the file first), so only needed for
+	 * variable-bitrate MP3s. Defaults to true; local files always use precise timing.
+	 */
+	preciseTiming?: boolean;
 };
 
 export type ListeningPositionScope = {

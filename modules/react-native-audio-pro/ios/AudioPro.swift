@@ -1062,7 +1062,12 @@ class AudioPro: RCTEventEmitter {
 		// bitrate, and on a book with long silences that lands many seconds past
 		// the reported time — so everything keyed to position (Read-Along,
 		// bookmarks, clips) trails the audio after any seek or resume.
-		var assetOptions: [String: Any] = [AVURLAssetPreferPreciseDurationAndTimingKey: true]
+		//
+		// But on a remote file it makes AVFoundation read nearly the whole stream before
+		// readyToPlay (~170 MB for a 6h MP3). Only VBR MP3s need it, so JS probes each
+		// streamed file and passes preciseTiming: false for the rest. Local files keep it.
+		let preciseTiming = url.isFileURL || (getBool(options["preciseTiming"]) ?? true)
+		var assetOptions: [String: Any] = [AVURLAssetPreferPreciseDurationAndTimingKey: preciseTiming]
 
 		// Check if audio headers are provided
 		if let headers = options["headers"] as? NSDictionary, let audioHeaders = headers["audio"] as? NSDictionary {
