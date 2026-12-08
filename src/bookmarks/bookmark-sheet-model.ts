@@ -331,10 +331,73 @@ export const resolveSheetResume = ({
 // ---------------------------------------------------------------------------
 
 const TITLE_WORDS = 7;
+/** A first sentence up to this long is used whole rather than cut. */
+const TITLE_WHOLE_SENTENCE_WORDS = TITLE_WORDS + 2;
+/** A clause break this early would leave a fragment, so it is not a cut point. */
+const TITLE_MIN_CLAUSE_WORDS = 3;
+
+/** Spoken openers that carry no meaning in a title ("And so, …", "Well, …"). */
+const TITLE_FILLER_OPENERS = new Set([
+  "and", "but", "so", "well", "now", "then", "oh", "ah", "um", "uh", "er",
+  "yes", "yeah", "no", "okay", "ok", "anyway", "also", "or",
+]);
+/** Words a cut title should not end on ("… the end of the…"). */
+const TITLE_WEAK_ENDINGS = new Set([
+  "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "for", "with",
+  "by", "from", "as", "that", "which", "who", "is", "was", "were", "be", "my", "his",
+  "her", "their", "our", "your", "its", "this", "these", "those",
+]);
+
+const bareWord = (word: string) => word.toLowerCase().replace(/[^a-z']/g, "");
+/** Trailing punctuation off, except a question or exclamation, which is part of the phrase. */
+const trimTitleEnd = (text: string) => {
+  const unquoted = text.replace(/[\s"'“”‘’()]+$/, "");
+  return /[?!]$/.test(unquoted) ? unquoted : unquoted.replace(/[\s,;:.…\-–—]+$/, "");
+};
 
 /**
- * Suggested title: the opening words at the start when a transcript covers it,
- * otherwise "{Chapter} · {time}", otherwise "Bookmark · {time}".
+ * A short title from transcript text: the first sentence, minus spoken filler at its
+ * start, used whole when short, else cut at an early clause break, else its opening
+ * words with an ellipsis. Returns null when there are no words.
+ */
+export const resolveTranscriptTitle = (transcriptText: string): string | null => {
+  const text = transcriptText.replace(/\s+/g, " ").trim().replace(/^[\s"'“”‘’(\-–—]+/, "");
+  if (!text) return null;
+  // First sentence: up to terminal punctuation followed by a space (or the end).
+  const sentence = text.match(/^.*?[.!?…]+["'”’)]*(?=\s|$)/)?.[0] ?? text;
+
+  let words = sentence.split(" ").filter(Boolean);
+  // Drop up to two filler openers, but never the whole sentence.
+  for (let dropped = 0; dropped < 2 && words.length > 2; dropped += 1) {
+    if (!TITLE_FILLER_OPENERS.has(bareWord(words[0]))) break;
+    words = words.slice(1);
+  }
+  if (!words.length) return null;
+
+  const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+
+  if (words.length <= TITLE_WHOLE_SENTENCE_WORDS) {
+    return capitalize(trimTitleEnd(words.join(" ")));
+  }
+
+  // The latest clause break within the title budget reads as a complete phrase.
+  for (let count = TITLE_WORDS; count >= TITLE_MIN_CLAUSE_WORDS + 1; count -= 1) {
+    if (/[,;:—–]$/.test(words[count - 1])) {
+      return capitalize(trimTitleEnd(words.slice(0, count).join(" ")));
+    }
+  }
+
+  let cut = words.slice(0, TITLE_WORDS);
+  while (cut.length > TITLE_MIN_CLAUSE_WORDS && TITLE_WEAK_ENDINGS.has(bareWord(cut[cut.length - 1]))) {
+    cut = cut.slice(0, -1);
+  }
+  return `${capitalize(trimTitleEnd(cut.join(" ")))}…`;
+};
+
+/**
+ * Suggested title: a phrase from the transcript at the start when one covers it
+ * ({@link resolveTranscriptTitle}), otherwise "{Chapter} · {time}", otherwise
+ * "Bookmark · {time}".
  */
 export const resolveDefaultBookmarkTitle = ({
   transcriptText,
@@ -347,11 +410,8 @@ export const resolveDefaultBookmarkTitle = ({
   startSeconds: number;
   kind: BookmarkSheetKind;
 }) => {
-  const words = (transcriptText ?? "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
-  if (words.length) {
-    const opening = words.slice(0, TITLE_WORDS).join(" ").replace(/[\s,;:.!?-]+$/, "");
-    return words.length > TITLE_WORDS ? `${opening}…` : opening;
-  }
+  const fromTranscript = transcriptText ? resolveTranscriptTitle(transcriptText) : null;
+  if (fromTranscript) return fromTranscript;
   const label = chapterTitle?.trim() || (kind === "clip" ? "Clip" : "Bookmark");
   return `${label} · ${formatBookmarkDraftTime(startSeconds)}`;
 };

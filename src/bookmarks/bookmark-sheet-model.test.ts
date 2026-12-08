@@ -5,6 +5,7 @@ import {
   resolveBookmarkSheetLifecycle,
   resolveClipSeedFromPoint,
   resolveDefaultBookmarkTitle,
+  resolveTranscriptTitle,
   resolveEdgeAutoScroll,
   resolveEdgeBounds,
   resolveFineScrubRate,
@@ -196,10 +197,29 @@ describe("default title", () => {
         startSeconds: 10,
         kind: "point",
       }),
-    ).toBe("It was the best of times, it…");
+    ).toBe("It was the best of times");
     expect(resolveDefaultBookmarkTitle({ transcriptText: "Call me Ishmael.", startSeconds: 10, kind: "clip" })).toBe(
       "Call me Ishmael",
     );
+  });
+
+  it("reads only the first sentence and drops spoken filler at its start", () => {
+    expect(resolveTranscriptTitle("And so, the ship sailed at dawn. Nobody waved.")).toBe("The ship sailed at dawn");
+    expect(resolveTranscriptTitle("Well no.")).toBe("Well no");
+    expect(resolveTranscriptTitle('  "Where are you going?" she asked him quietly.')).toBe("Where are you going?");
+  });
+
+  it("cuts a long sentence at an early clause break, else on a strong word with an ellipsis", () => {
+    expect(
+      resolveTranscriptTitle("When the rain finally came, everyone in the village ran outside to dance."),
+    ).toBe("When the rain finally came");
+    expect(
+      resolveTranscriptTitle("The old lighthouse keeper walked along the edge of the cliff every single morning."),
+    ).toBe("The old lighthouse keeper walked along…");
+  });
+
+  it("returns null for empty text", () => {
+    expect(resolveTranscriptTitle("   ")).toBeNull();
   });
 
   it("falls back to the chapter and time, then to the kind", () => {
