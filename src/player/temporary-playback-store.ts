@@ -3,7 +3,7 @@ import { createStore } from "zustand/vanilla";
 
 export type TemporaryPlaybackStatus = "idle" | "loading" | "playing" | "paused" | "ended" | "error";
 
-export type TemporaryPlaybackSurface = "bookmark-list" | "clip-editor";
+export type TemporaryPlaybackSurface = "bookmark-list" | "clip-editor" | "bookmark-sheet";
 export type TemporaryPlaybackKind = "point" | "clip";
 
 export type TemporaryPlaybackState = {

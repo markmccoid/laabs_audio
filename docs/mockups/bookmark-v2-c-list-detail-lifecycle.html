@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bookmark v2 · C — List → Detail → Export Lifecycle</title>
+<style>
+  :root[data-theme="light"] {
+    --page: #e4e0d6; --bg: #f5f0e6; --surface: #ffffff; --text: #122017; --muted: #5a695f;
+    --border: #d5ded8; --accent: #1f6f43; --accent-fg: #ffffff; --gold: #b8901f; --out: #b86e05; --danger: #c0392b;
+    --chip: #eef2ee; --range: rgba(31,111,67,.14); --tape: #f3f1ea; --scrim: rgba(18,32,23,.3); --shadow: 0 20px 50px rgba(0,0,0,.18);
+  }
+  :root[data-theme="dark"] {
+    --page: #050806; --bg: #0f1713; --surface: #16211b; --text: #e9f3ec; --muted: #9bb0a2;
+    --border: #2a3a31; --accent: #3ea56d; --accent-fg: #000000; --gold: #d4af37; --out: #f0a83a; --danger: #ff6b5b;
+    --chip: #1d2a23; --range: rgba(62,165,109,.18); --tape: #0b120e; --scrim: rgba(0,0,0,.55); --shadow: 0 20px 50px rgba(0,0,0,.6);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; background: var(--page); color: var(--text); -webkit-font-smoothing: antialiased; padding: 24px; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .layout { display: grid; grid-template-columns: 395px minmax(0, 560px); gap: 28px; justify-content: center; align-items: start; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; justify-items: center; } }
+  .phone { width: 395px; height: 820px; border-radius: 54px; padding: 10px; background: linear-gradient(145deg,#2a2b2e,#0d0d10); box-shadow: var(--shadow), inset 0 0 0 1.5px rgba(255,255,255,.12); }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 45px; overflow: hidden; background: #1c2a22; user-select: none; -webkit-user-select: none; }
+  .island { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 118px; height: 34px; border-radius: 20px; background: #000; z-index: 90; }
+
+  /* list sheet */
+  .list { position: absolute; top: 54px; left: 0; right: 0; bottom: 0; background: var(--bg); border-radius: 24px 24px 0 0; display: flex; flex-direction: column; }
+  .grabber { width: 38px; height: 5px; border-radius: 3px; background: var(--border); margin: 8px auto 2px; flex: none; }
+  .l-head { display: flex; align-items: center; padding: 6px 16px 10px; gap: 8px; }
+  .l-head h2 { font-size: 22px; flex: 1; }
+  .icon-btn { width: 34px; height: 34px; border-radius: 50%; border: none; background: var(--chip); color: var(--text); font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .icon-btn.acc { background: var(--accent); color: var(--accent-fg); font-size: 22px; }
+  .l-sub { padding: 0 16px 8px; font-size: 12px; color: var(--muted); display: flex; gap: 10px; }
+  .l-sub b { color: var(--text); }
+  .rows { flex: 1; overflow-y: auto; padding: 0 12px 30px; display: flex; flex-direction: column; gap: 8px; }
+  .rows::-webkit-scrollbar { display: none; }
+  .r-wrap { position: relative; border-radius: 16px; overflow: hidden; }
+  .r-bg { position: absolute; inset: 0; display: flex; justify-content: space-between; align-items: center; padding: 0 18px; font-size: 12px; font-weight: 700; color: #fff; }
+  .r-bg .l { background: var(--accent); position: absolute; inset: 0 50% 0 0; display: flex; align-items: center; padding-left: 16px; color: var(--accent-fg); }
+  .r-bg .r { background: var(--danger); position: absolute; inset: 0 0 0 50%; display: flex; align-items: center; justify-content: flex-end; padding-right: 16px; }
+  .row { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 11px 10px 10px 12px; display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; cursor: pointer; touch-action: pan-y; transition: transform .22s; }
+  .row.dragging { transition: none; }
+  .r-ico { width: 32px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 15px; background: var(--chip); }
+  .r-ico.clip { background: color-mix(in srgb, var(--out) 16%, transparent); }
+  .r-title { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .r-meta { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 2px; flex-wrap: wrap; }
+  .dur { font-size: 11px; font-weight: 700; color: var(--out); background: color-mix(in srgb, var(--out) 13%, transparent); border-radius: 6px; padding: 1px 6px; }
+  .mini { grid-column: 2 / 3; height: 4px; border-radius: 2px; background: var(--chip); position: relative; margin-top: 7px; }
+  .mini i { position: absolute; top: -1px; bottom: -1px; border-radius: 2px; background: var(--accent); min-width: 3px; }
+  .mini b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--gold); }
+  .r-acts { display: flex; gap: 6px; align-items: center; grid-row: 1 / 3; grid-column: 3; }
+  .r-play { width: 34px; height: 34px; border-radius: 50%; border: 1.5px solid var(--accent); background: none; color: var(--accent); cursor: pointer; font-size: 13px; }
+  .r-play.on { background: var(--accent); color: var(--accent-fg); }
+  .r-more { width: 30px; height: 30px; border-radius: 50%; border: none; background: var(--chip); color: var(--text); cursor: pointer; font-weight: 800; letter-spacing: 1px; }
+  .r-prog { position: absolute; left: 12px; right: 12px; bottom: 3px; height: 2px; background: var(--accent); transform-origin: left; transform: scaleX(0); }
+  .menu { position: absolute; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); border: 1px solid var(--border); min-width: 210px; z-index: 60; overflow: hidden; display: none; }
+  .menu.on { display: block; }
+  .menu div { padding: 11px 14px; font-size: 14px; cursor: pointer; display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); }
+  .menu div:last-child { border: none; } .menu div:hover { background: var(--chip); } .menu .danger { color: var(--danger); }
+
+  /* detail */
+  .scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 20; }
+  .scrim.on { opacity: 1; pointer-events: auto; }
+  .detail { position: absolute; left: 0; right: 0; bottom: 0; height: 90%; background: var(--surface); border-radius: 24px 24px 0 0; z-index: 30; transform: translateY(105%); transition: transform .32s cubic-bezier(.2,.9,.25,1); display: flex; flex-direction: column; }
+  .detail.on { transform: translateY(0); }
+  .detail.dragging { transition: none; }
+  .d-grab { padding: 6px 0 4px; cursor: grab; touch-action: none; }
+  .d-body { flex: 1; overflow-y: auto; padding: 2px 16px 24px; display: flex; flex-direction: column; gap: 12px; }
+  .d-head { display: grid; grid-template-columns: 80px 1fr 80px; align-items: center; min-height: 34px; }
+  .d-head h3 { text-align: center; font-size: 15px; }
+  .d-head .l { justify-self: start; } .d-head .r { justify-self: end; }
+  .txt-btn { background: none; border: none; color: var(--accent); font-size: 15px; cursor: pointer; }
+  .txt-btn.warn { color: var(--danger); }
+  .pill-btn { background: var(--accent); color: var(--accent-fg); border: none; font-weight: 700; font-size: 14px; border-radius: 999px; padding: 7px 16px; cursor: pointer; }
+  .pill-btn.ghost { background: var(--chip); color: var(--text); }
+  .pill-btn:disabled, .txt-btn:disabled { opacity: .35; cursor: default; }
+  .state-chip { justify-self: center; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+  .state-chip.dirty { color: var(--out); } .state-chip.saved { color: var(--accent); }
+  .title-in { width: 100%; font-size: 18px; font-weight: 700; color: var(--text); background: var(--chip); border: 1px solid transparent; border-radius: 12px; padding: 10px 12px; outline: none; }
+  .title-in:focus { border-color: var(--accent); background: var(--surface); }
+  .title-in.err { border-color: var(--danger); }
+  .seg { display: inline-flex; background: var(--chip); border-radius: 10px; padding: 2px; }
+  .seg button { border: none; background: none; color: var(--muted); font-weight: 600; font-size: 13px; padding: 6px 14px; border-radius: 8px; cursor: pointer; }
+  .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .ro { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); }
+  .ro b { color: var(--text); }
+  .mtape { position: relative; height: 64px; background: var(--tape); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; touch-action: none; }
+  .mtape .tk { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--text) 9%, transparent); }
+  .mtape .rg { position: absolute; top: 0; bottom: 0; background: var(--range); }
+  .mtape .h { position: absolute; top: 0; bottom: 0; width: 40px; margin-left: -20px; cursor: ew-resize; }
+  .mtape .h::after { content: ""; position: absolute; left: 19px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent); }
+  .mtape .h.o::after { background: var(--out); }
+  .mtape .h.p::before { content: ""; position: absolute; left: 13px; top: 8px; width: 15px; height: 15px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--accent); }
+  .tape-note { font-size: 11px; color: var(--muted); text-align: center; margin-top: -6px; }
+  .sec-lbl { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 6px; }
+  .note { width: 100%; min-height: 56px; resize: none; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 12px; padding: 10px; font: inherit; font-size: 14px; outline: none; }
+  .exp { display: flex; gap: 10px; }
+  .exp button { flex: 1; border: 1px solid var(--border); background: var(--chip); color: var(--text); border-radius: 12px; padding: 11px; font-weight: 600; font-size: 13px; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 6px; }
+  .exp button:disabled { opacity: .45; cursor: default; }
+  .exp-note { font-size: 11px; color: var(--muted); margin-top: 6px; }
+  .spin { width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--muted); border-top-color: transparent; animation: sp .7s linear infinite; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .d-acts { display: flex; flex-direction: column; gap: 8px; }
+  .d-acts button { border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 12px; padding: 11px; font-size: 14px; cursor: pointer; text-align: left; }
+  .d-acts .danger { color: var(--danger); }
+  .clip-only { display: none; } .detail.clip .clip-only { display: block; }
+
+  /* alerts / action sheet / share */
+  .modal-scrim { position: absolute; inset: 0; background: rgba(0,0,0,.35); z-index: 70; display: none; align-items: center; justify-content: center; }
+  .modal-scrim.on { display: flex; }
+  .alert { width: 270px; background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(20px); border-radius: 14px; text-align: center; overflow: hidden; }
+  .alert h4 { font-size: 16px; padding: 18px 16px 4px; }
+  .alert p { font-size: 13px; padding: 0 16px 16px; color: var(--muted); line-height: 1.35; }
+  .alert .btns { display: flex; border-top: 1px solid var(--border); }
+  .alert .btns button { flex: 1; border: none; background: none; padding: 12px; font-size: 16px; color: #0a84ff; cursor: pointer; }
+  .alert .btns button + button { border-left: 1px solid var(--border); }
+  .alert .btns .destructive { color: var(--danger); font-weight: 600; }
+  .asheet-scrim { position: absolute; inset: 0; background: rgba(0,0,0,.35); z-index: 70; display: none; flex-direction: column; justify-content: flex-end; padding: 10px 10px 28px; gap: 8px; }
+  .asheet-scrim.on { display: flex; }
+  .asheet { background: color-mix(in srgb, var(--surface) 96%, transparent); border-radius: 14px; overflow: hidden; }
+  .asheet .t { font-size: 13px; color: var(--muted); text-align: center; padding: 13px 16px; border-bottom: 1px solid var(--border); }
+  .asheet button { display: block; width: 100%; border: none; border-bottom: 1px solid var(--border); background: none; padding: 15px; font-size: 18px; color: #0a84ff; cursor: pointer; }
+  .asheet button:last-child { border: none; }
+  .asheet .destructive { color: var(--danger); }
+  .asheet.cancel button { font-weight: 600; }
+  .share { position: absolute; left: 0; right: 0; bottom: 0; height: 52%; background: var(--surface); border-radius: 20px 20px 0 0; z-index: 75; transform: translateY(105%); transition: transform .3s; padding: 14px 18px; box-shadow: 0 -10px 30px rgba(0,0,0,.25); }
+  .share.on { transform: none; }
+  .share .file { display: flex; gap: 12px; align-items: center; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+  .share .file .ic { width: 46px; height: 46px; border-radius: 10px; background: var(--chip); display: flex; align-items: center; justify-content: center; font-size: 22px; }
+  .share .apps { display: flex; gap: 18px; padding: 18px 2px; }
+  .share .apps div { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; }
+  .share .apps span { width: 56px; height: 56px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 24px; background: var(--chip); }
+  .share .close { position: absolute; top: 14px; right: 16px; width: 28px; height: 28px; border-radius: 50%; border: none; background: var(--chip); color: var(--muted); cursor: pointer; }
+  .toast { position: absolute; left: 12px; right: 12px; bottom: 26px; background: var(--text); color: var(--surface); padding: 11px 14px; border-radius: 14px; font-size: 13px; z-index: 80; transform: translateY(160%); transition: transform .3s; display: flex; align-items: center; gap: 10px; }
+  .toast.on { transform: none; }
+  .toast span { flex: 1; }
+  .toast button { background: none; border: none; color: var(--gold); font-weight: 700; font-size: 13px; cursor: pointer; }
+
+  /* panel */
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
+  .panel h1 { font-size: 21px; } .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 7px; }
+  .panel p, .panel li { font-size: 14px; line-height: 1.5; }
+  .panel ol { padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: var(--chip); color: var(--accent); margin-right: 4px; }
+  .sm { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 10px; align-items: center; }
+  .sm .st { border: 1.5px solid var(--border); border-radius: 12px; padding: 8px 10px; font-size: 12.5px; text-align: center; background: var(--bg); transition: all .2s; }
+  .sm .st small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .sm .st.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); font-weight: 700; }
+  .sm .ar { font-size: 11px; color: var(--muted); text-align: center; }
+  .log { font-size: 12px; background: var(--chip); border-radius: 12px; padding: 10px 12px; max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+  .log div { color: var(--muted); } .log div:first-child { color: var(--text); font-weight: 600; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ctrls button { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 7px 11px; font-size: 13px; cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  td, th { border-bottom: 1px solid var(--border); padding: 5px 6px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="phone"><div class="screen" id="screen">
+    <div class="island"></div>
+    <div class="list">
+      <div class="grabber"></div>
+      <div class="l-head">
+        <h2>Bookmarks</h2>
+        <button class="icon-btn" title="Export bookmarks backup">⇪</button>
+        <button class="icon-btn acc" title="Add bookmark" onclick="openNew()">+</button>
+      </div>
+      <div class="l-sub"><span>The Cartographer’s Daughter</span><span>·</span><span>listening at <b class="mono" id="lPos">3:04:52</b></span></div>
+      <div class="rows" id="rows"></div>
+    </div>
+    <div class="menu" id="menu"></div>
+
+    <div class="scrim" id="scrim" onclick="attemptDismiss()"></div>
+    <div class="detail" id="detail">
+      <div class="d-grab" id="dGrab"><div class="grabber"></div></div>
+      <div class="d-body">
+        <div class="d-head" id="dHead"></div>
+        <input class="title-in" id="dTitle" spellcheck="false" placeholder="Bookmark title" />
+        <div style="display:flex;align-items:center;justify-content:space-between">
+          <div class="seg"><button id="kPoint" onclick="setKind('point')">Point</button><button id="kClip" onclick="setKind('clip')">Clip</button></div>
+          <span class="state-chip" id="stateChip"></span>
+        </div>
+        <div class="ro mono" id="dRo"></div>
+        <div class="mtape" id="mtape"></div>
+        <div class="tape-note">Simplified tape. Prototypes A and B cover the full editor.</div>
+        <div><div class="sec-lbl">Note</div><textarea class="note" id="dNote" placeholder="Add a note…"></textarea></div>
+        <div class="clip-only">
+          <div class="sec-lbl">Share clip</div>
+          <div class="exp"><button id="eAudio" onclick="startExport('audio')">⬆ Share Audio</button><button id="eText" onclick="startExport('text')">❝ Share Text</button></div>
+          <div class="exp-note" id="expNote"></div>
+        </div>
+        <div class="d-acts" id="dActs"></div>
+      </div>
+    </div>
+
+    <div class="modal-scrim" id="alertScrim"><div class="alert" id="alert"></div></div>
+    <div class="asheet-scrim" id="asScrim"></div>
+    <div class="share" id="share">
+      <button class="close" onclick="closeShare()">✕</button>
+      <div class="file"><div class="ic" id="shIc">🎧</div><div><b id="shName"></b><div style="font-size:12px;color:var(--muted)" id="shSub"></div></div></div>
+      <div class="apps"><div><span>💬</span>Messages</div><div><span>✉️</span>Mail</div><div><span>📁</span>Files</div><div><span>📝</span>Notes</div></div>
+      <div style="font-size:12px;color:var(--muted)">Mock share sheet. Close it to return to the Bookmark Sheet, which stays open.</div>
+    </div>
+    <div class="toast" id="toast"><span id="toastMsg"></span><button id="toastBtn"></button></div>
+  </div></div>
+
+  <div class="panel">
+    <div>
+      <span class="tag">Prototype C</span><span class="tag">Review §2.3 §2.9 §2.10 §1.6</span>
+      <h1 style="margin-top:8px">List → Detail → Export Lifecycle</h1>
+      <p style="color:var(--muted);margin-top:6px">The plan says export “auto-saves and keeps the sheet open” but doesn’t define the header buttons, the dirty baseline, or what dismissing means after that. This prototype drives every one of those from one small state machine.</p>
+    </div>
+    <div>
+      <h2>Sheet lifecycle (live)</h2>
+      <div class="sm">
+        <div class="st" data-st="new">Draft · new<small>Cancel · Save</small></div>
+        <div class="ar">— save / export →</div>
+        <div class="st" data-st="clean">Saved · clean<small>Done</small></div>
+        <div class="st" data-st="exporting">Exporting<small>buttons locked</small></div>
+        <div class="ar">⇄ edit / save · revert</div>
+        <div class="st" data-st="dirty">Saved · dirty<small>Revert · Save</small></div>
+      </div>
+    </div>
+    <div>
+      <h2>Try this</h2>
+      <ol>
+        <li><b>Rows:</b> tap a row to open Detail. ▶ previews inline, ••• opens the menu. <b>Swipe right</b> for Move Progress Here (with Undo), <b>swipe left</b> to Delete.</li>
+        <li>Press <b>+</b> and switch to <b>Clip</b>, then press <b>Share Audio</b> right away. The draft auto-saves, a toast says so with Undo, the share sheet opens, and closing it returns you to the sheet with the header now showing <b>Done</b> instead of Cancel.</li>
+        <li>Change the title. The header becomes <b>Revert · Save</b>. Drag the sheet down by its grabber and you get <b>Save / Discard / Keep Editing</b> instead of losing the edit.</li>
+        <li>Drag the clip start onto <b>3:04:37</b> (an existing bookmark’s second) and Save or Share. The existing <b>“A bookmark already starts here · Replace”</b> prompt appears for exports as well.</li>
+        <li>Clear the title and try Share. The export is blocked by the same validation as Save, shown inline.</li>
+      </ol>
+    </div>
+    <div class="ctrls">
+      <button onclick="toggleTheme()">◐ Light / Dark</button>
+      <button onclick="resetData()">↺ Reset list</button>
+    </div>
+    <div><h2>Header by state</h2>
+      <table>
+        <tr><th>State</th><th>Left</th><th>Right</th><th>Swipe-down</th></tr>
+        <tr><td>Draft · new</td><td>Cancel</td><td>Save</td><td>Save / Discard / Keep</td></tr>
+        <tr><td>Saved · clean</td><td>—</td><td>Done</td><td>closes</td></tr>
+        <tr><td>Saved · dirty</td><td>Revert</td><td>Save</td><td>Save / Discard / Keep</td></tr>
+        <tr><td>Exporting</td><td colspan="2">locked, spinner on the export button</td><td>blocked</td></tr>
+      </table>
+    </div>
+    <div><h2>Event log</h2><div class="log" id="log"></div></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+const DUR = 42120; let listenPos = 11092;
+function fmt(t) { t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; }
+function fmtLen(s) { s = Math.round(s); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m`; }
+function chapter(t) { return 'Ch ' + (Math.floor(t / (DUR / 21)) + 1); }
+function log(m) { const el = $('log'); const d = document.createElement('div'); d.textContent = m; el.prepend(d); while (el.children.length > 30) el.lastChild.remove(); }
+function toggleTheme() { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; }
+let toastT;
+function toast(msg, btn, fn, ms = 4000) { $('toastMsg').textContent = msg; const b = $('toastBtn'); b.textContent = btn || ''; b.style.display = btn ? '' : 'none'; b.onclick = () => { $('toast').classList.remove('on'); fn && fn(); }; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), ms); }
+
+/* ---------- data ---------- */
+const SEED = [
+  { id: 1, kind: 'clip', title: 'Her father had drawn the coastline twice', start: 11077, end: 11101, note: '' },
+  { id: 2, kind: 'point', title: 'Ch 6 · 22:31', start: 10380, note: 'Check the map appendix' },
+  { id: 3, kind: 'clip', title: 'The pencil line wandered inland', start: 2290, end: 2522, note: '' },
+  { id: 4, kind: 'point', title: 'Ch 1 · 4:02', start: 242, note: '' },
+  { id: 5, kind: 'clip', title: 'Interview with the harbor master (full scene)', start: 19820, end: 22610, note: 'Long one' },
+];
+let books = [], nextId = 10;
+function resetData() { books = SEED.map(b => ({ ...b })); renderList(); log('List reset'); }
+
+/* ---------- list ---------- */
+let playingId = null, playRAF = null, playStart = 0;
+function renderList() {
+  const rows = $('rows'); const sorted = books.slice().sort((a, b) => a.start - b.start);
+  rows.innerHTML = sorted.map(b => {
+    const clip = b.kind === 'clip';
+    return `<div class="r-wrap" data-id="${b.id}">
+      <div class="r-bg"><div class="l">⤓ Move Progress Here</div><div class="r">Delete 🗑</div></div>
+      <div class="row" data-id="${b.id}">
+        <div class="r-ico ${clip ? 'clip' : ''}">${clip ? '✂︎' : '🔖'}</div>
+        <div style="min-width:0">
+          <div class="r-title">${esc(b.title)}</div>
+          <div class="r-meta mono">${clip ? `${fmt(b.start)} → ${fmt(b.end)} <span class="dur">${fmtLen(b.end - b.start)}</span>` : fmt(b.start)} <span>· ${chapter(b.start)}</span>${b.note ? ' · ✎' : ''}</div>
+          <div class="mini"><i style="left:${b.start / DUR * 100}%;width:${clip ? (b.end - b.start) / DUR * 100 : 0}%"></i><b style="left:${listenPos / DUR * 100}%"></b></div>
+        </div>
+        <div class="r-acts"><button class="r-play ${playingId === b.id ? 'on' : ''}" data-act="play">${playingId === b.id ? '❚❚' : '▶'}</button><button class="r-more" data-act="more">•••</button></div>
+        <div class="r-prog" id="prog${b.id}"></div>
+      </div></div>`;
+  }).join('') || '<div style="text-align:center;color:var(--muted);padding:40px 0">No bookmarks — press +</div>';
+  $('lPos').textContent = fmt(listenPos);
+  rows.querySelectorAll('.row').forEach(attachSwipe);
+}
+function esc(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function togglePlay(id) {
+  cancelAnimationFrame(playRAF);
+  if (playingId === id) { playingId = null; renderList(); log('Inline preview stopped · listening position restored'); return; }
+  playingId = id; renderList(); const b = books.find(x => x.id === id); const len = b.kind === 'clip' ? Math.min(b.end - b.start, 8) : 6; playStart = performance.now();
+  log(`Inline preview “${b.title}” (temporary playback, Listening Position untouched)`);
+  const step = n => { const k = (n - playStart) / 1000 / len; const p = $('prog' + id); if (p) p.style.transform = `scaleX(${Math.min(1, k)})`; if (k >= 1) { playingId = null; renderList(); return; } playRAF = requestAnimationFrame(step); };
+  playRAF = requestAnimationFrame(step);
+}
+function attachSwipe(row) {
+  let x0 = null, dx = 0, y0 = 0, horiz = false;
+  row.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; x0 = e.clientX; y0 = e.clientY; dx = 0; horiz = false; row.setPointerCapture(e.pointerId); row.classList.add('dragging'); });
+  row.addEventListener('pointermove', e => { if (x0 == null) return; dx = e.clientX - x0; if (Math.abs(dx) > 8) horiz = true; if (horiz) row.style.transform = `translateX(${clamp(dx, -150, 150)}px)`; });
+  row.addEventListener('pointerup', e => {
+    if (x0 == null) return; x0 = null; row.classList.remove('dragging'); row.style.transform = '';
+    const id = +row.dataset.id;
+    if (!horiz) { openExisting(id); return; }
+    if (dx > 90) moveProgress(id); else if (dx < -90) confirmDelete(id);
+  });
+  row.querySelector('[data-act="play"]').onclick = e => { e.stopPropagation(); togglePlay(+row.dataset.id); };
+  row.querySelector('[data-act="more"]').onclick = e => { e.stopPropagation(); openMenu(+row.dataset.id, e.target); };
+}
+function openMenu(id, btn) {
+  const m = $('menu'); const b = books.find(x => x.id === id); const sr = $('screen').getBoundingClientRect(), br = btn.getBoundingClientRect();
+  m.innerHTML = `<div data-a="edit">Edit <span>✎</span></div><div data-a="move">Move Progress Here <span>⤓</span></div>${b.kind === 'clip' ? '<div data-a="share">Share Audio <span>⬆</span></div>' : ''}<div data-a="del" class="danger">Delete <span>🗑</span></div>`;
+  m.style.top = Math.min(br.bottom - sr.top + 4, sr.height - 220) + 'px'; m.style.right = (sr.right - br.right) + 'px'; m.classList.add('on');
+  m.onclick = e => { const a = e.target.closest('div')?.dataset.a; m.classList.remove('on'); if (a === 'edit') openExisting(id); if (a === 'move') moveProgress(id); if (a === 'del') confirmDelete(id); if (a === 'share') { openExisting(id); setTimeout(() => startExport('audio'), 400); } };
+  setTimeout(() => document.addEventListener('click', () => m.classList.remove('on'), { once: true }), 0);
+}
+function moveProgress(id) {
+  const b = books.find(x => x.id === id); const prev = listenPos; listenPos = b.start; renderList();
+  log(`Move Progress Here → ${fmt(b.start)}`);
+  toast(`Moved to ${fmt(b.start)}`, 'Undo', () => { listenPos = prev; renderList(); log('Move Progress undone'); }, 15000);
+}
+function confirmDelete(id) {
+  const b = books.find(x => x.id === id);
+  showAlert('Delete bookmark?', `Delete “${esc(b.title)}” at ${fmt(b.start)}?`, [{ t: 'Cancel' }, { t: 'Delete', d: true, fn: () => { books = books.filter(x => x.id !== id); renderList(); log(`Deleted “${b.title}”`); if (detail.open && detail.id === id) closeDetail(); } }]);
+}
+
+/* ---------- alerts ---------- */
+function showAlert(title, msg, btns) {
+  const a = $('alert'); a.innerHTML = `<h4>${title}</h4><p>${msg}</p><div class="btns">${btns.map((b, i) => `<button data-i="${i}" class="${b.d ? 'destructive' : ''}">${b.t}</button>`).join('')}</div>`;
+  $('alertScrim').classList.add('on');
+  a.querySelectorAll('button').forEach(x => x.onclick = () => { $('alertScrim').classList.remove('on'); btns[+x.dataset.i].fn?.(); });
+}
+function showActionSheet(title, btns) {
+  const s = $('asScrim');
+  s.innerHTML = `<div class="asheet"><div class="t">${title}</div>${btns.filter(b => !b.cancel).map((b, i) => `<button data-i="${btns.indexOf(b)}" class="${b.d ? 'destructive' : ''}">${b.t}</button>`).join('')}</div><div class="asheet cancel"><button data-i="${btns.findIndex(b => b.cancel)}">${btns.find(b => b.cancel).t}</button></div>`;
+  s.classList.add('on'); s.querySelectorAll('button').forEach(x => x.onclick = () => { s.classList.remove('on'); btns[+x.dataset.i].fn?.(); });
+}
+
+/* ---------- detail state machine ---------- */
+const detail = { open: false, id: null, saved: null, draft: null, exporting: null, autoSavedOnce: false };
+const snap = d => JSON.stringify({ k: d.kind, t: d.title.trim(), s: Math.floor(d.start), e: d.kind === 'clip' ? Math.ceil(d.end) : null, n: d.note });
+function lifecycle() { if (detail.exporting) return 'exporting'; if (!detail.saved) return 'new'; return snap(detail.draft) === detail.saved ? 'clean' : 'dirty'; }
+let lastState = null;
+function renderDetail() {
+  const st = lifecycle(); const d = detail.draft; const el = $('detail');
+  if (st !== lastState) { log(`State → ${st}`); lastState = st; }
+  document.querySelectorAll('.sm .st').forEach(s => s.classList.toggle('on', detail.open && s.dataset.st === st));
+  const valid = d.title.trim().length > 0; const lock = st === 'exporting';
+  const heading = !detail.saved ? (d.kind === 'clip' ? 'New Clip' : 'New Bookmark') : (d.kind === 'clip' ? 'Clip' : 'Bookmark');
+  let L = '', R = '';
+  if (st === 'new') { L = `<button class="txt-btn l" onclick="cancelNew()">Cancel</button>`; R = `<button class="pill-btn r" ${valid ? '' : 'disabled'} onclick="save()">Save</button>`; }
+  if (st === 'clean') { L = `<span></span>`; R = `<button class="pill-btn ghost r" onclick="closeDetail()">Done</button>`; }
+  if (st === 'dirty') { L = `<button class="txt-btn warn l" onclick="revert()">Revert</button>`; R = `<button class="pill-btn r" ${valid ? '' : 'disabled'} onclick="save()">Save</button>`; }
+  if (st === 'exporting') { L = `<span></span>`; R = `<button class="pill-btn ghost r" disabled>Done</button>`; }
+  $('dHead').innerHTML = `${L}<h3>${heading}</h3>${R}`;
+  $('stateChip').className = 'state-chip ' + (st === 'dirty' ? 'dirty' : st === 'clean' ? 'saved' : '');
+  $('stateChip').textContent = { new: 'Not saved yet', clean: '✓ Saved', dirty: '● Unsaved changes', exporting: 'Saving & exporting…' }[st];
+  el.classList.toggle('clip', d.kind === 'clip');
+  $('kPoint').classList.toggle('on', d.kind === 'point'); $('kClip').classList.toggle('on', d.kind === 'clip');
+  $('dTitle').classList.toggle('err', !valid);
+  $('dRo').innerHTML = d.kind === 'clip' ? `<span>In <b>${fmt(Math.floor(d.start))}</b></span><span>Length <b>${fmtLen(Math.ceil(d.end) - Math.floor(d.start))}</b></span><span>Out <b>${fmt(Math.ceil(d.end))}</b></span>` : `<span>Position <b>${fmt(d.start)}</b> · ${chapter(d.start)}</span>`;
+  ['eAudio', 'eText'].forEach(id => { const b = $(id); const kind = id === 'eAudio' ? 'audio' : 'text'; b.disabled = lock || !valid; b.innerHTML = detail.exporting === kind ? `<span class="spin"></span> ${kind === 'audio' ? 'Preparing .m4a' : 'Preparing .md'}` : kind === 'audio' ? '⬆ Share Audio' : '❝ Share Text'; });
+  $('expNote').textContent = !valid ? 'Add a title to share. Export saves the bookmark first.' : st === 'new' ? 'Sharing saves this clip to your bookmarks first.' : st === 'dirty' ? 'Sharing saves your changes first.' : 'Shares the saved clip.';
+  $('dActs').innerHTML = detail.saved ? `<button onclick="playFrom()">▶ Play from Bookmark <span style="color:var(--muted);font-size:12px">— moves your listening position</span></button><button class="danger" onclick="confirmDelete(${detail.id})">🗑 Delete Bookmark</button>` : '';
+  renderTape();
+}
+function openExisting(id) {
+  const b = books.find(x => x.id === id); detail.id = id; detail.draft = { ...b, end: b.end ?? b.start + 15 }; detail.saved = snap(detail.draft); detail.exporting = null; detail.autoSavedOnce = false;
+  showDetail(); log(`Open Detail for “${b.title}”`);
+}
+function openNew() {
+  const p = Math.max(0, listenPos - 3); detail.id = null; detail.draft = { kind: 'point', title: `${chapter(p)} · ${fmt(p % (DUR / 21))}`, start: p, end: p + 15, note: '' }; detail.saved = null; detail.exporting = null; detail.autoSavedOnce = false;
+  showDetail(); log('Open Add Bookmark (point, −3s lookback)');
+}
+function showDetail() {
+  detail.open = true; lastState = null; $('dTitle').value = detail.draft.title; $('dNote').value = detail.draft.note;
+  $('detail').classList.add('on'); $('scrim').classList.add('on'); renderDetail();
+}
+function closeDetail() { detail.open = false; $('detail').classList.remove('on'); $('scrim').classList.remove('on'); document.querySelectorAll('.sm .st').forEach(s => s.classList.remove('on')); renderList(); log('Sheet closed · listening position restored'); }
+function cancelNew() { closeDetail(); log('Draft discarded'); }
+function revert() { const b = books.find(x => x.id === detail.id); detail.draft = { ...b, end: b.end ?? b.start + 15 }; $('dTitle').value = b.title; $('dNote').value = b.note; renderDetail(); log('Reverted to saved'); }
+function setKind(k) { if (detail.exporting) return; const d = detail.draft; if (k === d.kind) return; if (k === 'clip') { d.end = Math.max(d.start + 5, Math.min(DUR, d.start + 15)); } d.kind = k; renderDetail(); }
+$('dTitle').addEventListener('input', e => { detail.draft.title = e.target.value; renderDetail(); });
+$('dNote').addEventListener('input', e => { detail.draft.note = e.target.value; renderDetail(); });
+
+function collision() { const d = detail.draft; return books.find(b => b.id !== detail.id && b.start === Math.floor(d.start)); }
+function withCollisionCheck(then) {
+  const c = collision();
+  if (!c) return then();
+  showAlert('A bookmark already starts here', `“${esc(c.title)}” starts at the same second. Replace it?`, [{ t: 'Cancel', fn: () => log('Collision: cancelled') }, { t: 'Replace', d: true, fn: () => { books = books.filter(b => b.id !== c.id); log(`Collision: replaced “${c.title}”`); then(); } }]);
+}
+function commit() {
+  const d = detail.draft; const rec = { kind: d.kind, title: d.title.trim(), start: Math.floor(d.start), end: d.kind === 'clip' ? Math.ceil(d.end) : undefined, note: d.note };
+  const wasNew = !detail.saved;
+  if (wasNew) { detail.id = nextId++; books.push({ id: detail.id, ...rec }); } else Object.assign(books.find(b => b.id === detail.id), rec);
+  if (rec.kind === 'point') delete books.find(b => b.id === detail.id).end;
+  detail.draft = { ...rec, end: rec.end ?? rec.start + 15 }; detail.saved = snap(detail.draft); renderList();
+  return wasNew;
+}
+function save() { if (!detail.draft.title.trim()) return; withCollisionCheck(() => { const wasNew = commit(); log(wasNew ? 'Saved new bookmark' : 'Saved changes'); closeDetail(); }); }
+
+function startExport(kind) {
+  if (!detail.draft.title.trim()) { $('dTitle').focus(); log('Export blocked: title required'); return; }
+  const st = lifecycle();
+  const go = () => {
+    let wasNew = false;
+    if (st === 'new' || st === 'dirty') { wasNew = commit(); log(wasNew ? 'Export → auto-saved NEW bookmark (now a record; sheet stays open)' : 'Export → auto-saved pending edits'); }
+    detail.exporting = kind; renderDetail();
+    if (wasNew && !detail.autoSavedOnce) { detail.autoSavedOnce = true; const id = detail.id; toast('Saved to Bookmarks so it can be shared', 'Undo', () => { books = books.filter(b => b.id !== id); detail.saved = null; detail.id = null; renderList(); renderDetail(); log('Undo auto-save → back to unsaved draft'); }, 6000); }
+    setTimeout(() => { detail.exporting = null; renderDetail(); openShare(kind); }, 1300);
+  };
+  if (st === 'clean') go(); else withCollisionCheck(go);
+}
+function openShare(kind) { const d = detail.draft; $('shIc').textContent = kind === 'audio' ? '🎧' : '📄'; $('shName').textContent = `${d.title.slice(0, 28)}${d.title.length > 28 ? '…' : ''}.${kind === 'audio' ? 'm4a' : 'md'}`; $('shSub').textContent = kind === 'audio' ? `Audio · ${fmtLen(Math.ceil(d.end) - Math.floor(d.start))}` : 'Markdown transcript'; $('share').classList.add('on'); log(`Share sheet (${kind})`); }
+function closeShare() { $('share').classList.remove('on'); log('Share sheet dismissed → back in the open Bookmark Sheet'); }
+function playFrom() { listenPos = Math.floor(detail.draft.start); log(`Play from Bookmark → listening position ${fmt(listenPos)} (explicit relocation; no restore)`); closeDetail(); }
+
+/* ---------- dismiss guard ---------- */
+function attemptDismiss() {
+  const st = lifecycle();
+  if (st === 'exporting') { log('Dismiss blocked while exporting'); return; }
+  if (st === 'clean') { closeDetail(); return; }
+  const isNew = st === 'new';
+  showActionSheet(isNew ? 'This bookmark hasn’t been saved.' : 'You have unsaved changes.', [
+    { t: isNew ? 'Save Bookmark' : 'Save Changes', fn: () => save() },
+    { t: isNew ? 'Discard Bookmark' : 'Discard Changes', d: true, fn: () => { log('Discarded via dismiss guard'); closeDetail(); } },
+    { t: 'Keep Editing', cancel: true, fn: () => { log('Keep editing'); $('detail').style.transform = ''; } },
+  ]);
+}
+const grab = $('dGrab'); let gy = null;
+grab.addEventListener('pointerdown', e => { gy = e.clientY; grab.setPointerCapture(e.pointerId); $('detail').classList.add('dragging'); });
+grab.addEventListener('pointermove', e => { if (gy == null) return; const dy = Math.max(0, e.clientY - gy); const st = lifecycle(); $('detail').style.transform = `translateY(${st === 'clean' ? dy : dy * .35}px)`; });
+grab.addEventListener('pointerup', e => { if (gy == null) return; const dy = e.clientY - gy; gy = null; $('detail').classList.remove('dragging'); $('detail').style.transform = ''; if (dy > 70) attemptDismiss(); });
+
+/* ---------- mini tape ---------- */
+const mt = $('mtape'); let mwin = { s: 0, span: 120 }, mdrag = null;
+function renderTape() {
+  const d = detail.draft; const W = mt.clientWidth || 340;
+  const center = d.kind === 'clip' ? (d.start + d.end) / 2 : d.start; const span = d.kind === 'clip' ? Math.max(60, (d.end - d.start) * 1.8) : 60;
+  if (!mdrag) mwin = { s: clamp(center - span / 2, 0, DUR - span), span };
+  const x = t => (t - mwin.s) / mwin.span * W; let h = '';
+  const step = mwin.span > 600 ? 120 : mwin.span > 120 ? 30 : 5;
+  for (let t = Math.ceil(mwin.s / step) * step; t < mwin.s + mwin.span; t += step) h += `<div class="tk" style="left:${x(t)}px"></div>`;
+  books.forEach(b => { if (b.id !== detail.id && b.start > mwin.s && b.start < mwin.s + mwin.span) h += `<div class="tk" style="left:${x(b.start)}px;width:2px;background:var(--gold)" title="${esc(b.title)}"></div>`; });
+  if (d.kind === 'clip') h += `<div class="rg" style="left:${x(d.start)}px;width:${x(d.end) - x(d.start)}px"></div><div class="h" data-h="in" style="left:${x(d.start)}px"></div><div class="h o" data-h="out" style="left:${x(d.end)}px"></div>`;
+  else h += `<div class="h p" data-h="pin" style="left:${x(d.start)}px"></div>`;
+  mt.innerHTML = h;
+}
+mt.addEventListener('pointerdown', e => { const h = e.target.closest('.h'); if (!h || detail.exporting) return; mt.setPointerCapture(e.pointerId); mdrag = { k: h.dataset.h, x: e.clientX }; });
+mt.addEventListener('pointermove', e => {
+  if (!mdrag) return; const d = detail.draft; const dt = (e.clientX - mdrag.x) * mwin.span / mt.clientWidth; mdrag.x = e.clientX;
+  if (mdrag.k === 'out') d.end = clamp(d.end + dt, d.start + 5, d.start + 3600); else { d.start = clamp(d.start + dt, 0, d.kind === 'clip' ? d.end - 5 : DUR); }
+  renderDetail();
+});
+mt.addEventListener('pointerup', () => { if (!mdrag) return; const d = detail.draft; if (mdrag.k === 'out') d.end = Math.ceil(d.end); else d.start = Math.floor(d.start); mdrag = null; renderDetail(); const c = collision(); if (c) log(`Note: start now matches “${c.title}” at ${fmt(c.start)}`); });
+
+resetData(); log('Ready — tap a row, swipe a row, or press +');
+</script>
+</body>
+</html>

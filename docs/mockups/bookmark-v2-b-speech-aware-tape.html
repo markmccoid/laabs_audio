@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Bookmark v2 · B — Speech-Aware Tape</title>
+<style>
+  :root[data-theme="light"] {
+    --page: #e4e0d6; --bg: #f5f0e6; --surface: #ffffff; --text: #122017; --muted: #5a695f;
+    --border: #d5ded8; --accent: #1f6f43; --accent-fg: #ffffff; --gold: #b8901f; --out: #b86e05; --warn: #b4321f;
+    --tape: #f3f1ea; --tape-line: rgba(18,32,23,.08); --speech: rgba(31,111,67,.18); --speech-in: rgba(31,111,67,.42);
+    --range: rgba(31,111,67,.11); --chip: #eef2ee; --shadow: 0 20px 50px rgba(0,0,0,.18); --track: #5b6bd6;
+  }
+  :root[data-theme="dark"] {
+    --page: #050806; --bg: #0f1713; --surface: #16211b; --text: #e9f3ec; --muted: #9bb0a2;
+    --border: #2a3a31; --accent: #3ea56d; --accent-fg: #000000; --gold: #d4af37; --out: #f0a83a; --warn: #ff7a66;
+    --tape: #0b120e; --tape-line: rgba(233,243,236,.07); --speech: rgba(62,165,109,.25); --speech-in: rgba(62,165,109,.55);
+    --range: rgba(62,165,109,.14); --chip: #1d2a23; --shadow: 0 20px 50px rgba(0,0,0,.6); --track: #8f9cff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; background: var(--page); color: var(--text); -webkit-font-smoothing: antialiased; padding: 24px; }
+  .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .layout { display: grid; grid-template-columns: 395px minmax(0, 560px); gap: 28px; justify-content: center; align-items: start; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; justify-items: center; } }
+  .phone { width: 395px; height: 820px; border-radius: 54px; padding: 10px; background: linear-gradient(145deg,#2a2b2e,#0d0d10); box-shadow: var(--shadow), inset 0 0 0 1.5px rgba(255,255,255,.12); }
+  .screen { position: relative; width: 100%; height: 100%; border-radius: 45px; overflow: hidden; background: #1c2a22; user-select: none; -webkit-user-select: none; }
+  .island { position: absolute; top: 11px; left: 50%; transform: translateX(-50%); width: 118px; height: 34px; border-radius: 20px; background: #000; z-index: 50; }
+  .peek { height: 58px; color: rgba(255,255,255,.75); font-size: 13px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px; }
+  .sheet { position: absolute; top: 58px; left: 0; right: 0; bottom: 0; background: var(--surface); border-radius: 26px 26px 0 0; display: flex; flex-direction: column; }
+  .grabber { width: 38px; height: 5px; border-radius: 3px; background: var(--border); margin: 8px auto 4px; flex: none; }
+  .body { flex: 1; overflow-y: auto; padding: 2px 16px 28px; display: flex; flex-direction: column; gap: 11px; }
+  .body::-webkit-scrollbar { display: none; }
+  .head { display: flex; align-items: center; justify-content: space-between; }
+  .head h3 { font-size: 15px; }
+  .txt-btn { background: none; border: none; color: var(--accent); font-size: 15px; cursor: pointer; }
+  .pill-btn { background: var(--accent); color: var(--accent-fg); border: none; font-weight: 700; font-size: 14px; border-radius: 999px; padding: 7px 16px; cursor: pointer; }
+  .title-wrap { position: relative; }
+  .title-in { width: 100%; font-size: 17px; font-weight: 700; color: var(--text); background: var(--chip); border: 1px solid transparent; border-radius: 12px; padding: 10px 48px 10px 12px; outline: none; transition: opacity .2s; }
+  .title-in:focus { border-color: var(--accent); background: var(--surface); }
+  .title-in.fade { opacity: .2; }
+  .auto-badge { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 11px; font-weight: 700; color: var(--gold); background: color-mix(in srgb, var(--gold) 16%, transparent); border-radius: 6px; padding: 2px 6px; pointer-events: none; }
+  .title-src { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+  .caps { display: flex; flex-wrap: wrap; gap: 5px; }
+  .cap { font-size: 11px; font-weight: 600; padding: 3px 7px; border-radius: 7px; background: var(--chip); color: var(--muted); }
+  .cap.ok { color: var(--accent); } .cap.no { color: var(--warn); text-decoration: line-through; opacity: .8; } .cap.later { border: 1px dashed var(--border); background: none; }
+
+  .readout { display: grid; grid-template-columns: 1fr auto 1fr; background: var(--chip); border-radius: 14px; padding: 8px 12px; }
+  .ro-col { display: flex; flex-direction: column; } .ro-col.c { align-items: center; } .ro-col.r { align-items: flex-end; }
+  .ro-lbl { font-size: 10px; font-weight: 700; letter-spacing: .07em; color: var(--muted); text-transform: uppercase; }
+  .ro-val { font-size: 17px; font-weight: 700; } .ro-val.in { color: var(--accent); } .ro-val.out { color: var(--out); }
+  .ro-sub { font-size: 10px; color: var(--muted); min-height: 13px; }
+
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .snap-main { border: 1.5px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 5px 9px; font-size: 12px; font-weight: 700; cursor: pointer; }
+  .snap-main.on { border-color: var(--gold); color: var(--gold); background: color-mix(in srgb, var(--gold) 12%, transparent); }
+  .snap-t { border: 1px solid var(--border); background: none; color: var(--muted); border-radius: 7px; padding: 3px 7px; font-size: 11px; font-weight: 600; cursor: pointer; }
+  .snap-t.on { color: var(--text); background: var(--chip); }
+  .snap-t:disabled { opacity: .35; cursor: default; text-decoration: line-through; }
+  .zoom { margin-left: auto; display: flex; gap: 2px; background: var(--chip); border-radius: 8px; padding: 2px; }
+  .zoom button { border: none; background: none; color: var(--muted); font-size: 11px; font-weight: 700; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+  .zoom button.on { background: var(--surface); color: var(--text); }
+
+  .tape-wrap { position: relative; }
+  .ruler { position: relative; height: 15px; font-size: 10px; color: var(--muted); }
+  .ruler span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .tape { position: relative; height: 96px; border-radius: 12px; background: var(--tape); overflow: hidden; touch-action: none; cursor: grab; border: 1px solid var(--border); }
+  .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--tape-line); }
+  .tick.major { background: color-mix(in srgb, var(--text) 15%, transparent); }
+  .speech { position: absolute; top: 34%; height: 32%; border-radius: 4px; background: var(--speech); }
+  .speech.in { background: var(--speech-in); }
+  .wbar { position: absolute; bottom: 50%; width: 2px; border-radius: 1px; background: var(--speech-in); transform: translateY(50%); }
+  .nocov { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in srgb, var(--muted) 14%, transparent) 6px 8px); }
+  .bnd { position: absolute; top: 0; bottom: 0; width: 2px; }
+  .bnd.ch { background: var(--gold); }
+  .bnd.tr { width: 0; border-left: 2px dashed var(--track); }
+  .bnd span { position: absolute; top: 3px; left: 5px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+  .bnd.ch span { color: var(--gold); } .bnd.tr span { color: var(--track); top: auto; bottom: 3px; }
+  .range { position: absolute; top: 0; bottom: 0; background: var(--range); }
+  .handle { position: absolute; top: 0; bottom: 0; width: 44px; margin-left: -22px; cursor: ew-resize; touch-action: none; z-index: 3; }
+  .handle .line { position: absolute; left: 21px; top: 0; bottom: 0; width: 3px; border-radius: 2px; }
+  .handle .tab { position: absolute; top: 50%; transform: translateY(-50%); width: 16px; height: 34px; font-weight: 800; font-size: 14px; display: flex; align-items: center; justify-content: center; color: #fff; }
+  .handle.in .line, .handle.in .tab { background: var(--accent); } .handle.in .tab { left: 22px; border-radius: 0 6px 6px 0; color: var(--accent-fg); }
+  .handle.out .line, .handle.out .tab { background: var(--out); } .handle.out .tab { left: 7px; border-radius: 6px 0 0 6px; }
+  .handle.snapped .line { box-shadow: 0 0 0 4px color-mix(in srgb, var(--gold) 45%, transparent); }
+  .ghost { position: absolute; top: 0; bottom: 0; width: 1px; border-left: 1px dotted var(--muted); z-index: 2; }
+  .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); z-index: 2; pointer-events: none; }
+  .bubble { position: absolute; transform: translateX(-50%); background: var(--text); color: var(--surface); padding: 4px 8px; border-radius: 8px; font-size: 11px; font-weight: 700; white-space: nowrap; pointer-events: none; z-index: 5; display: none; text-align: center; line-height: 1.35; }
+  .bubble.on { display: block; }
+  .bubble small { font-weight: 500; opacity: .75; }
+
+  .lane { position: relative; height: 42px; overflow: hidden; border-radius: 10px; background: var(--chip); cursor: pointer; }
+  .sent { position: absolute; top: 5px; bottom: 5px; border-radius: 7px; padding: 3px 5px; font-size: 10.5px; line-height: 1.25; overflow: hidden; color: var(--muted); border: 1px solid transparent; }
+  .sent:hover { border-color: var(--border); background: var(--surface); }
+  .sent.in { color: var(--text); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+  .sent.anchor { border-color: var(--accent); }
+  .lane-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
+  .hint { font-size: 11px; color: var(--muted); }
+  .snap-msg { font-size: 11px; font-weight: 700; color: var(--gold); min-height: 14px; text-align: center; }
+
+  .banner { border-radius: 12px; padding: 10px 12px; font-size: 12.5px; line-height: 1.4; background: color-mix(in srgb, var(--gold) 12%, var(--surface)); border: 1px solid color-mix(in srgb, var(--gold) 40%, transparent); }
+  .banner button { margin-top: 7px; border: none; background: var(--accent); color: var(--accent-fg); border-radius: 9px; padding: 6px 11px; font-weight: 700; font-size: 12px; cursor: pointer; }
+  .transport { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+  .mark { border: 1.5px solid var(--border); background: var(--surface); color: var(--text); border-radius: 14px; padding: 10px 0; font-weight: 700; font-size: 13px; cursor: pointer; }
+  .mark.in { color: var(--accent); } .mark.out { color: var(--out); }
+  .tp-play { width: 52px; height: 52px; border-radius: 50%; border: none; background: var(--accent); color: var(--accent-fg); font-size: 20px; cursor: pointer; }
+
+  .quote { font-family: Georgia, serif; font-size: 13.5px; line-height: 1.5; background: var(--chip); border-radius: 12px; padding: 10px 12px; max-height: 108px; overflow-y: auto; color: var(--text); }
+  .quote .cut { color: var(--muted); }
+  .sec-lbl { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px; }
+  .exp { display: flex; flex-direction: column; gap: 8px; }
+  .exp-row { display: flex; gap: 10px; align-items: flex-start; }
+  .exp-btn { flex: none; width: 128px; border: 1px solid var(--border); background: var(--chip); color: var(--text); border-radius: 12px; padding: 10px; font-weight: 700; font-size: 13px; cursor: pointer; text-align: left; }
+  .exp-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .exp-why { font-size: 11.5px; color: var(--muted); line-height: 1.35; padding-top: 2px; }
+  .exp-why.bad { color: var(--warn); }
+  .fix { display: inline-block; margin: 5px 5px 0 0; border: 1px solid var(--track); color: var(--track); background: none; border-radius: 8px; padding: 3px 7px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  .toast { position: absolute; left: 14px; right: 14px; bottom: 26px; background: var(--text); color: var(--surface); padding: 11px 14px; border-radius: 14px; font-size: 13px; z-index: 40; transform: translateY(160%); transition: transform .3s; }
+  .toast.on { transform: none; }
+
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 22px 24px; display: flex; flex-direction: column; gap: 16px; }
+  .panel h1 { font-size: 21px; } .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 7px; }
+  .panel p, .panel li { font-size: 14px; line-height: 1.5; }
+  .panel ol { padding-left: 20px; display: flex; flex-direction: column; gap: 5px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: var(--chip); color: var(--accent); margin-right: 4px; }
+  .scen { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .scen button { text-align: left; border: 1.5px solid var(--border); background: var(--bg); color: var(--text); border-radius: 12px; padding: 9px 11px; font-size: 13px; cursor: pointer; line-height: 1.3; }
+  .scen button small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 2px; }
+  .scen button.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--surface)); }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ctrls button { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 10px; padding: 7px 11px; font-size: 13px; cursor: pointer; }
+  .ctrls button.on { border-color: var(--accent); color: var(--accent); }
+  .seam { font-size: 12px; background: var(--chip); border-radius: 12px; padding: 10px 12px; white-space: pre; overflow-x: auto; }
+</style>
+</head>
+<body>
+<div class="layout">
+  <div class="phone"><div class="screen">
+    <div class="island"></div>
+    <div class="peek">The Cartographer’s Daughter · paused</div>
+    <div class="sheet">
+      <div class="grabber"></div>
+      <div class="body">
+        <div class="head">
+          <button class="txt-btn">Cancel</button><h3>New Clip</h3><button class="pill-btn">Save</button>
+        </div>
+        <div>
+          <div class="title-wrap"><input class="title-in" id="titleIn" spellcheck="false" /><span class="auto-badge" id="autoBadge">✦ auto</span></div>
+          <div class="title-src" id="titleSrc"></div>
+        </div>
+        <div class="caps" id="caps"></div>
+        <div class="readout">
+          <div class="ro-col"><span class="ro-lbl">In</span><span class="ro-val in mono" id="roIn"></span><span class="ro-sub mono" id="roInSub"></span></div>
+          <div class="ro-col c"><span class="ro-lbl">Length</span><span class="ro-val mono" id="roLen"></span><span class="ro-sub" id="roLenSub"></span></div>
+          <div class="ro-col r"><span class="ro-lbl">Out</span><span class="ro-val out mono" id="roOut"></span><span class="ro-sub mono" id="roOutSub"></span></div>
+        </div>
+        <div class="row">
+          <button class="snap-main on" id="snapMain" onclick="snapOn=!snapOn;render()">⌁ Snap</button>
+          <button class="snap-t on" data-t="sent">Sentences</button>
+          <button class="snap-t on" data-t="ch">Chapters</button>
+          <button class="snap-t on" data-t="tr">Tracks</button>
+          <div class="zoom" id="zoom"></div>
+        </div>
+        <div class="tape-wrap">
+          <div class="ruler mono" id="ruler"></div>
+          <div class="tape" id="tape"></div>
+          <div class="bubble mono" id="bubble"></div>
+        </div>
+        <div class="lane" id="lane"></div>
+        <div class="snap-msg" id="snapMsg"></div>
+        <div id="previewArea"></div>
+        <div>
+          <div class="sec-lbl">What Share Text will export</div>
+          <div class="quote" id="quote"></div>
+        </div>
+        <div>
+          <div class="sec-lbl">Share clip</div>
+          <div class="exp" id="exp"></div>
+        </div>
+      </div>
+    </div>
+    <div class="toast" id="toast"></div>
+  </div></div>
+
+  <div class="panel">
+    <div>
+      <span class="tag">Prototype B</span><span class="tag">Review §1.2 §1.3 §2.4 §2.7 §3.7</span>
+      <h1 style="margin-top:8px">Speech-Aware Tape</h1>
+      <p style="color:var(--muted);margin-top:6px">The tape shows only the data that actually exists for this item, offers snap targets beyond transcripts, and explains each unavailable action where it appears, before the user taps it.</p>
+    </div>
+    <div>
+      <h2>Scenario (what <span class="mono">TimelineSource</span> + capabilities return)</h2>
+      <div class="scen" id="scen">
+        <button data-s="full" class="on">Downloaded · transcript<small>Sentences, chapters and tracks to snap to; both exports</small></button>
+        <button data-s="notrans">Downloaded · no transcript<small>Ruler; snaps to chapters and tracks; no Share Text</small></button>
+        <button data-s="stream">Streamed<small>Ruler; snaps to chapters only; no Share Audio</small></button>
+        <button data-s="inactive">Not Active Playback<small>Detail opened from another book’s list · no preview</small></button>
+      </div>
+    </div>
+    <div class="ctrls">
+      <button onclick="toggleTheme()">◐ Light / Dark</button>
+      <button id="wfBtn" onclick="waveform=!waveform;this.classList.toggle('on',waveform);render()">〰 Preview Phase 2 waveform</button>
+    </div>
+    <div>
+      <h2>Try this</h2>
+      <ol>
+        <li>Drag <b>[</b> slowly across sentence starts; it <b>snaps</b> with a gold glow. The bubble shows the raw time and the <b>saved whole second</b>: start rounds <b>down</b>, end rounds <b>up</b>, so speech is never cut.</li>
+        <li>Snap targets are padded: IN = sentence start − 0.25s, OUT = sentence end + 0.3s. That covers ASR timing drift.</li>
+        <li><b>Tap a sentence</b> in the lane to make it the clip. Tap a second sentence to <b>extend</b> the clip to include it.</li>
+        <li>Drag <b>]</b> past the dashed <b>Track 03 | 04</b> line. Share Audio explains why it’s now unavailable and offers <b>one-tap fixes</b>.</li>
+        <li>Watch the title: it uses the <b>sentence containing the start</b> and updates only on release, with a short fade.</li>
+        <li>Switch scenarios. Without a transcript, chapter and track snaps still work. When the item isn’t Active Playback, the transport is replaced by an explicit “Play from here”.</li>
+      </ol>
+    </div>
+    <div>
+      <h2>Seam output for the current window</h2>
+      <div class="seam mono" id="seam"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
+function fmt(t, frac) { const neg = t < 0; t = Math.abs(t); const whole = Math.floor(t); const h = Math.floor(whole / 3600), m = Math.floor(whole % 3600 / 60), s = whole % 60; let r = h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`; if (frac) r += '.' + String(Math.floor((t - whole) * 100)).padStart(2, '0'); return (neg ? '-' : '') + r; }
+function fmtLen(s) { s = Math.round(s); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s` : `${Math.floor(s / 3600)}h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}m`; }
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('on'), 3000); }
+function toggleTheme() { const r = document.documentElement; r.dataset.theme = r.dataset.theme === 'light' ? 'dark' : 'light'; }
+function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+/* ---------- data: original prose ---------- */
+const TEXT = [
+  "Chapter Seven. The Salt Road.",
+  "By morning the fog had lifted from the harbor.",
+  "Ines unrolled the chart across the galley table and weighted the corners with tin cups.",
+  "Her father had drawn the coastline twice, once in ink and once in pencil.",
+  "The pencil line wandered inland where the ink line did not.",
+  "She traced it with one finger until it stopped at a river with no name.",
+  "Nobody draws a river they haven't seen, the captain said.",
+  "Then he saw it, she answered.",
+  "Or he wanted someone to think he did.",
+  "The captain poured the last of the coffee and did not argue.",
+  "Outside, the gulls were already fighting over the morning catch.",
+  "Ines folded the chart along its old creases.",
+  "Every crease was a decision someone had made about what mattered.",
+  "We follow the pencil, she said.",
+  "The captain laughed, but he set the course anyway.",
+  "By noon the coast had turned from cliffs to long white dunes.",
+  "The wind came steady out of the west and smelled of rain that never arrived.",
+  "She kept the chart open in her lap the whole afternoon.",
+  "Sometimes the pencil line agreed with the land, and sometimes it argued.",
+  "Near dusk they found the mouth of the river exactly where it should not have been.",
+  "The water was brown and slow and wider than any river on the official maps.",
+  "Ines did not say anything for a long time.",
+  "Then she took out her own pencil and began to draw.",
+];
+const PRE = [
+  "The lamp burned low while the others slept.",
+  "She counted the soundings again and got the same answer.",
+  "Whatever her father had seen, he had seen it from the water.",
+  "In the morning she would ask the captain to sail south.",
+];
+const DUR = 42120, CH_START = 11040, TRACK_B = 11128.4;
+const CHAPTERS = [{ t: 9020, n: 'Chapter 6' }, { t: CH_START, n: 'Chapter 7' }, { t: 13110, n: 'Chapter 8' }];
+const TRACKS = [{ t: 7200, n: 'Track 02 | 03' }, { t: TRACK_B, n: 'Track 03 | 04' }, { t: 14400, n: 'Track 04 | 05' }];
+const COVER = [10900, 11400];
+const SENTS = (() => {
+  const r = mulberry(7); const out = [];
+  let t = CH_START - 0.4; const pre = [];
+  for (let i = PRE.length - 1, k = 0; t > COVER[0]; i = (i - 1 + PRE.length) % PRE.length, k++) { const txt = PRE[i]; const d = txt.split(' ').length / 2.7 + .3; const gap = .35 + r() * .8; const s = t - gap - d; pre.unshift({ s, e: s + d, txt }); t = s; }
+  out.push(...pre.filter(x => x.s >= COVER[0]));
+  t = CH_START + 0.6; let i = 0;
+  while (t < COVER[1]) { const txt = i < TEXT.length ? TEXT[i] : TEXT[1 + (i % (TEXT.length - 1))]; const d = txt.split(' ').length / 2.7 + .3; if (t + d > COVER[1]) break; out.push({ s: t, e: t + d, txt }); t += d + .35 + r() * (i === 0 ? 1.6 : .9); i++; }
+  return out;
+})();
+
+/* ---------- state ---------- */
+let scenario = 'full', waveform = false, snapOn = true;
+const snapTypes = { sent: true, ch: true, tr: true };
+let inT = 11050.3, outT = 11075.9, win = { start: 11040 - 8, span: 60 };
+let titleAuto = true, anchorSent = null, drag = null, preview = { pos: null, state: 'idle', end: null };
+(() => { const a = SENTS.find(s => s.txt.startsWith('Her father')); const b = SENTS.find(s => s.txt.startsWith('Nobody')); inT = a.s - .25; outT = b.e + .3; })();
+
+function caps() {
+  const S = scenario;
+  return {
+    transcript: S === 'full' || S === 'inactive',
+    downloaded: S === 'full' || S === 'notrans' || S === 'inactive',
+    preview: S !== 'inactive',
+    visual: (S === 'full' || S === 'inactive') ? (waveform ? 'waveform' : 'transcript') : (waveform && S === 'notrans' ? 'waveform' : 'ruler'),
+  };
+}
+function snapTargets(edge) {
+  const c = caps(); const out = [];
+  if (snapTypes.sent && c.transcript) SENTS.forEach(s => out.push({ t: edge === 'in' ? s.s - .25 : s.e + .3, k: edge === 'in' ? 'sentence start' : 'sentence end' }));
+  if (snapTypes.ch) CHAPTERS.forEach(x => out.push({ t: x.t, k: x.n + ' boundary' }));
+  if (snapTypes.tr && c.downloaded) TRACKS.forEach(x => out.push({ t: x.t, k: x.n.replace(' | ', '→') + ' boundary' }));
+  return out;
+}
+const radius = () => clamp(win.span * .025, .5, 4);
+const qIn = () => Math.floor(inT), qOut = () => Math.ceil(outT);
+
+/* ---------- render ---------- */
+const tape = $('tape'), lane = $('lane');
+const tx = t => (t - win.start) / win.span * tape.clientWidth;
+function render() {
+  const c = caps(); const W = tape.clientWidth; let h = '', ruler = '';
+  const steps = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
+  const major = steps.find(s => win.span / s <= 6), minor = steps.slice().reverse().find(s => s < major && win.span / s <= 40);
+  if (minor) for (let t = Math.ceil(win.start / minor) * minor; t <= win.start + win.span; t += minor) h += `<div class="tick" style="left:${tx(t)}px"></div>`;
+  for (let t = Math.ceil(win.start / major) * major; t <= win.start + win.span; t += major) { h += `<div class="tick major" style="left:${tx(t)}px"></div>`; const x = tx(t); if (x > 16 && x < W - 16) ruler += `<span style="left:${x}px">${fmt(t)}</span>`; }
+  if (c.visual === 'transcript') {
+    SENTS.forEach(s => { if (s.e < win.start || s.s > win.start + win.span) return; const inside = s.s >= inT - .01 && s.e <= outT + .01; h += `<div class="speech ${inside ? 'in' : ''}" style="left:${tx(s.s)}px;width:${Math.max(1, tx(s.e) - tx(s.s))}px"></div>`; });
+    if (COVER[0] > win.start) h += `<div class="nocov" style="left:0;width:${Math.max(0, tx(COVER[0]))}px"></div>`;
+    if (COVER[1] < win.start + win.span) h += `<div class="nocov" style="left:${tx(COVER[1])}px;right:0"></div>`;
+  } else if (c.visual === 'waveform') {
+    const n = Math.floor(W / 3.2); const r = mulberry(Math.floor(win.start));
+    for (let i = 0; i < n; i++) { const t = win.start + i / n * win.span; const sp = (caps().transcript && SENTS.find(s => t >= s.s && t <= s.e)) || (!caps().transcript && (Math.sin(t * 1.7) + Math.sin(t * .63)) > -.4); const a = sp ? .25 + r() * .7 : .04 + r() * .06; h += `<div class="wbar" style="left:${i * 3.2}px;height:${a * 78}%"></div>`; }
+  }
+  CHAPTERS.forEach(x => { if (x.t > win.start && x.t < win.start + win.span) h += `<div class="bnd ch" style="left:${tx(x.t)}px"><span>${x.n}</span></div>`; });
+  if (c.downloaded) TRACKS.forEach(x => { if (x.t > win.start && x.t < win.start + win.span) h += `<div class="bnd tr" style="left:${tx(x.t)}px"><span>${x.n}</span></div>`; });
+  h += `<div class="range" style="left:${tx(inT)}px;width:${tx(outT) - tx(inT)}px"></div>`;
+  if (drag && drag.kind !== 'pan') { const raw = drag.raw; h += `<div class="ghost" style="left:${tx(raw)}px" title="finger position"></div>`; }
+  h += `<div class="handle in ${drag?.kind === 'in' && drag.snap ? 'snapped' : ''}" data-h="in" style="left:${tx(inT)}px"><div class="line"></div><div class="tab">[</div></div>`;
+  h += `<div class="handle out ${drag?.kind === 'out' && drag.snap ? 'snapped' : ''}" data-h="out" style="left:${tx(outT)}px"><div class="line"></div><div class="tab">]</div></div>`;
+  if (preview.pos != null) h += `<div class="playhead" style="left:${tx(preview.pos)}px"></div>`;
+  tape.innerHTML = h; $('ruler').innerHTML = ruler;
+
+  // lane
+  let l = '';
+  if (c.transcript) {
+    SENTS.forEach((s, i) => { if (s.e < win.start || s.s > win.start + win.span) return; const a = Math.max(0, tx(s.s)), b = Math.min(W, tx(s.e)); if (b - a < 6) return; const inside = s.s >= inT - .01 && s.e <= outT + .01; l += `<div class="sent ${inside ? 'in' : ''} ${anchorSent === i ? 'anchor' : ''}" data-i="${i}" style="left:${a}px;width:${b - a - 2}px" title="${s.txt}">${s.txt}</div>`; });
+  } else l = `<div class="lane-empty">${scenario === 'stream' ? 'Streamed audio · no transcript lane' : 'No Book Transcript covers this window'}</div>`;
+  lane.innerHTML = l;
+
+  // readout
+  $('roIn').textContent = fmt(qIn()); $('roOut').textContent = fmt(qOut()); $('roLen').textContent = fmtLen(qOut() - qIn());
+  $('roInSub').textContent = Math.abs(inT - qIn()) > .01 ? `raw ${fmt(inT, 1)} ↓` : ''; $('roOutSub').textContent = Math.abs(outT - qOut()) > .01 ? `raw ${fmt(outT, 1)} ↑` : '';
+  $('roLenSub').textContent = 'whole seconds';
+
+  // snap chips
+  $('snapMain').classList.toggle('on', snapOn);
+  document.querySelectorAll('.snap-t').forEach(b => { const t = b.dataset.t; const avail = t === 'sent' ? c.transcript : t === 'tr' ? c.downloaded : true; b.disabled = !snapOn || !avail; b.classList.toggle('on', snapTypes[t] && avail && snapOn); b.title = !avail ? (t === 'sent' ? 'Needs a Book Transcript' : 'Needs downloaded audio') : ''; });
+  $('zoom').innerHTML = [15, 60, 300, 900, 3600].map(p => `<button class="${Math.abs(win.span - p) < 1 ? 'on' : ''}" data-z="${p}">${p < 60 ? p + 's' : p < 3600 ? p / 60 + 'm' : '1h'}</button>`).join('');
+
+  // caps strip
+  const capList = [
+    [c.visual === 'waveform' ? 'Waveform (Phase 2)' : c.visual === 'transcript' ? 'Transcript blocks' : 'Time ruler', 'ok'],
+    ['Sentence snap', c.transcript ? 'ok' : 'no'], ['Chapter snap', 'ok'], ['Track snap', c.downloaded ? 'ok' : 'no'],
+    ['Preview', c.preview ? 'ok' : 'no'],
+  ];
+  if (c.visual !== 'waveform' && c.downloaded) capList.push(['Waveform · Phase 2', 'later']);
+  $('caps').innerHTML = capList.map(([t, k]) => `<span class="cap ${k}">${k === 'ok' ? '✓ ' : k === 'no' ? '' : '◌ '}${t}</span>`).join('');
+
+  renderPreviewArea(); renderQuote(); renderExport(); renderSeam();
+  $('autoBadge').style.display = titleAuto ? '' : 'none';
+}
+function renderPreviewArea() {
+  const c = caps(); const el = $('previewArea');
+  if (!c.preview) { el.innerHTML = `<div class="banner"><b>Preview needs this book playing.</b> You can still adjust the range and save. Edge Audition and Mark In/Out are off.<br/><button onclick="playFromHere()">▶ Play from ${fmt(qIn())}</button> <span style="font-size:11px;color:var(--muted)">moves your listening position</span></div>`; return; }
+  if (!el.querySelector('.transport')) el.innerHTML = `<div class="transport"><button class="mark in" onclick="mark('in')">[ Mark In</button><button class="tp-play" id="tpPlay" onclick="togglePreview()">▶</button><button class="mark out" onclick="mark('out')">Mark Out ]</button></div>`;
+  $('tpPlay').textContent = preview.state === 'idle' ? '▶' : '❚❚';
+}
+function playFromHere() { scenario = 'full'; syncScen(); toast(`Now playing from ${fmt(qIn())} — your listening position moved here`); render(); }
+function renderQuote() {
+  const c = caps(); const el = $('quote');
+  if (!c.transcript) { el.innerHTML = `<span class="cut">${scenario === 'stream' ? 'No transcript for streamed audio.' : 'No Book Transcript covers this clip.'}</span>`; return; }
+  let html = '';
+  SENTS.forEach(s => {
+    if (s.e < inT || s.s > outT) return;
+    const full = s.s >= inT - .01 && s.e <= outT + .01;
+    if (full) html += s.txt + ' ';
+    else { const words = s.txt.split(' '); const per = (s.e - s.s) / words.length; html += '<span class="cut">' + words.map((w, i) => { const wt = s.s + per * (i + .5); return wt >= inT && wt <= outT ? `</span>${w}<span class="cut">` : w; }).join(' ') + '</span> '; }
+  });
+  el.innerHTML = html || '<span class="cut">No speech in range</span>';
+}
+function renderExport() {
+  const c = caps(); const a = qIn(), b = qOut();
+  const crosses = TRACKS.find(x => x.t > a && x.t < b);
+  const coverOK = a >= COVER[0] && b <= COVER[1];
+  let audioWhy, audioOK = false, fixes = '';
+  if (!c.downloaded) audioWhy = 'Download this book to export audio. Streamed clips can still be saved and previewed.';
+  else if (crosses) { audioWhy = `This clip crosses ${crosses.n.replace(' | ', ' → ')} at ${fmt(crosses.t)}. Export works within one file.`; fixes = `<br/><button class="fix" onclick="fixTrack('end',${crosses.t})">End at ${fmt(Math.floor(crosses.t))}</button><button class="fix" onclick="fixTrack('start',${crosses.t})">Start at ${fmt(Math.ceil(crosses.t))}</button>`; }
+  else { audioOK = true; audioWhy = `.m4a · ${fmtLen(b - a)} from Track 0${a < TRACK_B ? 3 : 4}`; }
+  let textWhy, textOK = false;
+  if (!c.transcript) textWhy = scenario === 'stream' ? 'No transcript for streamed audio.' : 'Transcribe this book (or this range) to share text.';
+  else if (!coverOK) textWhy = 'Part of this clip is outside the transcribed range (hatched on the tape).';
+  else { textOK = true; textWhy = `.md · ${SENTS.filter(s => s.e >= a && s.s <= b).length} sentences`; }
+  $('exp').innerHTML = `
+    <div class="exp-row"><button class="exp-btn" ${audioOK ? '' : 'disabled'} onclick="toast('Auto-saves the draft, then opens the share sheet (see prototype C)')">⬆ Share Audio</button><div class="exp-why ${audioOK ? '' : 'bad'}">${audioWhy}${fixes}</div></div>
+    <div class="exp-row"><button class="exp-btn" ${textOK ? '' : 'disabled'} onclick="toast('Auto-saves the draft, then shares Markdown')">❝ Share Text</button><div class="exp-why ${textOK ? '' : 'bad'}">${textWhy}</div></div>`;
+}
+function fixTrack(kind, t) { if (kind === 'end') outT = clamp(Math.floor(t), inT + 5, outT); else inT = clamp(Math.ceil(t), inT, outT - 5); toast(kind === 'end' ? 'Clip now ends at the track boundary' : 'Clip now starts at the track boundary'); onRangeCommitted('out'); }
+function renderSeam() {
+  const c = caps(); const snaps = snapOn ? snapTargets('in').filter(s => s.t >= win.start && s.t <= win.start + win.span) : [];
+  $('seam').textContent = `{
+  visualKind: "${c.visual}",
+  waveformPeaks: ${c.visual === 'waveform' ? '[…' + Math.floor(tape.clientWidth / 3.2) + ' buckets]' : 'undefined'},
+  speechSpans: ${c.transcript ? SENTS.filter(s => s.e > win.start && s.s < win.start + win.span).length + ' spans' : '[]'},
+  snapTargets: ${snaps.length} in window  // ${[...new Set(snaps.map(s => s.k.replace(/Chapter \d+ |Track [\d→ ]+/, '')))].join(', ') || 'none'}
+  snapRadiusSeconds: ${radius().toFixed(2)},
+  coverage: ${c.transcript ? '[' + fmt(COVER[0]) + ', ' + fmt(COVER[1]) + ']' : 'null'},
+  previewCapability: "${c.preview ? 'available' : 'not-active'}",
+}`;
+}
+
+/* ---------- title ---------- */
+function autoTitle() {
+  const c = caps();
+  if (c.transcript) { const s = SENTS.find(s => s.e > qIn() + .3) ; if (s && s.s <= qOut()) { const w = s.txt.replace(/[.,]$/, '').split(' '); const t = w.slice(0, 9).join(' ') + (w.length > 9 ? '…' : ''); return { t, src: `From the sentence containing the start (${fmt(s.s)})` }; } }
+  const rel = qIn() - CH_START; const ch = rel >= 0 ? 'Ch 7' : 'Ch 6'; const base = rel >= 0 ? CH_START : 9020;
+  return { t: `${ch} · ${fmt(qIn() - base)}`, src: 'No transcript → chapter + chapter-relative time' };
+}
+function updateTitle(instant) {
+  const { t, src } = autoTitle(); $('titleSrc').textContent = titleAuto ? '✦ ' + src + ' · updates when you release a handle' : 'Edited — no longer auto-updates';
+  if (!titleAuto) return; const el = $('titleIn'); if (el.value === t) return;
+  if (instant) { el.value = t; return; } el.classList.add('fade'); setTimeout(() => { el.value = t; el.classList.remove('fade'); }, 170);
+}
+$('titleIn').addEventListener('input', () => { titleAuto = false; updateTitle(); render(); });
+
+/* ---------- preview ---------- */
+let pRAF, pLast;
+function startPreview(a, b) { cancelAnimationFrame(pRAF); preview = { pos: a, end: b, state: 'play' }; pLast = performance.now(); const step = n => { preview.pos += (n - pLast) / 1000; pLast = n; if (preview.pos >= preview.end) { preview.state = 'idle'; preview.pos = null; render(); return; } render(); pRAF = requestAnimationFrame(step); }; pRAF = requestAnimationFrame(step); }
+function stopPreview() { cancelAnimationFrame(pRAF); preview = { pos: null, state: 'idle', end: null }; }
+function togglePreview() { if (preview.state !== 'idle') { stopPreview(); render(); } else startPreview(qIn(), qOut()); }
+function mark(edge) { const t = preview.pos ?? (edge === 'in' ? inT : outT); if (edge === 'in') inT = clamp(Math.floor(t), Math.max(0, outT - 3600), outT - 5); else outT = clamp(Math.ceil(t), inT + 5, inT + 3600); onRangeCommitted(edge, true); }
+let audT;
+function onRangeCommitted(edge, noAud) {
+  updateTitle(); render();
+  clearTimeout(audT); if (noAud || !caps().preview) return;
+  audT = setTimeout(() => { if (edge === 'in') startPreview(qIn(), Math.min(qOut(), qIn() + 2.5)); else startPreview(Math.max(qIn(), qOut() - 2.5), qOut()); }, 350);
+}
+
+/* ---------- gestures ---------- */
+tape.addEventListener('pointerdown', e => {
+  tape.setPointerCapture(e.pointerId); stopPreview(); clearTimeout(audT);
+  const h = e.target.closest('.handle');
+  if (h) anchorSent = null;
+  drag = h ? { kind: h.dataset.h, lastX: e.clientX, raw: h.dataset.h === 'in' ? inT : outT, snap: null } : { kind: 'pan', lastX: e.clientX };
+  render();
+});
+tape.addEventListener('pointermove', e => {
+  if (!drag) return; const spp = win.span / tape.clientWidth; const dx = (e.clientX - drag.lastX) * spp; drag.lastX = e.clientX;
+  if (drag.kind === 'pan') { win.start = clamp(win.start - dx, 0, DUR - win.span); render(); return; }
+  drag.raw += dx; let v = drag.raw; drag.snap = null;
+  if (snapOn) { let best = null; for (const s of snapTargets(drag.kind)) { const d = Math.abs(s.t - v); if (d <= radius() && (!best || d < best.d)) best = { ...s, d }; } if (best) { v = best.t; drag.snap = best; } }
+  if (drag.kind === 'in') inT = clamp(v, Math.max(0, outT - 3600), outT - 5); else outT = clamp(v, inT + 5, Math.min(DUR, inT + 3600));
+  $('snapMsg').textContent = drag.snap ? `⌁ Snapped to ${drag.snap.k}${drag.snap.k.startsWith('sentence') ? (drag.kind === 'in' ? ' (−0.25s pad)' : ' (+0.3s pad)') : ''} · haptic tick` : '';
+  const val = drag.kind === 'in' ? inT : outT; const q = drag.kind === 'in' ? Math.floor(val) : Math.ceil(val);
+  const b = $('bubble'); b.innerHTML = `${drag.kind === 'in' ? '[' : ']'} saves as ${fmt(q)}<br/><small>raw ${fmt(val, 1)} · rounds ${drag.kind === 'in' ? 'down' : 'up'}</small>`; b.style.left = clamp(tx(val), 70, tape.clientWidth - 70) + 'px'; b.style.top = (tape.offsetTop - 40) + 'px'; b.classList.add('on');
+  render();
+});
+function up() {
+  if (!drag) return; const k = drag.kind; drag = null; $('bubble').classList.remove('on'); setTimeout(() => $('snapMsg').textContent = '', 900);
+  if (k === 'pan') { render(); return; }
+  onRangeCommitted(k);
+}
+tape.addEventListener('pointerup', up); tape.addEventListener('pointercancel', up);
+tape.addEventListener('wheel', e => { e.preventDefault(); const r = tape.getBoundingClientRect(); const f = (e.clientX - r.left) / r.width; const t = win.start + f * win.span; const span = clamp(win.span * Math.exp(e.deltaY * .003), 15, 3600); win = { start: clamp(t - f * span, 0, DUR - span), span }; render(); }, { passive: false });
+$('zoom').addEventListener('click', e => { const z = +e.target.dataset.z; if (!z) return; const c = (inT + outT) / 2; win = { span: z, start: clamp(c - z / 2, 0, DUR - z) }; render(); });
+document.querySelectorAll('.snap-t').forEach(b => b.onclick = () => { snapTypes[b.dataset.t] = !snapTypes[b.dataset.t]; render(); });
+lane.addEventListener('click', e => {
+  const el = e.target.closest('.sent'); if (!el) return; const i = +el.dataset.i; const s = SENTS[i]; stopPreview();
+  if (anchorSent != null && anchorSent !== i) { const a = SENTS[anchorSent]; const first = a.s < s.s ? a : s, last = a.s < s.s ? s : a; inT = first.s - .25; outT = Math.max(last.e + .3, inT + 5); anchorSent = null; toast(`Clip spans ${SENTS.indexOf(last) - SENTS.indexOf(first) + 1} sentences`); }
+  else { inT = s.s - .25; outT = Math.max(s.e + .3, inT + 5); anchorSent = i; toast('Clip set to this sentence. Tap another sentence to extend.'); }
+  onRangeCommitted('in');
+});
+function syncScen() { document.querySelectorAll('#scen button').forEach(b => b.classList.toggle('on', b.dataset.s === scenario)); }
+$('scen').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; scenario = b.dataset.s; stopPreview(); syncScen(); updateTitle(true); render(); });
+window.addEventListener('resize', render);
+updateTitle(true); render();
+</script>
+</body>
+</html>
