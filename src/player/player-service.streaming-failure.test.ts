@@ -305,3 +305,34 @@ it("opposite taps during a provisional audible wait reuse its prepared source an
   expect(engine.play).toHaveBeenCalledTimes(2);
   expect(playbackStore.getState()).toMatchObject({ requestedPlaybackState: "playing", playbackState: "playing", isPreparingPlayback: false });
 });
+
+it("ends at once instead of waiting for movement when Play resumes at the end of the book", async () => {
+  seed();
+  playbackStore.getState().actions.setPosition({ positionMs: 99_000, trackPositionMs: 99_000 });
+  engine.waitForPlaying.mockImplementation(never);
+  await playerService.requestPlay();
+  expect(engine.play).not.toHaveBeenCalled();
+  expect(engine.waitForPlaying).not.toHaveBeenCalled();
+  expect(service.wantedPlayback).toBe(false);
+  expect(playbackStore.getState()).toMatchObject({ playbackState: "ended", requestedPlaybackState: "paused",
+    playbackControlIntent: null, positionMs: 99_000, queue });
+});
+
+it("still plays the last seconds when audio remains beyond the end tolerance", async () => {
+  seed();
+  playbackStore.getState().actions.setPosition({ positionMs: 95_000, trackPositionMs: 95_000 });
+  await playerService.requestPlay();
+  expect(engine.play).toHaveBeenCalled();
+  expect(playbackStore.getState().playbackState).toBe("playing");
+});
+
+it("a streamed start resuming at the end settles as ended instead of looping or stalling", async () => {
+  engine.load.mockResolvedValue({ positionMs: 100_000 });
+  engine.waitForPlaying.mockImplementation(never);
+  service.publishPlaybackRequest("playing", { libraryItemId: "book-1", episodeId: null });
+  await service.startProvisionalStreamedPlayback({ libraryItemId: "book-1", bookTitle: "Book",
+    sessionId: "session-1", queue, durationMs: 100_000, chapterIndex: [], resumePositionMs: 100_000,
+    rate: 1, ownerId: "owner-1" });
+  expect(engine.play).not.toHaveBeenCalled();
+  expect(playbackStore.getState()).toMatchObject({ playbackState: "ended", requestedPlaybackState: "paused" });
+});

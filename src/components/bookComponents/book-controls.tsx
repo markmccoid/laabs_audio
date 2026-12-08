@@ -161,7 +161,7 @@ const BookControls = ({
       requestedPlaybackState: state.requestedPlaybackState, isPlaying: isTarget && state.playbackState === "playing" }).action;
     try {
       const result = await requestPlaybackToggleForIdentity({ libraryItemId }, canStart);
-      if (tappedAction === "play" && result?.status !== "ignored") openMainPlayerAfterStart();
+      if (tappedAction === "play" && result && result.status !== "ignored") openMainPlayerAfterStart();
     } catch (error) {
       showPlaybackError(error);
     }

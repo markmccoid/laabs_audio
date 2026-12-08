@@ -28,6 +28,7 @@ import { invalidateSqliteOverlayProjections } from "../query/sqlite-invalidation
 import { fetchReconciledUserServerState } from "../query/user-server-state-reconcile";
 import { displayedListeningPositionStore } from "../progress/displayed-listening-position";
 import { claimListeningMutation } from "../progress/listening-position-order";
+import { commitListeningStateCommand } from "../progress/commit-listening-state-command";
 import { syncListeningPosition } from "../progress/listening-position-sync";
 import { recordProgressSyncIntent } from "../progress/progress-sync-intent-store";
 import { recordEpisodeProgressSyncIntent, getEpisodeProgressSyncIntent } from "../podcast/episode-progress-intent-store";
@@ -37,6 +38,7 @@ import {
   type ListeningContext,
 } from "../progress/native-listening-position";
 import {
+  isAtListeningEnd,
   isStaleListeningPositionEvent,
   resolveConfirmedLoadPosition,
   resolveNativeResumePosition,
@@ -1325,7 +1327,7 @@ class PlayerService {
         );
         if (shouldUseDownloadedAudio && !isImportedAudiobookId(libraryItemId)) {
           const postPlayState = playbackStore.getState();
-          if (postPlayState.playbackState !== "playing") {
+          if (postPlayState.playbackState !== "playing" && postPlayState.playbackState !== "ended") {
             this.playbackTrace(
               `loadBook:downloaded-play-stalled ${resolvedLibraryItemId} → retry streamed`,
             );
@@ -2829,6 +2831,15 @@ class PlayerService {
     }
     assertCurrent();
     const playbackStateAfterAutoRewind = playbackStore.getState();
+    if (options?.updatePlaybackStore !== false && isAtListeningEnd(playbackStateAfterAutoRewind)) {
+      // Nothing is left to play: the engine would never move, and the movement wait below would
+      // stall for its full timeout (twice, with the retry). End at once instead. Clearing the
+      // request also stops the provisional streamed start from looping back into performPlay.
+      this.playbackTrace("performPlay:at-listening-end");
+      this.publishPlaybackRequest("paused");
+      playbackStore.getState().actions.setPlaybackState("ended");
+      return;
+    }
     const currentTrack =
       playbackStateAfterAutoRewind.queue[playbackStateAfterAutoRewind.currentTrackIndex];
     if (currentTrack && !currentTrack.source.isLocal && !this.canUseServer()) {
@@ -3614,6 +3625,30 @@ class PlayerService {
         });
       }
     }
+  }
+
+  /**
+   * Start a finished audiobook again from the beginning. Resuming a finished book would load it at
+   * its end, where the engine never reaches PLAYING and Play appears to hang until the start wait
+   * times out, so the Listening Position is committed back to 0 (unfinished) before starting.
+   */
+  async requestStartOver(libraryItemId: string): Promise<PlaybackControlResult> {
+    const state = playbackStore.getState();
+    const isLoaded = state.libraryItemId === libraryItemId && !state.episodeId && state.queue.length > 0;
+    if (isLoaded) {
+      await this.resetActiveBook({ libraryItemId });
+    } else {
+      const ownerId = resolveListeningOwnerKey(libraryItemId);
+      const existing = await this.readNativeResume(libraryItemId, null, ownerId);
+      const durationMs = Math.max(existing?.durationMs ?? 0,
+        state.libraryItemId === libraryItemId ? state.durationMs : 0);
+      await commitListeningStateCommand({ libraryItemId, positionMs: 0, durationMs,
+        isFinished: false, reason: "mark_unread" });
+      displayedListeningPositionStore.getState().actions.setResumeResolution({
+        libraryItemId, positionMs: 0, durationMs });
+    }
+    this.updateUserServerStateCache({ libraryItemId, currentTimeSeconds: 0, durationSeconds: 0, isFinished: false });
+    return this.requestStart(libraryItemId);
   }
 
   async resetActiveBook(payload: { libraryItemId: string; durationSeconds?: number }) {
