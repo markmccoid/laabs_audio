@@ -16,6 +16,7 @@ import { nativeListeningPosition } from "../progress/native-listening-position";
 import { DEFAULT_BOOK_COVER } from "../constants/default-book-cover";
 import { settingsStore, type RemoteCommandMode } from "../store/settings-store";
 import { describeLocalAudioSourceUri } from "./local-audio-source-diagnostics";
+import { resolvePreciseTiming } from "./mp3-timing-probe";
 import type {
   PitchCorrectionQuality,
   PlaybackQueueItem,
@@ -815,6 +816,8 @@ export const createAudioEngine = (): AudioEngine => {
 
       // Resolve source + artwork into URLs AudioPro accepts.
       assertCurrent();
+      // Starts now so its range request overlaps source and artwork resolution.
+      const preciseTimingVerdict = resolvePreciseTiming(track.source);
       const url = await awaitBounded(
         resolveSourceUri(track.source),
         DEFAULT_READY_TIMEOUT_MS,
@@ -896,8 +899,12 @@ export const createAudioEngine = (): AudioEngine => {
         AudioPro.setPlaybackSpeed(options.rate);
       }
 
+      const preciseTiming = await preciseTimingVerdict;
+      assertCurrent();
+
       currentPlayOptions = {
         autoPlay: options?.autoPlay ?? false,
+        preciseTiming: preciseTiming.precise,
         startTimeMs: options?.initialPositionMs ?? 0,
         headers,
         loadId,
