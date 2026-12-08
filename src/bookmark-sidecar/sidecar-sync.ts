@@ -48,6 +48,12 @@ import {
 
 const COMPANION_RECHECK_MS = 60 * 60 * 1000;
 const FLUSH_DEBOUNCE_MS = 2_000;
+/**
+ * A pull (book detail opening, a book loading for playback) skips an item that
+ * finished a full sync this recently. Opening a book and pressing Play otherwise
+ * pulled the same Bookmark Sidecar twice within seconds.
+ */
+const PULL_FRESH_MS = 60_000;
 
 type ActiveContext = { userKey: string; sessionKey: string; serverUrl: string };
 
@@ -159,6 +165,11 @@ const loadItem = (libraryItemId: string) =>
 
 const itemInFlight = new Map<string, Promise<SidecarSyncResult>>();
 
+// Last completed plain sync per user and item. "error" and "unavailable" are not
+// recorded, so a failed or Companion-less attempt never suppresses the next pull.
+const lastSyncByUserItem = new Map<string, { at: number; result: SidecarSyncResult }>();
+const freshnessKey = (userKey: string, libraryItemId: string) => `${userKey}::${libraryItemId}`;
+
 export const syncBookmarkSidecar = (
   libraryItemId: string,
   options: SidecarSyncOptions = {},
@@ -166,9 +177,40 @@ export const syncBookmarkSidecar = (
   const key = `${libraryItemId}::${JSON.stringify(options)}`;
   const existing = itemInFlight.get(key);
   if (existing) return existing;
-  const run = runSync(libraryItemId, options).finally(() => itemInFlight.delete(key));
+  const isPlainSync = Object.keys(options).length === 0;
+  const userKey = getActiveContext()?.userKey;
+  const run = runSync(libraryItemId, options)
+    .then((result) => {
+      if (isPlainSync && userKey && result !== "error" && result !== "unavailable") {
+        lastSyncByUserItem.set(freshnessKey(userKey, libraryItemId), { at: Date.now(), result });
+      }
+      return result;
+    })
+    .finally(() => itemInFlight.delete(key));
   itemInFlight.set(key, run);
   return run;
+};
+
+/**
+ * Pull an item's Bookmark Sidecar unless it completed a sync within PULL_FRESH_MS
+ * and has no unsynced local changes. For automatic triggers only; anything the
+ * user asks for (Bookmark List, retry, Load anyway) calls syncBookmarkSidecar.
+ */
+export const pullBookmarkSidecar = (libraryItemId: string): Promise<SidecarSyncResult> => {
+  const userKey = getActiveContext()?.userKey;
+  const last = userKey ? lastSyncByUserItem.get(freshnessKey(userKey, libraryItemId)) : undefined;
+  const isDirty = Boolean(
+    userKey && bookmarkSidecarStore.getState().dirtyItemsByUser[userKey]?.[libraryItemId],
+  );
+  if (last && !isDirty && Date.now() - last.at < PULL_FRESH_MS) {
+    return Promise.resolve(last.result);
+  }
+  return syncBookmarkSidecar(libraryItemId);
+};
+
+/** Test-only: forget completed syncs. */
+export const resetSidecarPullFreshnessForTests = () => {
+  lastSyncByUserItem.clear();
 };
 
 const runSync = async (
@@ -695,9 +737,11 @@ export const startBookmarkSidecarSync = () => {
 
   // Another device's edits only arrive by pulling, so the item being listened
   // to is pulled whenever it loads and whenever the app comes back.
-  const pullPlayingItem = (libraryItemId: string | null) => {
+  // A load right after the item's detail page pulled it is skipped (pullBookmarkSidecar);
+  // returning to the app always pulls, since that is when another device's edits show up.
+  const pullPlayingItem = (libraryItemId: string | null, options: { always?: boolean } = {}) => {
     if (libraryItemId && !isImportedAudiobookId(libraryItemId)) {
-      void syncBookmarkSidecar(libraryItemId);
+      void (options.always ? syncBookmarkSidecar(libraryItemId) : pullBookmarkSidecar(libraryItemId));
     }
   };
   const unsubscribePlayback = playbackStore.subscribe((state, previous) => {
@@ -707,7 +751,7 @@ export const startBookmarkSidecarSync = () => {
   const appStateSubscription = AppState.addEventListener("change", (nextState) => {
     if (nextState !== "active") return;
     void flushBookmarkSidecars();
-    pullPlayingItem(playbackStore.getState().libraryItemId);
+    pullPlayingItem(playbackStore.getState().libraryItemId, { always: true });
   });
 
   stopTracking = () => {

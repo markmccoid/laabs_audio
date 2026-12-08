@@ -11,6 +11,8 @@ import { playbackStore } from "@/player/playback-store";
 import {
   loadSidecarAnyway,
   pauseSidecarScope,
+  pullBookmarkSidecar,
+  resetSidecarPullFreshnessForTests,
   startBookmarkSidecarSync,
   syncBookmarkSidecar,
 } from "./sidecar-sync";
@@ -112,6 +114,7 @@ const localRecords = () =>
 
 beforeEach(() => {
   jest.restoreAllMocks();
+  resetSidecarPullFreshnessForTests();
   authStore.setState({
     status: "authenticated",
     isOnline: true,
@@ -427,6 +430,61 @@ describe("syncBookmarkSidecar", () => {
   });
 });
 
+describe("pullBookmarkSidecar", () => {
+  it("skips a repeat pull of an item that just synced", async () => {
+    fakeCompanion(remoteDoc());
+
+    await expect(pullBookmarkSidecar(libraryItemId)).resolves.toBe("synced");
+    await expect(pullBookmarkSidecar(libraryItemId)).resolves.toBe("synced");
+
+    expect(companionClient.getSidecar).toHaveBeenCalledTimes(1);
+    expect(absClient.get).toHaveBeenCalledTimes(1);
+  });
+
+  it("pulls again when the item has unsynced local changes", async () => {
+    fakeCompanion(remoteDoc());
+    await pullBookmarkSidecar(libraryItemId);
+
+    bookmarkSidecarStore.setState({
+      dirtyItemsByUser: { [userKey]: { [libraryItemId]: Date.now() } },
+    });
+    await pullBookmarkSidecar(libraryItemId);
+
+    expect(companionClient.getSidecar).toHaveBeenCalledTimes(2);
+  });
+
+  it("pulls again once the last sync is a minute old", async () => {
+    fakeCompanion(remoteDoc());
+    const now = Date.now();
+    const clock = jest.spyOn(Date, "now").mockReturnValue(now);
+    await pullBookmarkSidecar(libraryItemId);
+
+    clock.mockReturnValue(now + 61_000);
+    await pullBookmarkSidecar(libraryItemId);
+
+    expect(companionClient.getSidecar).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not count a failed sync as fresh", async () => {
+    fakeCompanion(remoteDoc());
+    jest.spyOn(companionClient, "getSidecar").mockRejectedValueOnce(new Error("offline"));
+
+    await expect(pullBookmarkSidecar(libraryItemId)).resolves.toBe("error");
+    await expect(pullBookmarkSidecar(libraryItemId)).resolves.toBe("synced");
+
+    expect(companionClient.getSidecar).toHaveBeenCalledTimes(2);
+  });
+
+  it("still syncs on an explicit request right after a pull", async () => {
+    fakeCompanion(remoteDoc());
+    await pullBookmarkSidecar(libraryItemId);
+
+    await syncBookmarkSidecar(libraryItemId);
+
+    expect(companionClient.getSidecar).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("startBookmarkSidecarSync", () => {
   let stop: () => void;
   beforeEach(() => {
@@ -451,6 +509,16 @@ describe("startBookmarkSidecarSync", () => {
       expect(localRecords().map((record) => record.id)).toContain("bm-remote"),
     );
     expect(companion.writes).toHaveLength(1);
+  });
+
+  it("does not pull again on Play right after the book's detail page pulled it", async () => {
+    fakeCompanion(remoteDoc());
+    await pullBookmarkSidecar(libraryItemId);
+
+    playbackStore.setState({ libraryItemId });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(companionClient.getSidecar).toHaveBeenCalledTimes(1);
   });
 });
 

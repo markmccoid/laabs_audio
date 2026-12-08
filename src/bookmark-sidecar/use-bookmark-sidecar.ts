@@ -4,14 +4,15 @@ import { sidecarScopeKey, useBookmarkSidecarStore } from "./bookmark-sidecar-sto
 import {
   loadSidecarAnyway,
   pauseSidecarScope,
+  pullBookmarkSidecar,
   replaceServerBookmarks,
   syncBookmarkSidecar,
 } from "./sidecar-sync";
 
-/** Pulls an item's Bookmark Sidecar when a screen showing it opens. */
+/** Pulls an item's Bookmark Sidecar when a screen showing it opens (skipped if it just synced). */
 export const usePullBookmarkSidecar = (libraryItemId: string | null | undefined) => {
   useEffect(() => {
-    if (libraryItemId) void syncBookmarkSidecar(libraryItemId);
+    if (libraryItemId) void pullBookmarkSidecar(libraryItemId);
   }, [libraryItemId]);
 };
 
