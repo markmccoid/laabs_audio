@@ -22,6 +22,13 @@
  * reproduces the reader's exact selection; for a clip dragged out at the player,
  * a word of lead-in reads as correct where a phrase severed mid-word reads as
  * broken. It also keeps `words_json` off this path entirely.
+ *
+ * ## Rounding bleed is trimmed first
+ *
+ * A ceiled end can reach a few tenths into the next sentence, which overlap
+ * alone would add whole. Text is taken from the range after
+ * `trimClipRangeToSentenceGaps`, the same range audio export cuts, so the text
+ * and the audio of one clip always agree.
  */
 
 import {
@@ -32,6 +39,8 @@ import {
   type BookTranscriptSection,
   type TranscriptSegmentTextRow,
 } from "@/data/sqlite/shadow-db-transcripts";
+import { MIN_CLIP_DURATION_SECONDS } from "@/components/bookComponents/clip-timing";
+import { trimClipRangeToSentenceGaps } from "./clip-sentence-trim";
 import {
   groupSegmentsIntoParagraphs,
   type ParagraphSegment,
@@ -82,6 +91,16 @@ export const selectSegmentsForRange = <T extends ParagraphSegment>(
 };
 
 /**
+ * The range an export actually covers: the Clip Range with any whole-second
+ * rounding bleed into neighbouring sentences trimmed. Pure.
+ */
+export const trimExportRange = (
+  segments: readonly { startMs: number; endMs: number }[],
+  range: ClipTextRange,
+): ClipTextRange =>
+  trimClipRangeToSentenceGaps(segments, range, { minDurationSeconds: MIN_CLIP_DURATION_SECONDS });
+
+/**
  * Render a run of segments as clip text. A range with no words yields empty
  * text, which ADR 0036 treats as an answer rather than a failure to retry.
  */
@@ -98,7 +117,7 @@ export const deriveClipTextFromSegments = (
   segments: TranscriptSegmentTextRow[],
   range: ClipTextRange,
 ): { paragraphs: string[]; text: string } =>
-  buildClipText(selectSegmentsForRange(segments, range));
+  buildClipText(selectSegmentsForRange(segments, trimExportRange(segments, range)));
 
 /**
  * Clip text for one Clip Range, straight from SQLite — the single-clip path.
@@ -123,7 +142,32 @@ export const deriveClipTextForRange = async ({
     toMs(startSeconds),
     toMs(endSeconds),
   );
-  return { covered: true, ...buildClipText(segments) };
+  return { covered: true, ...deriveClipTextFromSegments(segments, { startSeconds, endSeconds }) };
+};
+
+/**
+ * The range to cut for an audio export of a book clip: trimmed to the silence
+ * between sentences when the Book Transcript covers it, otherwise unchanged.
+ * Never throws — a transcript that cannot be read just means no trim.
+ */
+export const resolveExportClipRange = async ({
+  libraryItemId,
+  startSeconds,
+  endSeconds,
+}: ClipTextRange & { libraryItemId: string }): Promise<ClipTextRange> => {
+  const range = { startSeconds, endSeconds };
+  try {
+    if (!(await getBookTranscriptStatus(libraryItemId))) return range;
+    if (!isRangeCovered(await getTranscriptFrontierMs(libraryItemId), endSeconds)) return range;
+    const segments = await getSegmentsInRange(
+      libraryItemId,
+      toMs(startSeconds),
+      toMs(endSeconds),
+    );
+    return trimExportRange(segments, range);
+  } catch {
+    return range;
+  }
 };
 
 /**

@@ -46,8 +46,24 @@ type ClipExportDetailsTrack = {
   metadata?: FileMetadata | null;
 };
 
-const normalizeSeconds = (value: number) =>
-  Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
+/**
+ * Book positions stay exact. Rounding a track's offset to the second used to cut
+ * every clip in a later file of a multi-file book up to half a second early or
+ * late, and Book Transcript times (exact ms) would no longer line up with the
+ * audio, which the sentence-gap trim depends on.
+ */
+const normalizeSeconds = (value: number) => (Number.isFinite(value) ? Math.max(0, value) : 0);
+
+/**
+ * How far two book positions may differ and still count as the same point.
+ * Server offsets and summed durations disagree by float noise; a clip that ends
+ * within this of a track boundary must not grow a sliver segment in the next
+ * track (which would read as cross-track) or a gap (which would read as
+ * uncovered).
+ */
+const BOUNDARY_TOLERANCE_SECONDS = 0.05;
+
+const isSamePosition = (a: number, b: number) => Math.abs(a - b) <= BOUNDARY_TOLERANCE_SECONDS;
 
 const sortTracksByBookOffset = (tracks: DownloadTrack[]) =>
   [...tracks].sort((a, b) => {
@@ -179,7 +195,7 @@ export const resolveClipExportSourcePlan = ({
     const segmentBookEndSeconds = Math.min(clipEndSeconds, trackEndSeconds);
     const durationSeconds = segmentBookEndSeconds - segmentBookStartSeconds;
 
-    if (!sourceUri || trackDurationSeconds <= 0 || durationSeconds <= 0) {
+    if (!sourceUri || trackDurationSeconds <= 0 || durationSeconds <= BOUNDARY_TOLERANCE_SECONDS) {
       return [];
     }
 
@@ -188,7 +204,7 @@ export const resolveClipExportSourcePlan = ({
         track,
         trackIndex,
         sourceUri,
-        sourceStartSeconds: segmentBookStartSeconds - trackStartSeconds,
+        sourceStartSeconds: Math.max(0, segmentBookStartSeconds - trackStartSeconds),
         durationSeconds,
         bookStartSeconds: segmentBookStartSeconds,
         bookEndSeconds: segmentBookEndSeconds,
@@ -201,11 +217,11 @@ export const resolveClipExportSourcePlan = ({
   }
 
   const coversFullRange =
-    segments[0]?.bookStartSeconds === clipStartSeconds &&
-    segments[segments.length - 1]?.bookEndSeconds === clipEndSeconds &&
+    isSamePosition(segments[0].bookStartSeconds, clipStartSeconds) &&
+    isSamePosition(segments[segments.length - 1].bookEndSeconds, clipEndSeconds) &&
     segments.every((segment, index) => {
       if (index === 0) return true;
-      return segment.bookStartSeconds === segments[index - 1].bookEndSeconds;
+      return isSamePosition(segment.bookStartSeconds, segments[index - 1].bookEndSeconds);
     });
   if (!coversFullRange) {
     return null;

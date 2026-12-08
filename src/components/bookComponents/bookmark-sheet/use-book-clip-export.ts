@@ -7,6 +7,7 @@ import {
   deriveClipTextForRange,
   isClipRangeTranscribed,
   resolveClipTranscriptionAvailability,
+  resolveExportClipRange,
   resolveSectionTitle,
   transcribeClipSourcePlan,
 } from "@/transcription";
@@ -113,8 +114,30 @@ export const useBookClipExport = ({
       return;
     }
     if (!(await ensureSaved())) return;
+    // Cut at the silence between sentences rather than the whole-second bounds.
+    // The trim only moves inward within one track, so a trimmed plan can only
+    // be missing if something odd happened; fall back to the untrimmed one.
+    const exportRange = await resolveExportClipRange({
+      libraryItemId: plan.libraryItemId,
+      startSeconds: range.startSeconds,
+      endSeconds: range.endSeconds,
+    });
+    const trimmedPlan =
+      exportRange.startSeconds === range.startSeconds && exportRange.endSeconds === range.endSeconds
+        ? plan
+        : resolveClipExportSourcePlan({
+            libraryItemId: plan.libraryItemId,
+            downloadInfo,
+            itemDetails,
+            range: {
+              startTimeSeconds: exportRange.startSeconds,
+              endTimeSeconds: exportRange.endSeconds,
+            },
+          });
+    const exportPlan =
+      trimmedPlan && !trimmedPlan.requiresConcatenation ? trimmedPlan : plan;
     await share.shareAudio({
-      plan,
+      plan: exportPlan,
       bookTitle,
       bookmarkTitle: title.trim(),
       outputFormat: audioAvailability.outputFormat,
