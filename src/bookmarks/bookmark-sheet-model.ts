@@ -215,6 +215,66 @@ export const zoomWindowAround = ({
   };
 };
 
+/**
+ * Pinch zoom: the moment under the fingers (`anchorSeconds`) stays under their focal point,
+ * so moving both fingers also drags the window. The span is free (no preset snapping),
+ * between the smallest and largest presets.
+ */
+export const resolvePinchWindow = ({
+  anchorSeconds,
+  focalFraction,
+  startSpanSeconds,
+  scale,
+  durationSeconds,
+}: {
+  anchorSeconds: number;
+  /** Where the focal point sits across the tape, 0..1. */
+  focalFraction: number;
+  startSpanSeconds: number;
+  scale: number;
+  durationSeconds: number;
+}): TrimWindow => {
+  "worklet";
+  const maxSpan = resolveEffectiveSpan(ZOOM_SPANS_SECONDS[ZOOM_SPANS_SECONDS.length - 1], durationSeconds);
+  const span = clamp(startSpanSeconds / Math.max(scale, 0.001), ZOOM_SPANS_SECONDS[0], maxSpan);
+  return {
+    startSeconds: clampWindowStart(anchorSeconds - clamp(focalFraction, 0, 1) * span, span, durationSeconds),
+    spanSeconds: span,
+  };
+};
+
+/** Breathing room kept between a revealed range and the window edge, as a fraction of the span. */
+export const REVEAL_MARGIN = 0.1;
+
+/**
+ * Scroll (never zoom) so `range` is on screen. A window that already shows it is kept.
+ * Otherwise `align` says which end anchors the view: "start" puts the range start just
+ * inside the left edge, "end" puts the range end just inside the right edge.
+ */
+export const revealInWindow = ({
+  window,
+  range,
+  align,
+  durationSeconds,
+}: {
+  window: TrimWindow;
+  range: ClipRange;
+  align: "start" | "end";
+  durationSeconds: number;
+}): TrimWindow => {
+  const windowEnd = window.startSeconds + window.spanSeconds;
+  if (range.startSeconds >= window.startSeconds && range.endSeconds <= windowEnd) return window;
+  const margin = window.spanSeconds * REVEAL_MARGIN;
+  const startSeconds =
+    align === "start"
+      ? range.startSeconds - margin
+      : range.endSeconds + margin - window.spanSeconds;
+  return {
+    startSeconds: clampWindowStart(startSeconds, window.spanSeconds, durationSeconds),
+    spanSeconds: window.spanSeconds,
+  };
+};
+
 /** Major (labelled) and minor tick spacing for a span: roughly 4–6 labels across. */
 export const resolveTickSteps = (spanSeconds: number) => {
   "worklet";

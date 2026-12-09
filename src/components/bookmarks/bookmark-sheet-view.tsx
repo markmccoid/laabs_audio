@@ -72,11 +72,15 @@ export type BookmarkSheetViewActions = {
   onDragStart: (edge: TapeEdge) => void;
   onDragChange: (edge: TapeEdge, startSeconds: number, endSeconds: number) => void;
   onDragEnd: (edge: TapeEdge, startSeconds: number, endSeconds: number) => void;
+  /** A pinch took over a handle drag: drop the live range without committing. */
+  onDragCancel: () => void;
   onTapSeconds: (seconds: number) => void;
   onPlayToggle: () => void;
   onMarkIn: () => void;
   onMarkOut: () => void;
   onNudge: (edge: TapeEdge, deltaSeconds: number) => void;
+  /** An edge was picked for fine adjustment: bring it into view. */
+  onNudgeEdgeSelect: (edge: TapeEdge) => void;
   onZoom: (spanSeconds: number | "fit") => void;
   onReset: () => void;
   onPlayheadMove: (seconds: number) => void;
@@ -298,7 +302,10 @@ export const BookmarkSheetView = ({
         accessibilityRole="button"
         accessibilityLabel={`${label} ${formatBookmarkDraftTime(seconds)}. Tap for fine adjustment.`}
         accessibilityState={{ selected }}
-        onPress={() => setNudgeEdge(selected ? null : edge)}
+        onPress={() => {
+          setNudgeEdge(selected ? null : edge);
+          if (!selected) actions.onNudgeEdgeSelect(edge);
+        }}
         disabled={isBusy}
         style={{
           flex: 1,
@@ -364,9 +371,9 @@ export const BookmarkSheetView = ({
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         {isClip ? (
           <>
-            {readout("start", "IN", model.startSeconds, themeColors.accent, "left")}
+            {readout("start", "START", model.startSeconds, themeColors.accent, "left")}
             {renderPlayheadReadout()}
-            {readout("end", "OUT", model.endSeconds, OUT_HANDLE_COLOR, "right")}
+            {readout("end", "END", model.endSeconds, OUT_HANDLE_COLOR, "right")}
           </>
         ) : (
           <>
@@ -382,7 +389,7 @@ export const BookmarkSheetView = ({
             <Pressable
               key={delta}
               accessibilityRole="button"
-              accessibilityLabel={`Move ${activeNudgeEdge === "end" ? "out" : activeNudgeEdge === "start" ? "in" : "bookmark"} ${Math.abs(delta)} seconds ${delta < 0 ? "earlier" : "later"}`}
+              accessibilityLabel={`Move ${activeNudgeEdge === "end" ? "end" : activeNudgeEdge === "start" ? "start" : "bookmark"} ${Math.abs(delta)} seconds ${delta < 0 ? "earlier" : "later"}`}
               onPress={() => actions.onNudge(activeNudgeEdge, delta)}
               style={({ pressed }) => ({
                 minWidth: 58,
@@ -679,6 +686,8 @@ export const BookmarkSheetView = ({
         }}
         onDragChange={actions.onDragChange}
         onDragEnd={actions.onDragEnd}
+        onDragCancel={actions.onDragCancel}
+        onPlayheadCancel={() => setDraggedPlayheadSeconds(null)}
         onTapSeconds={actions.onTapSeconds}
         onPlayheadDrag={setDraggedPlayheadSeconds}
         onPlayheadMove={(seconds) => {
