@@ -394,15 +394,23 @@ export const BookBookmarkSheet = ({ mode }: { mode: "add" | "detail" }) => {
         onDragStart: playback.pauseForEdit,
         onDragChange: range.showDrag,
         onDragEnd: range.endDrag,
+        onDragCancel: range.cancelDrag,
         onTapSeconds: playback.tapAt,
         onPlayToggle: playback.togglePlay,
         onMarkIn: () => range.markIn(playback.playheadSeconds),
         onMarkOut: () => range.markOut(playback.playheadSeconds),
         onNudge: range.nudge,
+        onNudgeEdgeSelect: (edge) => range.revealEdge(edge),
         onZoom: range.zoom,
-        onReset: playback.reset,
+        onReset: () => {
+          range.revealStart();
+          playback.reset();
+        },
         onPlayheadMove: playback.movePlayhead,
-        onPlayTail: playback.playTail,
+        onPlayTail: () => {
+          range.revealTail();
+          playback.playTail();
+        },
         onExportAudio: () => void clipExport.exportAudio(),
         onExportTranscript: () => void clipExport.exportTranscript(),
       }}

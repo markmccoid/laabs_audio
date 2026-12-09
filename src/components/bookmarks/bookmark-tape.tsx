@@ -3,21 +3,24 @@ import {
   resolveEdgeAutoScroll,
   resolveEdgeBounds,
   resolveFineScrubRate,
+  resolvePinchWindow,
   resolveTickSteps,
   type BookmarkSheetKind,
   type TrimWindow,
 } from "@/bookmarks/bookmark-sheet-model";
 import { impactAsync, ImpactFeedbackStyle, selectionAsync } from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Text, TextInput, View, type LayoutChangeEvent } from "react-native";
+import { Text, View, type LayoutChangeEvent } from "react-native";
 import {
   GestureDetector,
   useCompetingGestures,
   usePanGesture,
+  usePinchGesture,
+  useSimultaneousGestures,
   useTapGesture,
 } from "react-native-gesture-handler";
 import Animated, {
-  useAnimatedProps,
+  useAnimatedReaction,
   useAnimatedStyle,
   useFrameCallback,
   useSharedValue,
@@ -36,6 +39,8 @@ import { scheduleOnRN } from "react-native-worklets";
  *   scrolls with it.
  * - Clip: drag the grip under the clip (which shows its length) to move the whole clip.
  * - Drag the empty tape to pan; tap it to set the playhead there.
+ * - Pinch anywhere to zoom (any span, no preset snapping); moving both fingers pans too.
+ *   A pinch that lands mid-drag cancels the drag and puts the handle back.
  * - The playhead (red) rises above the track to a dot; drag the dot to move it. Touching
  *   the dot engages it (haptic + the dot and the sheet's readout spring larger).
  *
@@ -78,6 +83,10 @@ type Props = {
   onDragChange: (edge: TapeEdge, startSeconds: number, endSeconds: number, rate: number) => void;
   onDragEnd: (edge: TapeEdge, startSeconds: number, endSeconds: number) => void;
   onTapSeconds: (seconds: number) => void;
+  /** A handle drag was cancelled by a pinch: drop any live range shown for it. */
+  onDragCancel?: () => void;
+  /** A playhead drag was cancelled by a pinch: drop the live readout. */
+  onPlayheadCancel?: () => void;
   /** The playhead dot was dragged and released here. */
   onPlayheadMove: (seconds: number) => void;
   /** Whole-second updates while the playhead dot is being dragged (for a live readout). */
@@ -110,11 +119,7 @@ const BUBBLE_WIDTH = 180;
 const CLIP_FILL_OPACITY = 0.18;
 const MOVE_BAND_OPACITY = 0.1;
 
-const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
-
-/** Runs on the UI thread, so it cannot reuse the JS-side `formatBookmarkDraftTime`. */
 const formatTickLabel = (seconds: number) => {
-  "worklet";
   const total = Math.max(0, Math.round(seconds));
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor((total % 3600) / 60);
@@ -136,7 +141,6 @@ const Tick = ({
   width,
   duration,
   color,
-  labelColor,
 }: {
   index: number;
   major: boolean;
@@ -145,7 +149,6 @@ const Tick = ({
   width: SharedValue<number>;
   duration: SharedValue<number>;
   color: string;
-  labelColor: string;
 }) => {
   const tickTime = () => {
     "worklet";
@@ -168,33 +171,11 @@ const Tick = ({
       transform: [{ translateX: toX(time, windowStart.get(), span.get(), width.get()) }],
     };
   });
-  const labelProps = useAnimatedProps(() => {
-    const { time } = tickTime();
-    return { text: formatTickLabel(time), defaultValue: formatTickLabel(time) } as never;
-  });
   return (
     <Animated.View
       pointerEvents="none"
       style={[{ position: "absolute", left: 0, top: 0, bottom: 0, width: 1 }, style]}
     >
-      {major ? (
-        <AnimatedTextInput
-          editable={false}
-          underlineColorAndroid="transparent"
-          animatedProps={labelProps}
-          style={{
-            position: "absolute",
-            top: 0,
-            left: 3,
-            width: 64,
-            padding: 0,
-            color: labelColor,
-            fontSize: 10,
-            fontWeight: "600",
-            fontVariant: ["tabular-nums"],
-          }}
-        />
-      ) : null}
       <View
         style={{
           position: "absolute",
@@ -207,6 +188,121 @@ const Tick = ({
         }}
       />
     </Animated.View>
+  );
+};
+
+/**
+ * The ruler's time labels. Each label is plain text pinned to a fixed moment, rendered by
+ * React for the window plus a span either side (so a pan never outruns them); only their
+ * positions move on the UI thread. Animating a recycled label's text instead left stale
+ * times on screen.
+ */
+type LabelSet = { step: number; from: number; to: number };
+
+const RulerLabel = ({
+  seconds,
+  step,
+  windowStart,
+  span,
+  width,
+  duration,
+  color,
+}: {
+  seconds: number;
+  step: number;
+  windowStart: SharedValue<number>;
+  span: SharedValue<number>;
+  width: SharedValue<number>;
+  duration: SharedValue<number>;
+  color: string;
+}) => {
+  const style = useAnimatedStyle(() => {
+    const ws = windowStart.get();
+    const sp = span.get();
+    const inWindow = seconds >= ws - 0.001 && seconds <= ws + sp + 0.001 && seconds <= duration.get();
+    // Mid-zoom, until React catches up with a new step, labels of the old step stay hidden.
+    const current = resolveTickSteps(sp).major === step;
+    return {
+      opacity: inWindow && current ? 1 : 0,
+      transform: [{ translateX: toX(seconds, ws, sp, width.get()) + 3 }],
+    };
+  });
+  return (
+    <Animated.Text
+      pointerEvents="none"
+      numberOfLines={1}
+      style={[
+        {
+          position: "absolute",
+          top: 0,
+          left: 0,
+          width: 64,
+          color,
+          fontSize: 10,
+          fontWeight: "600",
+          fontVariant: ["tabular-nums"],
+        },
+        style,
+      ]}
+    >
+      {formatTickLabel(seconds)}
+    </Animated.Text>
+  );
+};
+
+const RulerLabels = ({
+  windowStart,
+  span,
+  width,
+  duration,
+  color,
+}: {
+  windowStart: SharedValue<number>;
+  span: SharedValue<number>;
+  width: SharedValue<number>;
+  duration: SharedValue<number>;
+  color: string;
+}) => {
+  const [labelSet, setLabelSet] = useState<LabelSet | null>(null);
+  /** What React has rendered (or been asked to), readable on the UI thread. */
+  const covered = useSharedValue<LabelSet>({ step: 0, from: 0, to: -1 });
+  useAnimatedReaction(
+    () => ({ ws: windowStart.get(), sp: span.get() }),
+    ({ ws, sp }) => {
+      const step = resolveTickSteps(sp).major;
+      const have = covered.get();
+      if (have.step === step && ws >= have.from && ws + sp <= have.to) return;
+      const next = {
+        step,
+        from: Math.max(0, Math.floor((ws - sp) / step) * step),
+        to: Math.ceil((ws + 2 * sp) / step) * step,
+      };
+      covered.set(next);
+      scheduleOnRN(setLabelSet, next);
+    },
+  );
+  const times = useMemo(() => {
+    if (!labelSet) return [];
+    const list: number[] = [];
+    for (let t = labelSet.from; t <= labelSet.to; t += labelSet.step) list.push(t);
+    return list;
+  }, [labelSet]);
+  if (!labelSet) return null;
+  return (
+    <>
+      {times.map((seconds) => (
+        <RulerLabel
+          key={seconds}
+          seconds={seconds}
+          step={labelSet.step}
+          windowStart={windowStart}
+          span={span}
+          width={width}
+          duration={duration}
+          color={color}
+        />
+      ))}
+    </>
   );
 };
 
@@ -230,6 +326,8 @@ export const BookmarkTape = ({
   onTapSeconds,
   onPlayheadMove,
   onPlayheadDrag,
+  onDragCancel,
+  onPlayheadCancel,
 }: Props) => {
   const width = useSharedValue(0);
   const windowStart = useSharedValue(window.startSeconds);
@@ -252,6 +350,20 @@ export const BookmarkTape = ({
   const travel = useSharedValue(0);
   const lastReportedSecond = useSharedValue(-1);
   const lastRate = useSharedValue(1);
+  /** Where a handle (or the playhead) was when its drag began, to put it back if a pinch takes over. */
+  const dragOriginStart = useSharedValue(0);
+  const dragOriginEnd = useSharedValue(0);
+  const dragOriginPlayhead = useSharedValue(0);
+  /** Set once a second finger turns this touch into a pinch; the rest of the touch is the pinch's. */
+  const pinched = useSharedValue(false);
+  const twoFingerActive = useSharedValue(false);
+  const pinchOn = useSharedValue(false);
+  const twoPanOn = useSharedValue(false);
+  const focalX = useSharedValue(0);
+  const pinchScale = useSharedValue(1);
+  const pinchScaleBase = useSharedValue(1);
+  const pinchAnchor = useSharedValue(0);
+  const pinchStartSpan = useSharedValue(0);
   const [dragBubble, setDragBubble] = useState<{
     edge: TapeEdge;
     seconds: number;
@@ -260,9 +372,29 @@ export const BookmarkTape = ({
     rate: number;
   } | null>(null);
 
-  const latest = useRef({ onWindowChange, onDragStart, onDragChange, onDragEnd, onTapSeconds, onPlayheadMove, onPlayheadDrag });
+  const latest = useRef({
+    onWindowChange,
+    onDragStart,
+    onDragChange,
+    onDragEnd,
+    onTapSeconds,
+    onPlayheadMove,
+    onPlayheadDrag,
+    onDragCancel,
+    onPlayheadCancel,
+  });
   useEffect(() => {
-    latest.current = { onWindowChange, onDragStart, onDragChange, onDragEnd, onTapSeconds, onPlayheadMove, onPlayheadDrag };
+    latest.current = {
+      onWindowChange,
+      onDragStart,
+      onDragChange,
+      onDragEnd,
+      onTapSeconds,
+      onPlayheadMove,
+      onPlayheadDrag,
+      onDragCancel,
+      onPlayheadCancel,
+    };
   });
 
   // Props → UI thread (never while a finger owns the value).
@@ -334,6 +466,11 @@ export const BookmarkTape = ({
   );
   const handleWindowEnd = useCallback((nextWindowStart: number, nextSpan: number) => {
     latest.current.onWindowChange({ startSeconds: nextWindowStart, spanSeconds: nextSpan });
+  }, []);
+  const handleDragCancel = useCallback((wasPlayhead: boolean) => {
+    setDragBubble(null);
+    if (wasPlayhead) latest.current.onPlayheadCancel?.();
+    else latest.current.onDragCancel?.();
   }, []);
   const handleTap = useCallback((seconds: number) => {
     void impactAsync(ImpactFeedbackStyle.Light).catch(() => undefined);
@@ -448,6 +585,7 @@ export const BookmarkTape = ({
     failOffsetY: [-14, 14],
     onBegin: (event) => {
       "worklet";
+      pinched.set(false);
       const w = width.get();
       const ws = windowStart.get();
       const sp = span.get();
@@ -487,8 +625,13 @@ export const BookmarkTape = ({
     },
     onActivate: () => {
       "worklet";
+      // A pinch got here first: this touch belongs to it.
+      if (pinched.get()) return;
       dragging.set(true);
       panOrigin.set(windowStart.get());
+      dragOriginStart.set(start.get());
+      dragOriginEnd.set(end.get());
+      dragOriginPlayhead.set(playhead.get());
       lastTranslationX.set(0);
       lastDirection.set(0);
       travel.set(0);
@@ -503,6 +646,7 @@ export const BookmarkTape = ({
     },
     onUpdate: (event) => {
       "worklet";
+      if (pinched.get()) return;
       const w = width.get();
       if (w <= 0) return;
       const current = target.get();
@@ -537,10 +681,12 @@ export const BookmarkTape = ({
       dragging.set(false);
       target.set(TARGET_NONE);
       if (current === TARGET_CLIP) gripLift.set(withSpring(0, ENGAGE_SPRING));
-      if (current === TARGET_PLAYHEAD) {
+      if (current === TARGET_PLAYHEAD && !pinched.get()) {
         engaged.set(withSpring(0, ENGAGE_SPRING));
         scheduleOnRN(handlePlayheadRelease);
       }
+      // A pinch took this touch over: it already cancelled any drag and owns the window.
+      if (pinched.get()) return;
       if (!wasDragging) return;
       if (current === TARGET_WINDOW) {
         scheduleOnRN(handleWindowEnd, windowStart.get(), span.get());
@@ -575,7 +721,131 @@ export const BookmarkTape = ({
     },
   });
 
-  const tapeGesture = useCompetingGestures(pan, tap);
+  /**
+   * Two fingers own the window: a pinch zooms, and two fingers moving together pan. iOS only
+   * starts a pinch once the finger spread changes, so a separate two-finger pan catches a
+   * pure slide. Whichever starts first takes the touch over; both feed one window.
+   */
+  const takeOverForTwoFingers = () => {
+    "worklet";
+    pinched.set(true);
+    if (twoFingerActive.get()) return;
+    twoFingerActive.set(true);
+    const current = target.get();
+    // Mid-drag: put the handle (or playhead) back where it started and drop the drag.
+    if (dragging.get() && current !== TARGET_WINDOW && current !== TARGET_NONE) {
+      scheduleOnRN(setAutoScrollActive, false);
+      if (current === TARGET_PLAYHEAD) {
+        playhead.set(dragOriginPlayhead.get());
+      } else {
+        start.set(dragOriginStart.get());
+        end.set(dragOriginEnd.get());
+      }
+      scheduleOnRN(handleDragCancel, current === TARGET_PLAYHEAD);
+    }
+    // Grabbed but maybe not yet dragging: let go of the grip / playhead dot either way.
+    if (current === TARGET_CLIP) gripLift.set(withSpring(0, ENGAGE_SPRING));
+    if (current === TARGET_PLAYHEAD) engaged.set(withSpring(0, ENGAGE_SPRING));
+    // Hold the window against prop syncs while the fingers own it.
+    target.set(TARGET_WINDOW);
+    dragging.set(true);
+  };
+
+  /** Re-anchor on the moment under the fingers now, keeping the current span. */
+  const rebaseTwoFingers = () => {
+    "worklet";
+    const w = width.get();
+    if (w <= 0) return;
+    pinchStartSpan.set(span.get());
+    pinchAnchor.set(windowStart.get() + (focalX.get() / w) * span.get());
+    pinchScaleBase.set(pinchScale.get());
+  };
+
+  const updateTwoFingers = () => {
+    "worklet";
+    const w = width.get();
+    if (w <= 0 || !twoFingerActive.get()) return;
+    const next = resolvePinchWindow({
+      anchorSeconds: pinchAnchor.get(),
+      focalFraction: focalX.get() / w,
+      startSpanSeconds: pinchStartSpan.get(),
+      scale: pinchScale.get() / pinchScaleBase.get(),
+      durationSeconds: duration.get(),
+    });
+    span.set(next.spanSeconds);
+    windowStart.set(next.startSeconds);
+  };
+
+  /** One of the two-finger gestures ended: commit once neither is running. */
+  const releaseTwoFingers = () => {
+    "worklet";
+    if (!twoFingerActive.get()) return;
+    if (pinchOn.get() || twoPanOn.get()) {
+      rebaseTwoFingers();
+      return;
+    }
+    twoFingerActive.set(false);
+    dragging.set(false);
+    target.set(TARGET_NONE);
+    scheduleOnRN(handleWindowEnd, windowStart.get(), span.get());
+  };
+
+  const pinch = usePinchGesture({
+    enabled: !disabled,
+    onActivate: (event) => {
+      "worklet";
+      takeOverForTwoFingers();
+      pinchOn.set(true);
+      focalX.set(event.focalX);
+      pinchScale.set(event.scale);
+      rebaseTwoFingers();
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (!pinchOn.get()) return;
+      focalX.set(event.focalX);
+      pinchScale.set(event.scale);
+      updateTwoFingers();
+    },
+    onFinalize: () => {
+      "worklet";
+      if (!pinchOn.get()) return;
+      pinchOn.set(false);
+      pinchScale.set(1);
+      releaseTwoFingers();
+    },
+  });
+
+  const twoFingerPan = usePanGesture({
+    enabled: !disabled,
+    minPointers: 2,
+    maxPointers: 2,
+    minDistance: 4,
+    onActivate: (event) => {
+      "worklet";
+      takeOverForTwoFingers();
+      twoPanOn.set(true);
+      focalX.set(event.x);
+      rebaseTwoFingers();
+    },
+    onUpdate: (event) => {
+      "worklet";
+      if (!twoPanOn.get()) return;
+      focalX.set(event.x);
+      updateTwoFingers();
+    },
+    onFinalize: () => {
+      "worklet";
+      if (!twoPanOn.get()) return;
+      twoPanOn.set(false);
+      releaseTwoFingers();
+    },
+  });
+
+  // The two-finger gestures run alongside the one-finger pan (which stands down once they
+  // take over); a tap only wins when nothing moves.
+  const panAndPinch = useSimultaneousGestures(pan, pinch, twoFingerPan);
+  const tapeGesture = useCompetingGestures(panAndPinch, tap);
 
   const onTapeLayout = useCallback(
     (event: LayoutChangeEvent) => width.set(event.nativeEvent.layout.width),
@@ -694,7 +964,6 @@ export const BookmarkTape = ({
               width={width}
               duration={duration}
               color={colors.textMuted}
-              labelColor={colors.textMuted}
             />
           ))}
           {Array.from({ length: MAJOR_TICK_POOL }, (_, index) => (
@@ -707,9 +976,9 @@ export const BookmarkTape = ({
               width={width}
               duration={duration}
               color={colors.border}
-              labelColor={colors.textMuted}
             />
           ))}
+          <RulerLabels windowStart={windowStart} span={span} width={width} duration={duration} color={colors.textMuted} />
           {nearbyChapterStarts.map((seconds) => (
             <ChapterMark
               key={`chapter-${seconds}`}

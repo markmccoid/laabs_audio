@@ -9,6 +9,8 @@ import {
   resolveClipSeedFromPoint,
   resolveEffectiveSpan,
   resolveInitialWindow,
+  resolvePreviewTailRange,
+  revealInWindow,
   snapToNearestBoundary,
   zoomWindowAround,
   type BookmarkSheetKind,
@@ -173,22 +175,59 @@ export const useBookmarkSheetRange = ({
     );
   };
 
+  /** A drag was abandoned (a pinch took over): show the committed range again. */
+  const cancelDrag = () => setLiveRange(null);
+
+  /** Scroll (not zoom) so `range` is on the Tape; a window already showing it stays put. */
+  const reveal = (range: ClipRange, align: "start" | "end") => {
+    if (!trimWindow) return;
+    const next = revealInWindow({ window: trimWindow, range, align, durationSeconds });
+    if (next !== trimWindow) setStoredWindow(next);
+  };
+
+  /** Bring one edge into view: the start (or pin) anchors left, the end anchors right. */
+  const revealEdge = (edge: TapeEdge, range: ClipRange = committedRange) => {
+    if (edge === "end") {
+      reveal({ startSeconds: range.endSeconds, endSeconds: range.endSeconds }, "end");
+      return;
+    }
+    if (edge === "clip") {
+      reveal(range, "start");
+      return;
+    }
+    reveal({ startSeconds: range.startSeconds, endSeconds: range.startSeconds }, "start");
+  };
+
+  /** Reset: bring the clip start (or the pin) into view. */
+  const revealStart = () => revealEdge("start");
+
+  /** Last 5s: bring the clip's tail into view. */
+  const revealTail = () => {
+    if (!isClip) return;
+    reveal(resolvePreviewTailRange(committedRange), "end");
+  };
+
   const nudge = (edge: TapeEdge, delta: number) => {
     if (edge === "pin" || !isClip) {
       commitPin(draft.positionSeconds + delta);
+      const pin = quantizePointSeconds(draft.positionSeconds + delta, durationSeconds);
+      reveal({ startSeconds: pin, endSeconds: pin }, "start");
       return;
     }
     const { startSeconds, endSeconds } = committedRange;
     if (edge === "clip") {
       endDrag("clip", startSeconds + delta, endSeconds + delta);
+      // Lead with the end the clip is moving toward.
+      reveal({ startSeconds: startSeconds + delta, endSeconds: endSeconds + delta }, delta > 0 ? "end" : "start");
       return;
     }
-    commitClip(
+    const next = commitClip(
       edge === "start"
         ? { startSeconds: startSeconds + delta, endSeconds }
         : { startSeconds, endSeconds: endSeconds + delta },
       edge,
     );
+    revealEdge(edge, next);
   };
 
   /** Set Start at the playhead (Pin Here for a point). */
@@ -255,10 +294,14 @@ export const useBookmarkSheetRange = ({
     changeKind,
     showDrag,
     endDrag,
+    cancelDrag,
     nudge,
     markIn,
     markOut,
     zoom,
+    revealEdge,
+    revealStart,
+    revealTail,
     showRecord,
   };
 };

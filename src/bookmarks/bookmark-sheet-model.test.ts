@@ -11,9 +11,11 @@ import {
   resolveFineScrubRate,
   resolveInitialWindow,
   resolvePointSeedSeconds,
+  resolvePinchWindow,
   resolvePreviewTailRange,
   resolveSheetResume,
   resolveTickSteps,
+  revealInWindow,
   snapToNearestBoundary,
   zoomWindowAround,
 } from "./bookmark-sheet-model";
@@ -227,5 +229,72 @@ describe("default title", () => {
       "Chapter 3 · 1:02:05",
     );
     expect(resolveDefaultBookmarkTitle({ startSeconds: 65, kind: "clip" })).toBe("Clip · 01:05");
+  });
+});
+
+describe("reveal in window", () => {
+  const duration = 3600;
+  // A 15-minute clip from 10:00 to 25:00 seen through a 5-minute window in the middle.
+  const clip = { startSeconds: 600, endSeconds: 1500 };
+  const window = { startSeconds: 900, spanSeconds: 300 };
+
+  it("Reset scrolls the clip start just inside the left edge", () => {
+    const next = revealInWindow({
+      window,
+      range: { startSeconds: clip.startSeconds, endSeconds: clip.startSeconds },
+      align: "start",
+      durationSeconds: duration,
+    });
+    expect(next).toEqual({ startSeconds: 570, spanSeconds: 300 });
+  });
+
+  it("Last 5s scrolls the clip end just inside the right edge", () => {
+    const next = revealInWindow({
+      window,
+      range: resolvePreviewTailRange(clip),
+      align: "end",
+      durationSeconds: duration,
+    });
+    expect(next).toEqual({ startSeconds: 1230, spanSeconds: 300 });
+  });
+
+  it("keeps a window that already shows the range", () => {
+    const shown = { startSeconds: 500, spanSeconds: 300 };
+    expect(
+      revealInWindow({ window: shown, range: { startSeconds: 600, endSeconds: 600 }, align: "start", durationSeconds: duration }),
+    ).toBe(shown);
+  });
+
+  it("stays inside the media", () => {
+    expect(
+      revealInWindow({ window, range: { startSeconds: 10, endSeconds: 10 }, align: "start", durationSeconds: duration }),
+    ).toEqual({ startSeconds: 0, spanSeconds: 300 });
+    expect(
+      revealInWindow({ window, range: { startSeconds: 3595, endSeconds: 3600 }, align: "end", durationSeconds: duration }),
+    ).toEqual({ startSeconds: 3300, spanSeconds: 300 });
+  });
+});
+
+describe("pinch zoom", () => {
+  const duration = 36_000;
+  const base = { anchorSeconds: 1000, focalFraction: 0.5, startSpanSeconds: 300, durationSeconds: duration };
+
+  it("zooms freely around the moment under the fingers", () => {
+    expect(resolvePinchWindow({ ...base, scale: 2 })).toEqual({ startSeconds: 925, spanSeconds: 150 });
+    expect(resolvePinchWindow({ ...base, scale: 0.8 })).toEqual({ startSeconds: 812.5, spanSeconds: 375 });
+  });
+
+  it("pans with the fingers: the anchor follows the focal point", () => {
+    expect(resolvePinchWindow({ ...base, scale: 1, focalFraction: 0.25 })).toEqual({ startSeconds: 925, spanSeconds: 300 });
+  });
+
+  it("stays between the smallest and largest presets", () => {
+    expect(resolvePinchWindow({ ...base, scale: 100 }).spanSeconds).toBe(15);
+    expect(resolvePinchWindow({ ...base, scale: 0.01 }).spanSeconds).toBe(3600);
+  });
+
+  it("never zooms out past a short book, nor scrolls off either end", () => {
+    expect(resolvePinchWindow({ ...base, scale: 0.01, durationSeconds: 1200 })).toEqual({ startSeconds: 0, spanSeconds: 1200 });
+    expect(resolvePinchWindow({ ...base, anchorSeconds: 5, scale: 1 }).startSeconds).toBe(0);
   });
 });
