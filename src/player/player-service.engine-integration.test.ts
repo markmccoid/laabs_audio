@@ -63,7 +63,9 @@ function createBridge() {
       const snapshot = bridge.snapshot();
       return { schemaVersion: 1, ownerId: snapshot.ownerId, libraryItemId: snapshot.libraryItemId,
         episodeId: snapshot.episodeId, sequence: snapshot.positionSequence, playbackGeneration: snapshot.playbackGeneration,
-        positionRevision: snapshot.positionRevision, positionMs: snapshot.position,
+        // Like the native ledger: book position = the file's start offset + its own time.
+        positionRevision: snapshot.positionRevision,
+        positionMs: (bridge.options?.listeningContext?.trackStartOffsetMs ?? 0) + snapshot.position,
         trackPositionMs: snapshot.position, durationMs: snapshot.duration, isFinished: false,
         committedAt: Date.now(), syncedThroughSequence: snapshot.positionSequence, projectedThroughSequence: 0 };
     },
@@ -332,6 +334,38 @@ describe("public player requests through the real audio engine", () => {
     expect(mockBridge.state).toBe("PLAYING");
     expect(playbackStore.getState().positionMs).toBeGreaterThanOrEqual(180_000);
     expect(playbackStore.getState().isPreparingPlayback).toBe(false);
+  });
+
+  it("keeps playing when a chapter jump crosses into a later streamed audio file", async () => {
+    jest.mocked(playbackApi.getPlayInfo).mockResolvedValue({
+      ...session(), duration: 4800,
+      chapters: [{ id: 0, start: 0, end: 2400, title: "CD1" }, { id: 1, start: 2400, end: 4800, title: "CD2" }],
+      audioTracks: [
+        { index: 1, duration: 2400, startOffset: 0, contentUrl: "/session/cd1.mp3", mimeType: "audio/mpeg" },
+        { index: 2, duration: 2400, startOffset: 2400, contentUrl: "/session/cd2.mp3", mimeType: "audio/mpeg" },
+      ],
+    } as any);
+    let started = false;
+    const start = playerService.requestStart("book").finally(() => { started = true; });
+    await flushUntil(() => started);
+    await start;
+    expect(mockBridge.state).toBe("PLAYING");
+
+    let jumped = false;
+    const jump = playerService.jumpToChapter(1).then(
+      () => { jumped = true; return null; },
+      (error) => { jumped = true; return error; },
+    );
+    await flushUntil(() => jumped);
+    expect(await jump).toBeNull();
+    expect(AudioPro.play).toHaveBeenCalledTimes(2);
+    expect(mockBridge.track?.url).toContain("cd2.mp3");
+    expect(mockBridge.state).toBe("PLAYING");
+    expect(playbackStore.getState()).toMatchObject({ currentTrackIndex: 1,
+      playbackState: "playing", requestedPlaybackState: "playing", error: null });
+    // Playing from CD2's start (the fake clock has advanced a little since).
+    expect(playbackStore.getState().positionMs).toBeGreaterThanOrEqual(2_400_000);
+    expect(playbackStore.getState().positionMs).toBeLessThan(2_402_000);
   });
 
   it("clears preparation with an error when native readiness never arrives", async () => {

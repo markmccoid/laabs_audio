@@ -148,6 +148,61 @@ describe("audio engine track replacement", () => {
     expect(didResolve).toBe(true);
   });
 
+  it("settles an autoPlay replacement on native ready once start is gated by a request command", async () => {
+    const engine = createAudioEngine();
+    // The service has published a Play request: native now starts only on resumeRequested,
+    // and load() revokes that release, so native settles PAUSED after the initial seek.
+    engine.setRequestedPlaybackState("playing", "book-1");
+    let didResolve = false;
+    const load = engine
+      .load(
+        {
+          id: "track-2",
+          libraryItemId: "book-1",
+          sessionId: "local",
+          trackIndex: 1,
+          title: "Book",
+          author: "Author",
+          artworkUri: "file:///cover.png",
+          durationMs: 10_000,
+          startOffsetMs: 10_000,
+          source: { uri: "https://example.com/track-2.mp3" },
+        },
+        { autoPlay: true, initialPositionMs: 0 },
+      )
+      .then(() => {
+        didResolve = true;
+      });
+    for (
+      let index = 0;
+      index < 10 && !jest.mocked(AudioPro.play).mock.calls.length;
+      index += 1
+    ) {
+      await Promise.resolve();
+    }
+    expect(AudioPro.play).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "track-2" }),
+      expect.objectContaining({
+        autoPlay: true,
+        playbackRequestCommandId: expect.any(String),
+      }),
+    );
+
+    mockState = "PAUSED";
+    mockListener?.({
+      type: AudioProEventType.STATE_CHANGED,
+      track: { id: "track-2" },
+      payload: {
+        state: AudioProState.PAUSED,
+        position: 0,
+        duration: 10_000,
+        initialSeekPending: false,
+      },
+    });
+    await load;
+    expect(didResolve).toBe(true);
+  });
+
   it("does not report a natural STOPPED boundary as a user-visible pause", () => {
     const engine = createAudioEngine();
     const onStatus = jest.fn();
