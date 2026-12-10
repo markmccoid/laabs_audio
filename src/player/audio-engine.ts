@@ -872,6 +872,16 @@ export const createAudioEngine = (): AudioEngine => {
         playbackRequestCommandId,
         playbackTargetId: options?.playbackTargetId ?? playbackTargetId,
       };
+      // Once a playback request command exists, native start is gated on an
+      // explicit resumeRequested for it (RequestedPlaybackState.startAllowed),
+      // and the pauseRequested above has just revoked that permission. Native
+      // then settles PAUSED after the initial seek and never auto-starts, so
+      // waiting for PLAYING here would hang until the readiness timeout (a
+      // cross-file seek while playing). Wait for a ready source instead; the
+      // caller releases it through play(). Only a load without a request
+      // command lets native honor autoPlay on its own.
+      const expectsNativeAutoStart =
+        Boolean(options?.autoPlay) && !currentPlayOptions.playbackRequestCommandId;
       // Register first: native readiness can arrive synchronously on a local file.
       const ready = waitForState(
         "track and initial seek to be ready",
@@ -892,7 +902,7 @@ export const createAudioEngine = (): AudioEngine => {
           )
             return false;
           const state = event.payload?.state ?? currentState;
-          return options?.autoPlay
+          return expectsNativeAutoStart
             ? state === AudioProState.PLAYING
             : isReadyState(state);
         },
@@ -926,7 +936,7 @@ export const createAudioEngine = (): AudioEngine => {
             snapshot.loadId !== loadId ||
             snapshot.initialSeekPending ||
             snapshot.trackId !== audioTrack.id ||
-            (options?.autoPlay
+            (expectsNativeAutoStart
               ? snapshot.state !== AudioProState.PLAYING
               : !isReadyState(snapshot.state)) ||
             (options.listeningContext.captureEnabled &&
