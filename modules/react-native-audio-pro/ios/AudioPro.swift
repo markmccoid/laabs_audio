@@ -1141,70 +1141,40 @@ class AudioPro: RCTEventEmitter {
         }
         if item.status == .readyToPlay { applyInitialSeek() }
 
-		// Fetch artwork asynchronously and update Now Playing info
-		DispatchQueue.global().async {
-			do {
-				// Check if artwork headers are provided
-				if let headers = options["headers"] as? NSDictionary, let artworkHeaders = headers["artwork"] as? NSDictionary {
-					// Create a simple URL request with headers
-					var request = URLRequest(url: artworkUrl)
-					for (key, value) in artworkHeaders {
-						if let headerField = key as? String, let headerValue = value as? String {
-							request.setValue(headerValue, forHTTPHeaderField: headerField)
-						}
+		// Fetch artwork asynchronously and update Now Playing info.
+		// Artwork is cosmetic: a failed or slow fetch must never stop playback, and a
+		// late result from a superseded load must not stamp the wrong cover on Now Playing.
+		let artworkLoadSerial = loadSerial
+		let applyArtwork: (Data?) -> Void = { [weak self] data in
+			guard let data, let image = UIImage(data: data) else {
+				self?.log("Artwork unavailable; continuing without it")
+				return
+			}
+			let mpmArtwork = MPMediaItemArtwork(boundsSize: image.size, requestHandler: { _ in image })
+			DispatchQueue.main.async {
+				guard let self, self.loadSerial == artworkLoadSerial else { return }
+				var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
+				currentInfo[MPMediaItemPropertyArtwork] = mpmArtwork
+				MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
+			}
+		}
+		if artworkUrl.isFileURL {
+			DispatchQueue.global(qos: .utility).async {
+				applyArtwork(try? Data(contentsOf: artworkUrl))
+			}
+		} else {
+			var request = URLRequest(url: artworkUrl, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 15)
+			if let headers = options["headers"] as? NSDictionary, let artworkHeaders = headers["artwork"] as? NSDictionary {
+				for (key, value) in artworkHeaders {
+					if let headerField = key as? String, let headerValue = value as? String {
+						request.setValue(headerValue, forHTTPHeaderField: headerField)
 					}
-
-					// Use a semaphore to make the async call synchronous in this background thread
-					let semaphore = DispatchSemaphore(value: 0)
-					var imageData: Data? = nil
-					var requestError: Error? = nil
-
-					URLSession.shared.dataTask(with: request) { (data, response, error) in
-						imageData = data
-						requestError = error
-						semaphore.signal()
-					}.resume()
-
-					// Wait for the request to complete
-					semaphore.wait()
-
-					if let error = requestError {
-						throw error
-					}
-
-					guard let data = imageData else {
-						throw NSError(domain: "AudioPro", code: 0, userInfo: [NSLocalizedDescriptionKey: "No image data received"])
-					}
-
-					guard let image = UIImage(data: data) else {
-						throw NSError(domain: "AudioPro", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid image data"])
-					}
-
-					let mpmArtwork = MPMediaItemArtwork(boundsSize: image.size, requestHandler: { _ in image })
-					DispatchQueue.main.async {
-						var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
-						currentInfo[MPMediaItemPropertyArtwork] = mpmArtwork
-						MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
-					}
-				} else {
-					// No headers, use simple Data initialization
-					let data = try Data(contentsOf: artworkUrl)
-					guard let image = UIImage(data: data) else {
-						throw NSError(domain: "AudioPro", code: 0, userInfo: [NSLocalizedDescriptionKey: "Invalid image data"])
-					}
-					let mpmArtwork = MPMediaItemArtwork(boundsSize: image.size, requestHandler: { _ in image })
-					DispatchQueue.main.async {
-						var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
-						currentInfo[MPMediaItemPropertyArtwork] = mpmArtwork
-						MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
-					}
-				}
-			} catch {
-				DispatchQueue.main.async {
-					self.onError(error.localizedDescription)
-					self.cleanup()
 				}
 			}
+			URLSession.shared.dataTask(with: request) { data, response, error in
+				let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+				applyArtwork(error == nil && (200..<300).contains(status) ? data : nil)
+			}.resume()
 		}
 	}
 

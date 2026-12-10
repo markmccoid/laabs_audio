@@ -107,6 +107,43 @@ describe("widget artwork cache", () => {
     );
   });
 
+  it("reuses a downloaded versioned cover across token changes", async () => {
+    const harness = createHarness();
+    const destination = `${sharedContainerUri}/ExpoWidgets/cover-item-1-v1700000000.jpg`;
+
+    await expect(
+      harness.artworkCache.prepare({
+        sourceUri: "https://abs.test/api/items/item-1/cover?format=webp&width=600&v=1700000000&token=a",
+        libraryItemId: "item-1",
+      }),
+    ).resolves.toBe(destination);
+    await expect(
+      harness.artworkCache.prepare({
+        sourceUri: "https://abs.test/api/items/item-1/cover?format=webp&width=600&v=1700000000&token=b",
+        libraryItemId: "item-1",
+      }),
+    ).resolves.toBe(destination);
+
+    expect(harness.downloadFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("downloads again when the cover version changes", async () => {
+    const harness = createHarness();
+
+    await harness.artworkCache.prepare({
+      sourceUri: "https://abs.test/api/items/item-1/cover?v=1&token=a",
+      libraryItemId: "item-1",
+    });
+    await expect(
+      harness.artworkCache.prepare({
+        sourceUri: "https://abs.test/api/items/item-1/cover?v=2&token=a",
+        libraryItemId: "item-1",
+      }),
+    ).resolves.toBe(`${sharedContainerUri}/ExpoWidgets/cover-item-1-v2.jpg`);
+
+    expect(harness.downloadFile).toHaveBeenCalledTimes(2);
+  });
+
   it("copies local artwork and permits repeated updates", async () => {
     const harness = createHarness();
     const sourceUri = "file:///app/cache/current-cover.jpeg";

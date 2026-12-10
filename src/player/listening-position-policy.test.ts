@@ -1,4 +1,4 @@
-import { isAtListeningEnd, isStaleListeningPositionEvent, resolveConfirmedLoadPosition, resolveNativeResumePosition } from "./listening-position-policy";
+import { isAtListeningEnd, isStaleListeningPositionEvent, nativeResumeOverridesServer, resolveConfirmedLoadPosition, resolveNativeResumePosition } from "./listening-position-policy";
 
 describe("Listening Position ordering", () => {
   it("keeps a recovered native 45:00 rather than the requested 3:00", () => {
@@ -30,5 +30,32 @@ describe("isAtListeningEnd", () => {
   });
   it("never reports the end for an unknown duration", () => {
     expect(isAtListeningEnd({ positionMs: 0, durationMs: 0 })).toBe(false);
+  });
+});
+
+describe("nativeResumeOverridesServer", () => {
+  const synced = { positionMs: 60_000, sequence: 4, syncedThroughSequence: 4 };
+  const unsynced = { positionMs: 60_000, sequence: 5, syncedThroughSequence: 4 };
+
+  it("matches when resolveNativeResumePosition ignores the fallback", () => {
+    for (const fallbackPositionMs of [0, 30_000, 900_000]) {
+      expect(nativeResumeOverridesServer(unsynced)).toBe(true);
+      expect(resolveNativeResumePosition({
+        fallbackPositionMs, nativePositionMs: unsynced.positionMs,
+        nativeSequence: unsynced.sequence, syncedThroughSequence: unsynced.syncedThroughSequence,
+      })).toBe(unsynced.positionMs);
+      expect(nativeResumeOverridesServer(synced, 0)).toBe(true);
+      expect(resolveNativeResumePosition({
+        fallbackPositionMs, nativePositionMs: synced.positionMs,
+        nativeSequence: synced.sequence, syncedThroughSequence: synced.syncedThroughSequence,
+        pendingExplicitPositionMs: 0,
+      })).toBe(0);
+    }
+  });
+
+  it("still waits for the server when native evidence is synced or missing", () => {
+    expect(nativeResumeOverridesServer(synced)).toBe(false);
+    expect(nativeResumeOverridesServer(null)).toBe(false);
+    expect(nativeResumeOverridesServer(null, 0)).toBe(false);
   });
 });

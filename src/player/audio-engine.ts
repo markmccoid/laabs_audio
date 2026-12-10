@@ -124,7 +124,6 @@ const DEFAULT_READY_TIMEOUT_MS = 15000;
 const DEFAULT_PLAYING_TIMEOUT_MS = 15000;
 const DEFAULT_SEEK_TIMEOUT_MS = 5000;
 const NATIVE_SNAPSHOT_TIMEOUT_MS = 5000;
-const ARTWORK_TIMEOUT_MS = 2500;
 const SEEK_COMPLETE_TOLERANCE_MS = 1500;
 // AudioPro requires a valid artwork URL/string for each track.
 const DEFAULT_ARTWORK = DEFAULT_BOOK_COVER;
@@ -145,9 +144,6 @@ const ensureFileScheme = (uri: string) => {
   return uri;
 };
 
-const isRemoteHttpUri = (uri: string) =>
-  uri.startsWith("http://") || uri.startsWith("https://");
-const remoteArtworkValidationCache = new Map<string, string>();
 
 // Resolve a bundled asset module into a local file URI AudioPro can read.
 const resolveAssetFileUri = async (moduleId: number) => {
@@ -218,56 +214,12 @@ const awaitBounded = <T>(
     if (signal?.aborted) onAbort();
   });
 
-const validateRemoteArtworkUri = async (uri: string, signal?: AbortSignal) => {
-  const cached = remoteArtworkValidationCache.get(uri);
-  if (cached !== undefined) return cached;
-  const controller = new AbortController();
-  const onAbort = () => controller.abort();
-  signal?.addEventListener("abort", onAbort, { once: true });
-  if (signal?.aborted) controller.abort();
-  try {
-    const response = await awaitBounded(
-      fetch(uri, {
-        method: "GET",
-        cache: "no-store",
-        signal: controller.signal,
-      }),
-      ARTWORK_TIMEOUT_MS,
-      "artwork",
-      signal,
-    );
-    // Failed responses may reflect temporary network/server/auth conditions.
-    if (response.ok) remoteArtworkValidationCache.set(uri, uri);
-    return response.ok ? uri : null;
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return null;
-  } finally {
-    controller.abort();
-    signal?.removeEventListener("abort", onAbort);
-  }
-};
-
-// AudioPro validates artwork URLs, so only pass remote artwork that we have
-// verified resolves successfully for the current session.
-const resolveArtworkUri = async (
-  track: PlaybackQueueItem,
-  signal?: AbortSignal,
-) => {
-  if (track.artworkUri) {
-    const resolved = ensureFileScheme(track.artworkUri);
-    if (isRemoteHttpUri(resolved)) {
-      const validatedRemoteArtwork = await validateRemoteArtworkUri(
-        resolved,
-        signal,
-      );
-      if (validatedRemoteArtwork) {
-        return validatedRemoteArtwork;
-      }
-    } else {
-      return resolved;
-    }
-  }
+// Artwork never gates playback start. Native fetches it asynchronously, treats a
+// failure as "no artwork" (it used to abort playback, which is why JS once
+// pre-validated every remote cover with a blocking GET), and drops results from a
+// superseded load.
+const resolveArtworkUri = async (track: PlaybackQueueItem) => {
+  if (track.artworkUri) return ensureFileScheme(track.artworkUri);
   return resolveAssetFileUri(DEFAULT_ARTWORK);
 };
 
@@ -826,7 +778,7 @@ export const createAudioEngine = (): AudioEngine => {
       );
       assertCurrent();
       const artwork = await awaitBounded(
-        resolveArtworkUri(track, signal),
+        resolveArtworkUri(track),
         DEFAULT_READY_TIMEOUT_MS,
         "artwork resolution",
         signal,
@@ -899,7 +851,13 @@ export const createAudioEngine = (): AudioEngine => {
         AudioPro.setPlaybackSpeed(options.rate);
       }
 
-      const preciseTiming = await preciseTimingVerdict;
+      // Cancellable: a superseded load must not sit out the probe's own timeout.
+      const preciseTiming = await awaitBounded(
+        preciseTimingVerdict,
+        DEFAULT_READY_TIMEOUT_MS,
+        "timing probe",
+        signal,
+      );
       assertCurrent();
 
       currentPlayOptions = {

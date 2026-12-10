@@ -727,3 +727,23 @@ scene connects, still boots JS; the phone scene adopts that running root when th
 
 **Upgrade check.** Keep the `LAABSReactRuntime` call in `didConnect`; do not restore
 `PhoneSceneDelegate`.
+
+---
+
+## Change 20 — Artwork never stops playback (iOS)
+
+**Files:** `modules/react-native-audio-pro/ios/AudioPro.swift` (`play`, artwork fetch)
+**Date:** 2026-12-09
+
+A failed Now Playing artwork fetch used to call `onError` + `cleanup()`, killing the track that
+had just started. That forced JS to download every remote cover with a blocking `GET` before
+`play()` (up to 2.5s on the start path). Now:
+- Remote artwork goes through `URLSession` with a 15s timeout and `.returnCacheDataElseLoad`
+  (it used `Data(contentsOf:)`, which blocks a thread with no timeout and skips `URLCache`).
+  `file://` artwork still reads from disk.
+- Any failure (network, non-2xx, undecodable image) is logged and ignored.
+- The result is applied only if `loadSerial` still matches the load that requested it, so a
+  late cover from a superseded load cannot replace the current book's artwork.
+
+**Upgrade check.** Never reintroduce `onError`/`cleanup()` on the artwork path; JS no longer
+pre-validates artwork (`audio-engine.ts`).

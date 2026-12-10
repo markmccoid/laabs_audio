@@ -511,6 +511,18 @@ describe("startBookmarkSidecarSync", () => {
     expect(companion.writes).toHaveLength(1);
   });
 
+  it("waits for a playback load to settle before pulling", async () => {
+    playbackStore.setState({ libraryItemId: null, playbackState: "idle" });
+    fakeCompanion(remoteDoc());
+
+    playbackStore.setState({ libraryItemId, playbackState: "loading" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(companionClient.getSidecar).not.toHaveBeenCalled();
+
+    playbackStore.setState({ playbackState: "ready" });
+    await waitForExpect(() => expect(companionClient.getSidecar).toHaveBeenCalledTimes(1));
+  });
+
   it("does not pull again on Play right after the book's detail page pulled it", async () => {
     fakeCompanion(remoteDoc());
     await pullBookmarkSidecar(libraryItemId);

@@ -1,5 +1,5 @@
 import { MiniPlayerBottomAccessory } from "@/components/main-player/mini-player-bottom-accessory";
-import { useGetItemDetails } from "@/hooks/abs-data-hooks";
+import { useCachedBookSummary } from "@/hooks/abs-data-hooks";
 import { usePlaybackStore, usePlayerDisplayMedia } from "@/player";
 import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/device-books-store";
 import { useThemeColors } from "@/theme/use-app-theme";
@@ -17,9 +17,21 @@ export default function TabLayout() {
       ? resolveStoredDownloadCoverUri(state.downloadedBookData[miniPlayerLibraryItemId])
       : null,
   );
-  const { data: currentBook } = useGetItemDetails(
+  // Local-only (SQLite summary + downloads): this layout is always mounted, and a network
+  // item-details fetch here would compete with the stream at exactly the moment it starts.
+  const currentBook = useCachedBookSummary(
     isEpisodePlayback ? undefined : miniPlayerLibraryItemId || undefined,
   );
+  // Fallbacks from the loaded queue for books with no SQLite summary (Imported
+  // Audiobooks, downloaded-only mode). Only a local cover is used; the remote one is
+  // the Now Playing URL, and CoverImage already builds a thumb from the item id.
+  const queueAuthor = usePlaybackStore((state) =>
+    state.libraryItemId === miniPlayerLibraryItemId ? state.queue[0]?.author : undefined,
+  );
+  const queueLocalArtworkUri = usePlaybackStore((state) => {
+    const artworkUri = state.libraryItemId === miniPlayerLibraryItemId ? state.queue[0]?.artworkUri : undefined;
+    return artworkUri?.startsWith("file:") ? artworkUri : undefined;
+  });
   const themeColors = useThemeColors();
   const hasLoadedMedia = playerDisplayMedia.hasLoadedMedia;
   const shouldShowMiniPlayer = hasLoadedMedia || playerDisplayMedia.isPlaybackStartAttempt ||
@@ -29,8 +41,8 @@ export default function TabLayout() {
     : (currentBook?.title ?? playerDisplayMedia.displayTitle);
   const author = isEpisodePlayback
     ? (playerDisplayMedia.displaySecondaryTitle ?? "Podcast")
-    : currentBook?.author;
-  const coverUri = isEpisodePlayback ? undefined : currentBook?.coverFull;
+    : (currentBook?.author ?? queueAuthor);
+  const coverUri = isEpisodePlayback ? undefined : (currentBook?.coverFull ?? queueLocalArtworkUri);
   const handleToggle = async () => {
     try {
       await requestPlaybackToggleForIdentity({ libraryItemId: miniPlayerLibraryItemId,

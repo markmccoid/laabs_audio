@@ -84,6 +84,23 @@ const sourceKind = (sourceUri: string) => {
   return null;
 };
 
+/** The cover's `v=` cache-busting version (the item's updatedAt), if the URL has one. */
+const coverVersion = (sourceUri: string): string | null => {
+  const query = sourceUri.split("#", 1)[0].split("?")[1];
+  if (!query) return null;
+  for (const part of query.split("&")) {
+    const [key, value] = part.split("=");
+    if (key === "v" && value) {
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    }
+  }
+  return null;
+};
+
 const normalizeInput = ({
   sourceUri,
   libraryItemId,
@@ -95,12 +112,20 @@ const normalizeInput = ({
   const kind = sourceKind(normalizedSourceUri);
   if (!kind) return null;
 
+  // A versioned remote cover is immutable, so its file can be reused across launches
+  // and token rotations. Unversioned covers keep one file per item, refreshed each time.
+  const version = kind === "remote" ? coverVersion(normalizedSourceUri) : null;
+  const versionSuffix = version
+    ? `-v${sanitizeWidgetArtworkFilenameComponent(version)}`
+    : "";
+
   return {
     kind,
     sourceUri: normalizedSourceUri,
+    reusable: Boolean(version),
     filename: `cover-${sanitizeWidgetArtworkFilenameComponent(
       normalizedLibraryItemId,
-    )}.${artworkExtension(normalizedSourceUri)}`,
+    )}${versionSuffix}.${artworkExtension(normalizedSourceUri)}`,
   };
 };
 
@@ -145,10 +170,11 @@ export const createWidgetArtworkCache = (
       const cached = destinationFor(input);
       if (!cached) return null;
 
-      const { destination, directory, kind, sourceUri } = cached;
+      const { destination, directory, kind, sourceUri, reusable } = cached;
       directory.create({ intermediates: true, idempotent: true });
 
       if (kind === "remote") {
+        if (reusable && destination.exists) return destination.uri;
         const downloadedFile = await dependencies.downloadFile(
           sourceUri,
           destination,
