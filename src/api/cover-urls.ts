@@ -1,5 +1,8 @@
 import { authService } from "../auth/auth-service";
 import { authStore } from "../auth/auth-store";
+import { parseCoverVersion, versionCoverUrl } from "./cover-url-version";
+
+export { parseCoverVersion, versionCoverUrl };
 
 export type CoverFormat = "webp" | "jpeg";
 
@@ -16,19 +19,6 @@ export type CoverUrls = {
   full: string;
   thumbWithToken: string | null;
   fullWithToken: string | null;
-};
-
-export const versionCoverUrl = (
-  uri: string,
-  version: string | number | null | undefined,
-) => {
-  if (version === null || version === undefined) return uri;
-
-  const encodedVersion = encodeURIComponent(String(version));
-  const versionedExistingUri = uri.replace(/([?&])v=[^&]*/, `$1v=${encodedVersion}`);
-  if (versionedExistingUri !== uri) return versionedExistingUri;
-
-  return `${uri}${uri.includes("?") ? "&" : "?"}v=${encodedVersion}`;
 };
 
 export const buildCoverUrls = (itemId: string, options: CoverUrlOptions = {}): CoverUrls => {

@@ -1,5 +1,7 @@
 import { MiniPlayerBottomAccessory } from "@/components/main-player/mini-player-bottom-accessory";
 import { useCachedBookSummary } from "@/hooks/abs-data-hooks";
+import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
+import { resolveImportedCoverUri, useImportedBookRecord } from "@/imported/use-imported-books";
 import { usePlaybackStore, usePlayerDisplayMedia } from "@/player";
 import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/device-books-store";
 import { useThemeColors } from "@/theme/use-app-theme";
@@ -12,19 +14,24 @@ export default function TabLayout() {
   const miniPlayerLibraryItemId = playerDisplayMedia.displayLibraryItemId;
   const playbackError = usePlaybackStore((state) => state.error);
   const isEpisodePlayback = playerDisplayMedia.isEpisodePlayback;
+  const bookLibraryItemId = !isEpisodePlayback ? miniPlayerLibraryItemId || undefined : undefined;
   const localCoverUri = useDeviceBooksStore((state) =>
-    !isEpisodePlayback && miniPlayerLibraryItemId
-      ? resolveStoredDownloadCoverUri(state.downloadedBookData[miniPlayerLibraryItemId])
+    bookLibraryItemId
+      ? resolveStoredDownloadCoverUri(state.downloadedBookData[bookLibraryItemId])
       : null,
   );
-  // Local-only (SQLite summary + downloads): this layout is always mounted, and a network
-  // item-details fetch here would compete with the stream at exactly the moment it starts.
-  const currentBook = useCachedBookSummary(
-    isEpisodePlayback ? undefined : miniPlayerLibraryItemId || undefined,
+  const downloadedDetails = useDeviceBooksStore((state) =>
+    bookLibraryItemId ? state.downloadedDetailsById[bookLibraryItemId] : undefined,
   );
-  // Fallbacks from the loaded queue for books with no SQLite summary (Imported
-  // Audiobooks, downloaded-only mode). Only a local cover is used; the remote one is
-  // the Now Playing URL, and CoverImage already builds a thumb from the item id.
+  const importedRecord = useImportedBookRecord(
+    bookLibraryItemId && isImportedAudiobookId(bookLibraryItemId) ? bookLibraryItemId : null,
+  );
+  const importedCoverUri = importedRecord ? resolveImportedCoverUri(importedRecord) : null;
+  // Local-only (SQLite summary + downloads + imported): this layout is always mounted, and a
+  // network item-details fetch here would compete with the stream at the moment it starts.
+  const currentBook = useCachedBookSummary(bookLibraryItemId);
+  // Fallbacks from the loaded queue for books with no SQLite summary. Only a local cover
+  // is used; CoverImage already builds a thumb URL from the item id for remote books.
   const queueAuthor = usePlaybackStore((state) =>
     state.libraryItemId === miniPlayerLibraryItemId ? state.queue[0]?.author : undefined,
   );
@@ -36,13 +43,22 @@ export default function TabLayout() {
   const hasLoadedMedia = playerDisplayMedia.hasLoadedMedia;
   const shouldShowMiniPlayer = hasLoadedMedia || playerDisplayMedia.isPlaybackStartAttempt ||
     Boolean(playbackError && miniPlayerLibraryItemId);
+  const downloadedTitle = downloadedDetails?.media?.metadata?.title;
+  const downloadedAuthor =
+    downloadedDetails?.media?.metadata?.authorName ??
+    downloadedDetails?.media?.metadata?.authors
+      ?.map((entry) => entry.name)
+      .filter(Boolean)
+      .join(", ");
   const title = isEpisodePlayback
     ? (playerDisplayMedia.displayTitle ?? "Episode")
-    : (currentBook?.title ?? playerDisplayMedia.displayTitle);
+    : (currentBook?.title ?? importedRecord?.title ?? downloadedTitle ?? playerDisplayMedia.displayTitle);
   const author = isEpisodePlayback
     ? (playerDisplayMedia.displaySecondaryTitle ?? "Podcast")
-    : (currentBook?.author ?? queueAuthor);
-  const coverUri = isEpisodePlayback ? undefined : (currentBook?.coverFull ?? queueLocalArtworkUri);
+    : (currentBook?.author ?? importedRecord?.author ?? downloadedAuthor ?? queueAuthor);
+  const coverUri = isEpisodePlayback
+    ? undefined
+    : (currentBook?.cover ?? importedCoverUri ?? queueLocalArtworkUri);
   const handleToggle = async () => {
     try {
       await requestPlaybackToggleForIdentity({ libraryItemId: miniPlayerLibraryItemId,

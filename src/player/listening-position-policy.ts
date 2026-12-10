@@ -30,18 +30,13 @@ export const resolveConfirmedLoadPosition = (
   ? Math.max(0, result.positionMs)
   : Math.max(0, requestedPositionMs);
 
-export const resolveNativeResumePosition = (payload: {
-  fallbackPositionMs: number;
-  nativePositionMs: number;
-  nativeSequence: number;
-  syncedThroughSequence: number;
-  pendingExplicitPositionMs?: number | null;
-}) => {
-  // Explicit user intent must not be defeated by a historical high-water mark.
-  if (payload.pendingExplicitPositionMs != null) return payload.pendingExplicitPositionMs;
-  if (payload.nativeSequence > payload.syncedThroughSequence) return payload.nativePositionMs;
-  return Math.max(payload.fallbackPositionMs, payload.nativePositionMs);
-};
+export const resolvePendingMarkUnreadPositionMs = (
+  nativeResume: { committedAt: number } | null | undefined,
+  intent: { intentKind?: string | null; updatedAt: number } | null | undefined,
+) =>
+  nativeResume && intent?.intentKind === "mark_unread" && intent.updatedAt > nativeResume.committedAt
+    ? 0
+    : null;
 
 /**
  * True when resolveNativeResumePosition will not consult the fallback (server/cache)
@@ -53,6 +48,25 @@ export const nativeResumeOverridesServer = (
 ) =>
   Boolean(nativeResume) &&
   (pendingExplicitPositionMs != null || nativeResume!.sequence > nativeResume!.syncedThroughSequence);
+
+export const resolveNativeResumePosition = (payload: {
+  fallbackPositionMs: number;
+  nativePositionMs: number;
+  nativeSequence: number;
+  syncedThroughSequence: number;
+  pendingExplicitPositionMs?: number | null;
+}) => {
+  if (
+    nativeResumeOverridesServer(
+      { sequence: payload.nativeSequence, syncedThroughSequence: payload.syncedThroughSequence },
+      payload.pendingExplicitPositionMs,
+    )
+  ) {
+    // Explicit user intent must not be defeated by a historical high-water mark.
+    return payload.pendingExplicitPositionMs ?? payload.nativePositionMs;
+  }
+  return Math.max(payload.fallbackPositionMs, payload.nativePositionMs);
+};
 
 /** Within this of the end a Listening Position counts as finished (the player's isFinished rule). */
 export const LISTENING_END_TOLERANCE_MS = 3000;

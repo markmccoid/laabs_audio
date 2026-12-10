@@ -512,7 +512,7 @@ describe("startBookmarkSidecarSync", () => {
   });
 
   it("waits for a playback load to settle before pulling", async () => {
-    playbackStore.setState({ libraryItemId: null, playbackState: "idle" });
+    playbackStore.setState({ libraryItemId: null, playbackState: "idle", isPreparingPlayback: false });
     fakeCompanion(remoteDoc());
 
     playbackStore.setState({ libraryItemId, playbackState: "loading" });
@@ -521,6 +521,31 @@ describe("startBookmarkSidecarSync", () => {
 
     playbackStore.setState({ playbackState: "ready" });
     await waitForExpect(() => expect(companionClient.getSidecar).toHaveBeenCalledTimes(1));
+  });
+
+  it("waits while playback preparation is still active on streamed autoplay", async () => {
+    playbackStore.setState({ libraryItemId: null, playbackState: "idle", isPreparingPlayback: false });
+    fakeCompanion(remoteDoc());
+
+    playbackStore.setState({ libraryItemId, playbackState: "paused", isPreparingPlayback: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(companionClient.getSidecar).not.toHaveBeenCalled();
+
+    playbackStore.setState({ playbackState: "playing", isPreparingPlayback: false });
+    await waitForExpect(() => expect(companionClient.getSidecar).toHaveBeenCalledTimes(1));
+  });
+
+  it("does not pull when a deferred playback load fails or resets to idle", async () => {
+    playbackStore.setState({ libraryItemId: null, playbackState: "idle", isPreparingPlayback: false });
+    fakeCompanion(remoteDoc());
+
+    playbackStore.setState({ libraryItemId, playbackState: "loading", isPreparingPlayback: true });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(companionClient.getSidecar).not.toHaveBeenCalled();
+
+    playbackStore.setState({ playbackState: "error", isPreparingPlayback: false });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(companionClient.getSidecar).not.toHaveBeenCalled();
   });
 
   it("does not pull again on Play right after the book's detail page pulled it", async () => {

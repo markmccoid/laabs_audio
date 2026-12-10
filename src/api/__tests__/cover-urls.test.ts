@@ -1,4 +1,4 @@
-import { buildCoverUrls, versionCoverUrl } from "../cover-urls";
+import { buildCoverUrls, parseCoverVersion, versionCoverUrl } from "../cover-urls";
 
 jest.mock("../../auth/auth-service", () => ({
   authService: {
@@ -45,5 +45,18 @@ describe("buildCoverUrls", () => {
         200,
       ),
     ).toBe("https://audiobookshelf.example.test/api/items/book-1/cover?format=webp&v=200");
+  });
+
+  it("parses the v= cover version from versioned URLs", () => {
+    expect(
+      parseCoverVersion(
+        "https://audiobookshelf.example.test/api/items/book-1/cover?format=webp&v=1700000000&token=abc#frag",
+      ),
+    ).toBe("1700000000");
+    expect(
+      parseCoverVersion(
+        "https://audiobookshelf.example.test/api/items/book-1/cover?format=webp&token=abc",
+      ),
+    ).toBeNull();
   });
 });

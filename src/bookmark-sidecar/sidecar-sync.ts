@@ -758,12 +758,22 @@ export const startBookmarkSidecarSync = () => {
   const runDeferredPull = () => {
     const itemId = deferredPullItemId;
     clearDeferredPull();
-    if (itemId && playbackStore.getState().libraryItemId === itemId) pullPlayingItem(itemId);
+    const live = playbackStore.getState();
+    if (
+      itemId &&
+      live.libraryItemId === itemId &&
+      live.playbackState !== "error" &&
+      live.playbackState !== "idle"
+    ) {
+      pullPlayingItem(itemId);
+    }
   };
+  const isPlaybackLoadActive = (state: { playbackState: string; isPreparingPlayback: boolean }) =>
+    state.playbackState === "loading" || state.isPreparingPlayback;
   const unsubscribePlayback = playbackStore.subscribe((state, previous) => {
     if (state.libraryItemId !== previous.libraryItemId) {
       clearDeferredPull();
-      if (state.libraryItemId && state.playbackState === "loading") {
+      if (state.libraryItemId && isPlaybackLoadActive(state)) {
         deferredPullItemId = state.libraryItemId;
         // Never later than this, even if the load stalls.
         deferredPullTimer = setTimeout(runDeferredPull, PLAYBACK_LOAD_PULL_DELAY_CAP_MS);
@@ -772,7 +782,13 @@ export const startBookmarkSidecarSync = () => {
       }
       return;
     }
-    if (deferredPullItemId && state.playbackState !== "loading") runDeferredPull();
+    if (deferredPullItemId && !isPlaybackLoadActive(state)) {
+      if (state.playbackState === "error" || state.playbackState === "idle") {
+        clearDeferredPull();
+      } else {
+        runDeferredPull();
+      }
+    }
   });
 
   const appStateSubscription = AppState.addEventListener("change", (nextState) => {
