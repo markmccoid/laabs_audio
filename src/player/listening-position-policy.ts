@@ -43,6 +43,17 @@ export const resolveNativeResumePosition = (payload: {
   return Math.max(payload.fallbackPositionMs, payload.nativePositionMs);
 };
 
+/**
+ * True when resolveNativeResumePosition will not consult the fallback (server/cache)
+ * position at all, so a load need not wait for fresh server progress.
+ */
+export const nativeResumeOverridesServer = (
+  nativeResume: { sequence: number; syncedThroughSequence: number } | null | undefined,
+  pendingExplicitPositionMs?: number | null,
+) =>
+  Boolean(nativeResume) &&
+  (pendingExplicitPositionMs != null || nativeResume!.sequence > nativeResume!.syncedThroughSequence);
+
 /** Within this of the end a Listening Position counts as finished (the player's isFinished rule). */
 export const LISTENING_END_TOLERANCE_MS = 3000;
 

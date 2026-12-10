@@ -110,6 +110,17 @@ describe("resolvePreciseTiming", () => {
 
   beforeEach(() => resetPreciseTimingProbeForTests());
 
+  it("skips the probe where the native player ignores precise timing", async () => {
+    const fetchImpl = jest.fn();
+    await expect(
+      resolvePreciseTiming(
+        { uri: "https://abs.test/book.mp3", codec: "mp3", timingKey: "ino-1" },
+        { isIOS: false, fetchImpl: fetchImpl as unknown as typeof fetch },
+      ),
+    ).resolves.toMatchObject({ precise: false });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it("skips the probe for non-MP3, HLS and local sources", async () => {
     const fetchImpl = jest.fn();
     const store = memoryStore();

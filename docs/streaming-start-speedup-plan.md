@@ -121,3 +121,24 @@ Key finding from step 1 testing: seeks and buffering are already fast (native se
   - If it has Xing/VBRI, or the bitrate varies: keep precise timing, and accept the slow load only for those books. Alternatively, build our own seek table.
 - Analyzer: `mp3_seek_error.py` (scratchpad). Worth moving into `scripts/` if we keep this approach.
 | 2 (per-file header check, built) | 2026-12-08 | load-track 2222ms, ~170 MB before ready | First load: probe 167ms (one 131 KB range request), load-track 1065ms, 0.23 MB before ready. Cached loads: load-track 487–535ms, loadBook 0.85–1.03s, 2.9–4.2 MB before ready | Simulator Release, 4 cold starts. CBR verdict cached after the first load. Resume correct; 40-min chapter jump fine. `src/player/mp3-timing-probe.ts`. |
+
+## Critical-path pass (2026-12-09)
+
+These suggestions came from a review of the full streamed-start waterfall. Each one was checked against the code, and some were changed:
+
+| Suggestion | Verdict | What shipped |
+|---|---|---|
+| Blocking cover `GET` before `AudioPro.play()` | Valid. Native killed playback on an artwork failure, so JS had to pre-validate. | Native artwork failure is now non-fatal and scoped to its load (audio-pro Change 20). JS validation is removed. Artwork never gates start. |
+| Full-resolution cover downloaded 3× | Valid. | The Now Playing / CarPlay / widget cover is capped at `width=600` (`buildNowPlayingArtworkUrl`). Native uses `URLCache`. The widget cache keys files by cover version (`v=`) and skips the download when that version is already on disk. Unversioned URLs still refresh. |
+| `/me/progress` runs after `/play` | Valid. | Books and episodes start the progress read alongside `/play`. The book cap stays 350ms, measured from the same point as before, so the wait is never longer. |
+| Episode progress wait unbounded | Valid: it waited out the full request timeout. | Capped at 1500ms. That is longer than books get, because episodes have no persisted server cache to fall back to. |
+| Skip the progress wait when local evidence wins | Valid. `resolveNativeResumePosition` ignores the fallback when native has unsynced evidence or an explicit mark-unread is pending. | `nativeResumeOverridesServer` mirrors that rule. The wait is skipped, and the fetch still merges into caches in the background. |
+| Use `session.currentTime` from `/play` as a fallback | Not done. The cached server state already covers this, and session time is not a distinct source of truth. | — |
+| Mini player (`TabLayout`) fetches item details + author | Valid: an always-mounted network query fired at load. | Uses `useCachedBookSummary` (SQLite) plus queue author and local artwork fallbacks. No network. |
+| `MainPlayerScreen` `useGetItemDetails` | Not changed. It mounts only when the player is opened (not on the start path), and it needs chapters and authors from details. | — |
+| Sidecar pull at load | Valid. | Deferred until the item leaves `loading` (capped at 10s). Pulls outside a load are unchanged. |
+| Probe runs on Android | Valid: ExoPlayer ignores `preciseTiming`. | Short-circuited off iOS. |
+| Shrink probe range 128 KB → 32 KB | **Rejected.** CBR is judged by uniform bitrate across the frames read. 32 KB is ~4s of audio at 64 kbps, so a VBR file with a steady intro would be misjudged as CBR, and that verdict is cached forever (wrong seeks, Read-Along drift). The probe runs once per file. | — |
+| Pre-probe track N+1 | Valid. | After each track loads, the next file's verdict is warmed (fire and forget, cached). |
+| Engine wait on the probe was not cancellable | Found while testing: a superseded load sat out the probe's own 2.5s timeout. | The wait is now bounded by the load's abort signal. |
+| Wider `supportedMimeTypes` | Partly valid. `audio/x-m4a`/`x-m4b`/`wav` are never sent by Audiobookshelf, which labels m4a/m4b as `audio/mp4`. `audio/aac` (raw ADTS) is unsafe: it has no seek index, AVFoundation would need precise timing, and ExoPlayer cannot seek it by default. | iOS adds `audio/x-aiff`, `audio/x-caf`. Android adds `audio/ogg` (ogg/oga/opus), `audio/webm`. |

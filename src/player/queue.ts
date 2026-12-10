@@ -1,5 +1,5 @@
 import type { AudiobookSession } from "../types/absTypes";
-import { buildCoverUrls } from "../api/cover-urls";
+import { buildNowPlayingArtworkUrl } from "../api/cover-urls";
 import { authStore } from "../auth/auth-store";
 import { resolveTrackSource } from "./source-resolver";
 import type { PlaybackQueueItem } from "./types";
@@ -28,11 +28,10 @@ export const buildPlaybackQueue = (session: AudiobookSession) => {
     : session.libraryItem.media.metadata.title || "Unknown";
   const author = resolveAuthor(session);
   const libraryItemId = session.libraryItem.id;
-  const artworkUrls = buildCoverUrls(libraryItemId, {
+  const artworkUri = buildNowPlayingArtworkUrl(libraryItemId, {
     token: authStore.getState().accessToken,
     version: session.libraryItem.updatedAt,
   });
-  const artworkUri = artworkUrls.fullWithToken ?? artworkUrls.full;
 
   const queue: PlaybackQueueItem[] = session.audioTracks.map((track, index) => {
     const source = resolveTrackSource(session, track, index);

@@ -160,6 +160,8 @@ const localEpisodeRecords = (userKey: string, libraryItemId: string) =>
     (record) => record.identity.libraryItemId === libraryItemId,
   );
 
+const PLAYBACK_LOAD_PULL_DELAY_CAP_MS = 10_000;
+
 const loadItem = (libraryItemId: string) =>
   absClient.get<LibraryItem>(`/api/items/${encodeURIComponent(libraryItemId)}?expanded=1`);
 
@@ -744,8 +746,33 @@ export const startBookmarkSidecarSync = () => {
       void (options.always ? syncBookmarkSidecar(libraryItemId) : pullBookmarkSidecar(libraryItemId));
     }
   };
+  // A load's pull waits until the item stops loading, so its item-details GET and
+  // Companion fetch don't compete with the stream for the first audio bytes.
+  let deferredPullItemId: string | null = null;
+  let deferredPullTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearDeferredPull = () => {
+    deferredPullItemId = null;
+    if (deferredPullTimer) clearTimeout(deferredPullTimer);
+    deferredPullTimer = null;
+  };
+  const runDeferredPull = () => {
+    const itemId = deferredPullItemId;
+    clearDeferredPull();
+    if (itemId && playbackStore.getState().libraryItemId === itemId) pullPlayingItem(itemId);
+  };
   const unsubscribePlayback = playbackStore.subscribe((state, previous) => {
-    if (state.libraryItemId !== previous.libraryItemId) pullPlayingItem(state.libraryItemId);
+    if (state.libraryItemId !== previous.libraryItemId) {
+      clearDeferredPull();
+      if (state.libraryItemId && state.playbackState === "loading") {
+        deferredPullItemId = state.libraryItemId;
+        // Never later than this, even if the load stalls.
+        deferredPullTimer = setTimeout(runDeferredPull, PLAYBACK_LOAD_PULL_DELAY_CAP_MS);
+      } else {
+        pullPlayingItem(state.libraryItemId);
+      }
+      return;
+    }
+    if (deferredPullItemId && state.playbackState !== "loading") runDeferredPull();
   });
 
   const appStateSubscription = AppState.addEventListener("change", (nextState) => {
@@ -758,6 +785,7 @@ export const startBookmarkSidecarSync = () => {
     unsubscribeBooks();
     unsubscribeEpisodes();
     unsubscribePlayback();
+    clearDeferredPull();
     appStateSubscription.remove();
     if (flushTimer) clearTimeout(flushTimer);
     stopTracking = null;

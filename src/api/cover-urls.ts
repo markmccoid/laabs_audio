@@ -61,3 +61,19 @@ export const buildCoverUrls = (itemId: string, options: CoverUrlOptions = {}): C
     fullWithToken,
   };
 };
+
+/**
+ * Width for artwork handed to the native player (lock screen, Control Center, CarPlay,
+ * widget). Large enough for any of those surfaces; a full-resolution cover can be several
+ * megabytes and is fetched on every streamed load.
+ */
+export const NOW_PLAYING_ARTWORK_WIDTH = 600;
+
+/** Tokenized (when signed in), versioned, size-bounded cover URL for Now Playing. */
+export const buildNowPlayingArtworkUrl = (
+  itemId: string,
+  options: Pick<CoverUrlOptions, "token" | "version" | "serverUrl"> = {},
+) => {
+  const urls = buildCoverUrls(itemId, { ...options, width: NOW_PLAYING_ARTWORK_WIDTH });
+  return urls.thumbWithToken ?? urls.thumb;
+};

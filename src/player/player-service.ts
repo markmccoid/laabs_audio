@@ -7,7 +7,8 @@ import {
 import { upsertShadowServerProgressProjection } from "../data/sqlite/overlay-writes";
 import { playbackApi } from "../api/playback-api";
 import { sessionsApi } from "../api/sessions-api";
-import { buildCoverUrls } from "../api/cover-urls";
+import { buildNowPlayingArtworkUrl } from "../api/cover-urls";
+import { resolvePreciseTiming } from "./mp3-timing-probe";
 import { authStore } from "../auth/auth-store";
 import { canUseAudiobookshelfServer } from "../auth/server-connection";
 import {
@@ -41,6 +42,7 @@ import {
   isAtListeningEnd,
   isStaleListeningPositionEvent,
   resolveConfirmedLoadPosition,
+  nativeResumeOverridesServer,
   resolveNativeResumePosition,
 } from "./listening-position-policy";
 import { chooseResumeResolutionCandidate } from "../progress/resume-resolution";
@@ -126,6 +128,17 @@ const LOCAL_PLAYBACK_PROGRESS_POLL_INTERVAL_MS = 250;
 const LOCAL_PLAYBACK_PROGRESS_MIN_DELTA_MS = 250;
 const STALE_ZERO_PROGRESS_GUARD_SECONDS = 5;
 const LOAD_PROGRESS_FETCH_TIMEOUT_MS = 350;
+const EPISODE_PROGRESS_FETCH_TIMEOUT_MS = 1500;
+
+/**
+ * Probe the following file's MP3 timing once this one is loaded, so a file boundary in a
+ * multi-file book reads a cached verdict instead of waiting on a range request. Never
+ * rejects; the result is cached by the probe.
+ */
+const warmNextTrackTiming = (queue: PlaybackQueueItem[], loadedTrack: PlaybackQueueItem) => {
+  const next = queue[queue.indexOf(loadedTrack) + 1];
+  if (next && !next.source.isLocal) void resolvePreciseTiming(next.source);
+};
 const POST_PREVIEW_STATUS_GUARD_MS = 2000;
 /** How far before its start a preview's first reported position may land and still count. */
 const TEMPORARY_START_TOLERANCE_MS = 1500;
@@ -1143,6 +1156,15 @@ class PlayerService {
           "Audiobookshelf is unreachable. Only downloaded audiobooks can play.",
         );
       }
+      // Start the fresh-progress read now so it overlaps POST /play instead of
+      // following it. It only merges into caches; the resume decision below still
+      // waits for it (bounded) unless local evidence makes it irrelevant.
+      const earlySessionKind: ProgressLogSessionKind = downloadedSession ? "downloaded" : "streamed";
+      const earlyFreshServerProgressRequest = this.startFreshServerProgressFetch({
+        libraryItemId,
+        bookTitle: downloadedSession?.bookTitle ?? null,
+        sessionKind: earlySessionKind,
+      });
       const streamedSession = downloadedSession
         ? null
         : await this.awaitPlaybackStep(withPlaybackStartTimeout(playbackApi.getPlayInfo(libraryItemId, { signal: attempt.controller.signal }).then((session) => {
@@ -1212,18 +1234,27 @@ class PlayerService {
         libraryItemId: resolvedLibraryItemId,
         durationMs,
       });
-      const freshServerProgressRequest = this.startFreshServerProgressFetch({
-        libraryItemId: resolvedLibraryItemId,
-        bookTitle: resolvedBookTitle,
-        sessionKind,
-      });
+      const freshServerProgressRequest = resolvedLibraryItemId === libraryItemId
+        ? earlyFreshServerProgressRequest
+        : this.startFreshServerProgressFetch({
+            libraryItemId: resolvedLibraryItemId,
+            bookTitle: resolvedBookTitle,
+            sessionKind,
+          });
       const storedBookRate = this.resolveStoredBookRate(rateCandidateIds);
-      const freshServerProgress = await this.awaitPlaybackStep(this.awaitFreshServerProgressForLoad({
-        request: freshServerProgressRequest,
-        libraryItemId: resolvedLibraryItemId,
-        bookTitle: resolvedBookTitle,
-        sessionKind,
-      }), actionEpoch);
+      const queuedIntent = this.getQueuedProgressForCandidateIds(rateCandidateIds);
+      const pendingExplicitPositionMs = nativeResume && queuedIntent?.intentKind === "mark_unread" &&
+        queuedIntent.updatedAt > nativeResume.committedAt ? 0 : null;
+      // When local evidence decides the position, server progress cannot change it
+      // (resolveNativeResumePosition ignores the fallback), so don't wait for it.
+      const freshServerProgress = nativeResumeOverridesServer(nativeResume, pendingExplicitPositionMs)
+        ? null
+        : await this.awaitPlaybackStep(this.awaitFreshServerProgressForLoad({
+            request: freshServerProgressRequest,
+            libraryItemId: resolvedLibraryItemId,
+            bookTitle: resolvedBookTitle,
+            sessionKind,
+          }), actionEpoch);
       const fallbackResumePositionMs = this.resolveResumePositionMs({
         candidateIds: rateCandidateIds,
         cachedUserServerState: cachedUserServerState.state,
@@ -1234,12 +1265,10 @@ class PlayerService {
         serverStateSource: cachedUserServerState.source,
       });
       if (actionEpoch !== this.playbackActionEpoch || ownerId !== resolveListeningOwnerKey(libraryItemId)) return;
-      const queuedIntent = this.getQueuedProgressForCandidateIds(rateCandidateIds);
       const resumePositionMs = nativeResume ? resolveNativeResumePosition({
         fallbackPositionMs: fallbackResumePositionMs, nativePositionMs: nativeResume.positionMs,
         nativeSequence: nativeResume.sequence, syncedThroughSequence: nativeResume.syncedThroughSequence,
-        pendingExplicitPositionMs: queuedIntent?.intentKind === "mark_unread" &&
-          queuedIntent.updatedAt > nativeResume.committedAt ? 0 : null,
+        pendingExplicitPositionMs,
       }) : fallbackResumePositionMs;
       confirmedResumePositionMs = resumePositionMs;
       const resumePositionIntent = nativeResume && resumePositionMs !== nativeResume.positionMs ? "relocate" as const : "resume" as const;
@@ -1451,6 +1480,7 @@ class PlayerService {
         );
       }
 
+      warmNextTrackTiming(payload.queue, targetTrack);
       const bookPositionMs = targetTrack.startOffsetMs + trackPositionMs;
       const chapterAtPosition = findChapterForPosition(payload.chapterIndex, bookPositionMs);
 
@@ -2696,11 +2726,10 @@ class PlayerService {
     const fallbackTitle = details.media.metadata.title || "Unknown";
     const fallbackArtworkUri = (() => {
       try {
-        const artworkUrls = buildCoverUrls(libraryItemId, {
+        return buildNowPlayingArtworkUrl(libraryItemId, {
           token: authStore.getState().accessToken,
           version: details.updatedAt,
         });
-        return artworkUrls.fullWithToken ?? artworkUrls.full;
       } catch {
         return undefined;
       }
@@ -3151,6 +3180,14 @@ class PlayerService {
       }
 
       attemptedDownloadedAudio = playbackSource === "local";
+      // Overlaps POST /play; awaited (bounded) below only when it can change the start.
+      const episodeProgressRequest: Promise<{ currentTime: number; isFinished: boolean } | null> | null =
+        this.canUseServer()
+          ? meApi.getEpisodeProgress(libraryItemId, episodeId).then(
+              (progress) => ({ currentTime: progress.currentTime, isFinished: Boolean(progress.isFinished) }),
+              () => null, // Offline / missing progress — Resume Resolution falls back to local intent.
+            )
+          : null;
       let streamedSession: Awaited<ReturnType<typeof playbackApi.getEpisodePlayInfo>> | null = null;
       if (playbackSource === "stream") {
         streamedSession = await this.awaitPlaybackStep(withPlaybackStartTimeout(
@@ -3245,13 +3282,18 @@ class PlayerService {
       const localIntent = getEpisodeProgressSyncIntent(libraryItemId, episodeId);
       let serverCurrentTimeSeconds: number | null = null;
       let serverIsFinished = false;
-      if (this.canUseServer()) {
-        try {
-          const serverProgress = await this.awaitPlaybackStep(meApi.getEpisodeProgress(libraryItemId, episodeId), actionEpoch);
+      const episodePendingExplicitPositionMs = nativeResume && localIntent?.intentKind === "mark_unread" &&
+        localIntent.updatedAt > nativeResume.committedAt ? 0 : null;
+      if (episodeProgressRequest && !nativeResumeOverridesServer(nativeResume, episodePendingExplicitPositionMs)) {
+        // Episodes have no persisted server-progress cache to fall back on, so this
+        // cap is longer than a book's; it used to be the full request timeout.
+        const serverProgress = await this.awaitPlaybackStep(Promise.race([
+          episodeProgressRequest,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), EPISODE_PROGRESS_FETCH_TIMEOUT_MS)),
+        ]), actionEpoch);
+        if (serverProgress) {
           serverCurrentTimeSeconds = serverProgress.currentTime;
           serverIsFinished = serverProgress.isFinished;
-        } catch {
-          // Offline / missing progress — Resume Resolution falls back to local intent.
         }
       }
 
@@ -3264,8 +3306,7 @@ class PlayerService {
       const resumePositionMs = nativeResume ? resolveNativeResumePosition({
         fallbackPositionMs: secondsToMs(resumeSeconds), nativePositionMs: nativeResume.positionMs,
         nativeSequence: nativeResume.sequence, syncedThroughSequence: nativeResume.syncedThroughSequence,
-        pendingExplicitPositionMs: localIntent?.intentKind === "mark_unread" &&
-          localIntent.updatedAt > nativeResume.committedAt ? 0 : null,
+        pendingExplicitPositionMs: episodePendingExplicitPositionMs,
       }) : secondsToMs(resumeSeconds);
       confirmedResumePositionMs = resumePositionMs;
       const resumePositionIntent = nativeResume && resumePositionMs !== nativeResume.positionMs ? "relocate" as const : "resume" as const;
@@ -4665,6 +4706,7 @@ class PlayerService {
     if (actionEpoch !== this.playbackActionEpoch) return;
 
     playbackStore.getState().actions.setCurrentTrack(index, track.durationMs);
+    warmNextTrackTiming(state.queue, track);
 
     const appliedTrackPositionMs = resolveConfirmedLoadPosition(applied, options?.initialPositionMs ?? 0);
     const bookPositionMs = track.startOffsetMs + appliedTrackPositionMs;

@@ -13,6 +13,7 @@
  * otherwise compare the bitrate of the first few hundred frames. The verdict is cached per
  * file, so each file is probed once. Anything uncertain keeps precise timing.
  */
+import { Platform } from "react-native";
 import { createMMKV } from "react-native-mmkv";
 import type { PlaybackSource } from "./types";
 
@@ -145,6 +146,8 @@ const getDefaultStore = (): VerdictStore => {
 const inFlight = new Map<string, Promise<PreciseTimingVerdict>>();
 
 type ProbeDeps = {
+  /** Only AVFoundation honours precise timing; ExoPlayer ignores the option. */
+  isIOS?: boolean;
   fetchImpl?: typeof fetch;
   store?: VerdictStore;
   timeoutMs?: number;
@@ -207,6 +210,9 @@ const probe = async (source: PlaybackSource, deps: Required<Pick<ProbeDeps, "fet
  */
 export const resolvePreciseTiming = (source: PlaybackSource, deps: ProbeDeps = {}): Promise<PreciseTimingVerdict> => {
   if (source.isLocal || !source.uri) return Promise.resolve({ precise: true, reason: "local file", cached: false });
+  if (!(deps.isIOS ?? Platform.OS === "ios")) {
+    return Promise.resolve({ precise: false, reason: "platform ignores precise timing", cached: false });
+  }
   if (source.mimeType === "application/vnd.apple.mpegurl") {
     return Promise.resolve({ precise: false, reason: "HLS stream", cached: false });
   }

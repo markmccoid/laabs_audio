@@ -405,33 +405,33 @@ describe("confirmed native listening positions", () => {
     await engine.play();
     expect(AudioPro.resume).toHaveBeenCalledTimes(1);
   });
-  it("never starts an older load after delayed artwork resolves", async () => {
+  it("never starts an older load after a delayed timing probe resolves", async () => {
     const originalFetch = global.fetch;
-    let releaseArtwork: ((result: { ok: boolean }) => void) | undefined;
+    let releaseProbe: ((result: { status: number }) => void) | undefined;
     global.fetch = jest.fn(
       () =>
         new Promise((resolve) => {
-          releaseArtwork = resolve;
+          releaseProbe = resolve;
         }),
     ) as typeof fetch;
     const engine = createAudioEngine();
     const older = engine.load(
-      { ...ownedTrack, artworkUri: "https://example.com/deferred-artwork.png" },
+      { ...ownedTrack, source: { ...ownedTrack.source, codec: "mp3", timingKey: "deferred" } },
       { listeningContext, loadId: "older-load" },
     );
     const rejected = expect(older).rejects.toThrow("superseded");
     for (let index = 0; index < 5; index += 1) await Promise.resolve();
+    global.fetch = originalFetch;
     const { result } = await startOwnedLoad(engine);
     readyEvent();
     await result;
-    releaseArtwork?.({ ok: true });
+    releaseProbe?.({ status: 500 });
     await rejected;
     expect(AudioPro.play).toHaveBeenCalledTimes(1);
     expect(AudioPro.play).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ loadId: "load-owned" }),
     );
-    global.fetch = originalFetch;
   });
   it("releases the fenced Play when native loses its loaded track", async () => {
     const engine = createAudioEngine();
@@ -528,35 +528,36 @@ describe("bounded engine startup and cancellation", () => {
   async function flush() {
     for (let index = 0; index < 30; index += 1) await Promise.resolve();
   }
-  it("uses the default cover when artwork hangs and retries the artwork next load", async () => {
+  it("hands remote artwork to native without fetching it first", async () => {
     global.fetch = jest.fn(() => new Promise(() => {})) as typeof fetch;
     const track = {
       ...ownedTrack,
-      artworkUri: "https://example.com/hanging-cover.png",
+      artworkUri: "https://example.com/never-answers-cover.png",
     };
     const engine = createAudioEngine();
-    const first = engine.load(track, { loadId: "load-owned" });
+    const loading = engine.load(track, { loadId: "load-owned" });
     await flush();
-    await jest.advanceTimersByTimeAsync(3000);
+    expect(AudioPro.play).toHaveBeenCalledWith(
+      expect.objectContaining({ artwork: track.artworkUri }),
+      expect.anything(),
+    );
+    expect(global.fetch).not.toHaveBeenCalled();
+    readyEvent();
+    await loading;
+  });
+  it("uses the default cover only when a track has no artwork", async () => {
+    const engine = createAudioEngine();
+    const loading = engine.load({ ...ownedTrack, artworkUri: undefined }, { loadId: "load-owned" });
+    await flush();
     expect(AudioPro.play).toHaveBeenCalledWith(
       expect.objectContaining({ artwork: "file:///default-cover.png" }),
       expect.anything(),
     );
     readyEvent();
-    await first;
-    global.fetch = jest.fn(async () => ({ ok: true })) as typeof fetch;
-    const second = engine.load(track, { loadId: "load-owned" });
-    await flush();
-    readyEvent();
-    await second;
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(AudioPro.play).toHaveBeenLastCalledWith(
-      expect.objectContaining({ artwork: track.artworkUri }),
-      expect.anything(),
-    );
+    await loading;
   });
-  it("rejects cancellation during artwork immediately and never plays a late response", async () => {
-    let release: ((response: { ok: boolean }) => void) | undefined;
+  it("rejects cancellation during the timing probe immediately and never plays a late response", async () => {
+    let release: ((response: { status: number }) => void) | undefined;
     global.fetch = jest.fn(
       () =>
         new Promise((resolve) => {
@@ -566,14 +567,14 @@ describe("bounded engine startup and cancellation", () => {
     const engine = createAudioEngine();
     const controller = new AbortController();
     const result = engine.load(
-      { ...ownedTrack, artworkUri: "https://example.com/cancelled-cover.png" },
+      { ...ownedTrack, source: { ...ownedTrack.source, codec: "mp3", timingKey: "cancelled" } },
       { signal: controller.signal },
     );
     const rejected = expect(result).rejects.toThrow(/cancel/i);
     await flush();
     controller.abort();
     await rejected;
-    release?.({ ok: true });
+    release?.({ status: 500 });
     await flush();
     expect(AudioPro.play).not.toHaveBeenCalled();
   });
