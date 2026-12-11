@@ -421,7 +421,10 @@ export const useGetItemDetails = (itemId?: string) => {
     // Imported Audiobooks have no Audiobookshelf item to fetch.
     enabled:
       status === "authenticated" && !!activeLibraryUserKey && !!itemId && !isImportedAudiobookId(itemId),
-    staleTime: 10000,
+    // Book Detail, Chapters, Bookmarks and the player all read these details, so a
+    // short stale window re-downloaded the whole expanded item on every hop.
+    // Progress stays fresh through useReconcileBookProgress / userServerState.
+    staleTime: 5 * 60 * 1000, // app-wide default (query-client FIVE_MINUTES_MS)
   });
 
   const data = useMemo<ItemDetailsWithSummary | undefined>(() => {

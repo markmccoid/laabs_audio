@@ -131,11 +131,8 @@ export const useFavoriteBookAction = () => {
     },
     onSuccess: (_data, variables) => {
       toast.success(variables.isFavorite ? "Removed from favorites" : "Marked as favorite");
+      // onMutate already wrote the exact tags the server now holds into itemDetails.
       invalidateSqliteOverlayProjections(queryClient);
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.itemDetails(activeLibraryUserKey, variables.libraryItemId),
-        exact: true,
-      });
     },
     onError: (_error, variables, context) => {
       if (activeLibraryUserKey) {
