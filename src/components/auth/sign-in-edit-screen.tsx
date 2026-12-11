@@ -23,6 +23,7 @@ import {
   Text as SwiftText,
   TextField,
   useNativeState,
+  VStack,
 } from "@expo/ui/swift-ui";
 import {
   accessibilityLabel,
@@ -84,7 +85,6 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
   const themeColors = useThemeColors();
   const activeSessionKey = useAuthStore((state) => state.activeSessionKey);
   const storedServerUrl = useAuthStore((state) => state.serverUrl);
-  const lastAuthError = useAuthStore((state) => state.lastAuthError);
   const accessMode = useAuthStore(selectAccessMode);
   // First-run sign-in is reached from the Welcome Choice, so it can go back there.
   const canLeaveSignIn = accessMode !== "firstRunSignInRequired" || router.canGoBack();
@@ -213,7 +213,13 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
     }
   };
 
-  const errorMessage = localError ?? (isAdding ? lastAuthError : null);
+  // Only this screen's own error: the store-wide lastAuthError can belong to another sign-in.
+  const errorMessage = localError;
+  const footerHint = isAdding
+    ? `${isSheet ? "Sign in to stream. Downloads stay available offline. " : ""}Tap https:// to use http:// for a server without HTTPS.`
+    : hasStoredPassword
+      ? "Server and username identify this sign-in and can't be changed. Leave the password blank to keep the current one."
+      : "Server and username identify this sign-in and can't be changed.";
   const rowBackground = listRowBackground(themeColors.surface);
   const valueStyle = foregroundStyle(themeColors.textMuted);
   const fieldModifiers = [
@@ -272,27 +278,19 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
             tint(themeColors.accent),
           ]}
         >
-          {errorMessage || (isAdding && isSheet) ? (
-            <Section modifiers={[rowBackground]}>
-              <SwiftText
-                modifiers={[foregroundStyle(errorMessage ? ERROR_COLOR : themeColors.textMuted)]}
-              >
-                {errorMessage ?? "Sign in to stream. Downloads stay available offline."}
-              </SwiftText>
-            </Section>
-          ) : null}
-
+          {/* The error lives in the footer, never as its own Section or row: adding or removing
+              rows while a field is focused makes UICollectionView assert when the keyboard
+              hides (it can't remap the first responder's index path), crashing the app. */}
           <Section
             title="Account"
             modifiers={[rowBackground]}
             footer={
-              <SwiftText>
-                {isAdding
-                  ? "Tap https:// to use http:// for a server without HTTPS."
-                  : hasStoredPassword
-                    ? "Server and username identify this sign-in and can't be changed. Leave the password blank to keep the current one."
-                    : "Server and username identify this sign-in and can't be changed."}
-              </SwiftText>
+              <VStack spacing={6} alignment="leading">
+                {errorMessage ? (
+                  <SwiftText modifiers={[foregroundStyle(ERROR_COLOR)]}>{errorMessage}</SwiftText>
+                ) : null}
+                <SwiftText>{footerHint}</SwiftText>
+              </VStack>
             }
           >
             {isAdding ? (
