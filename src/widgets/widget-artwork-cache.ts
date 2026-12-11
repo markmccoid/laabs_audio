@@ -1,3 +1,4 @@
+import { parseCoverVersion } from "../api/cover-url-version";
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 
@@ -84,23 +85,6 @@ const sourceKind = (sourceUri: string) => {
   return null;
 };
 
-/** The cover's `v=` cache-busting version (the item's updatedAt), if the URL has one. */
-const coverVersion = (sourceUri: string): string | null => {
-  const query = sourceUri.split("#", 1)[0].split("?")[1];
-  if (!query) return null;
-  for (const part of query.split("&")) {
-    const [key, value] = part.split("=");
-    if (key === "v" && value) {
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return value;
-      }
-    }
-  }
-  return null;
-};
-
 const normalizeInput = ({
   sourceUri,
   libraryItemId,
@@ -114,7 +98,7 @@ const normalizeInput = ({
 
   // A versioned remote cover is immutable, so its file can be reused across launches
   // and token rotations. Unversioned covers keep one file per item, refreshed each time.
-  const version = kind === "remote" ? coverVersion(normalizedSourceUri) : null;
+  const version = kind === "remote" ? parseCoverVersion(normalizedSourceUri) : null;
   const versionSuffix = version
     ? `-v${sanitizeWidgetArtworkFilenameComponent(version)}`
     : "";

@@ -741,7 +741,9 @@ had just started. That forced JS to download every remote cover with a blocking 
 - Remote artwork goes through `URLSession` with a 15s timeout and `.returnCacheDataElseLoad`
   (it used `Data(contentsOf:)`, which blocks a thread with no timeout and skips `URLCache`).
   `file://` artwork still reads from disk.
-- Any failure (network, non-2xx, undecodable image) is logged and ignored.
+- Any failure (missing/malformed URL, network, non-2xx, undecodable image) is logged and
+  ignored, and stale `MPMediaItemPropertyArtwork` from a previous book is cleared when switching
+  covers or on failure.
 - The result is applied only if `loadSerial` still matches the load that requested it, so a
   late cover from a superseded load cannot replace the current book's artwork.
 

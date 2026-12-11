@@ -1,4 +1,11 @@
-import { isAtListeningEnd, isStaleListeningPositionEvent, nativeResumeOverridesServer, resolveConfirmedLoadPosition, resolveNativeResumePosition } from "./listening-position-policy";
+import {
+  isAtListeningEnd,
+  isStaleListeningPositionEvent,
+  nativeResumeOverridesServer,
+  resolveConfirmedLoadPosition,
+  resolveNativeResumePosition,
+  resolvePendingMarkUnreadPositionMs,
+} from "./listening-position-policy";
 
 describe("Listening Position ordering", () => {
   it("keeps a recovered native 45:00 rather than the requested 3:00", () => {
@@ -57,5 +64,12 @@ describe("nativeResumeOverridesServer", () => {
     expect(nativeResumeOverridesServer(synced)).toBe(false);
     expect(nativeResumeOverridesServer(null)).toBe(false);
     expect(nativeResumeOverridesServer(null, 0)).toBe(false);
+  });
+
+  it("resolves pending mark_unread only when newer than the native checkpoint", () => {
+    expect(resolvePendingMarkUnreadPositionMs({ committedAt: 100 }, { intentKind: "mark_unread", updatedAt: 200 })).toBe(0);
+    expect(resolvePendingMarkUnreadPositionMs({ committedAt: 200 }, { intentKind: "mark_unread", updatedAt: 200 })).toBeNull();
+    expect(resolvePendingMarkUnreadPositionMs({ committedAt: 100 }, { intentKind: "position_sample", updatedAt: 200 })).toBeNull();
+    expect(resolvePendingMarkUnreadPositionMs(null, { intentKind: "mark_unread", updatedAt: 200 })).toBeNull();
   });
 });

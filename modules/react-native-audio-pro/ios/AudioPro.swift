@@ -70,6 +70,7 @@ class AudioPro: RCTEventEmitter {
 
 	private var currentPlaybackSpeed: Float = 1.0
 	private var currentTrack: NSDictionary?
+	private var lastArtworkUrl: URL?
 	private var lastPublishedCarPlayDefaultPlaybackRate: Float?
 	// Mirrors the rate presets JS pushes via carPlaySetRates. CarPlay's
 	// CPNowPlayingPlaybackRateButton only renders a real "N×" label when
@@ -1008,14 +1009,14 @@ class AudioPro: RCTEventEmitter {
 		guard
 			let urlString = track["url"] as? String,
 			let url = URL(string: urlString),
-			let title = track["title"] as? String,
-			let artworkUrlString = track["artwork"] as? String,
-			let artworkUrl = URL(string: artworkUrlString)
+			let title = track["title"] as? String
 		else {
 			onError("Invalid track data")
 			cleanup()
 			return
 		}
+		// Artwork is cosmetic: a missing or malformed URI must not abort playback.
+		let artworkUrl = (track["artwork"] as? String).flatMap { URL(string: $0) }
 
 			do {
 				let contentType = options["contentType"] as? String ?? "MUSIC"
@@ -1037,12 +1038,20 @@ class AudioPro: RCTEventEmitter {
 
 		// Update now playing info without resetting the entire dictionary
 		// (on main — see updateNowPlayingInfo for why).
+		let metadataLoadSerial = loadSerial
 		DispatchQueue.main.async {
+			guard self.loadSerial == metadataLoadSerial else { return }
 			var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
 			nowPlayingInfo[MPMediaItemPropertyTitle] = title
 			// The previous track's duration must not linger on the lock screen / CarPlay while
 			// this one loads; the status observer publishes the new one at readyToPlay.
 			nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyPlaybackDuration)
+			// Clear the prior cover when switching to a different artwork URI (or none) so a
+			// failed/slow fetch never leaves the previous book's cover on Now Playing.
+			if artworkUrl == nil || artworkUrl != self.lastArtworkUrl {
+				nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
+				self.lastArtworkUrl = nil
+			}
 			if let album = album {
 				nowPlayingInfo[MPMediaItemPropertyAlbumTitle] = album
 			}
@@ -1145,9 +1154,20 @@ class AudioPro: RCTEventEmitter {
 		// Artwork is cosmetic: a failed or slow fetch must never stop playback, and a
 		// late result from a superseded load must not stamp the wrong cover on Now Playing.
 		let artworkLoadSerial = loadSerial
+		guard let artworkUrl else {
+			log("Artwork URL missing or invalid; continuing without it")
+			return
+		}
 		let applyArtwork: (Data?) -> Void = { [weak self] data in
 			guard let data, let image = UIImage(data: data) else {
 				self?.log("Artwork unavailable; continuing without it")
+				DispatchQueue.main.async {
+					guard let self, self.loadSerial == artworkLoadSerial else { return }
+					var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
+					currentInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
+					self.lastArtworkUrl = nil
+					MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
+				}
 				return
 			}
 			let mpmArtwork = MPMediaItemArtwork(boundsSize: image.size, requestHandler: { _ in image })
@@ -1155,6 +1175,7 @@ class AudioPro: RCTEventEmitter {
 				guard let self, self.loadSerial == artworkLoadSerial else { return }
 				var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
 				currentInfo[MPMediaItemPropertyArtwork] = mpmArtwork
+				self.lastArtworkUrl = artworkUrl
 				MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
 			}
 		}
@@ -1543,6 +1564,7 @@ class AudioPro: RCTEventEmitter {
 
 		// Clear the now playing info and remote control events
 		DispatchQueue.main.async {
+			self.lastArtworkUrl = nil
 			MPNowPlayingInfoCenter.default().nowPlayingInfo = [:]
 			UIApplication.shared.endReceivingRemoteControlEvents()
 			self.removeRemoteTransportControls()

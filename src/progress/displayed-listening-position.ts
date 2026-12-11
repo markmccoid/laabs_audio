@@ -29,6 +29,7 @@ type SetDisplayedPositionPayload = {
   positionMs: number;
   durationMs?: number;
   isFinished?: boolean;
+  hasLocalEvidence?: boolean;
 };
 
 type DisplayedListeningPositionState = {
@@ -83,7 +84,7 @@ export const displayedListeningPositionStore = createStore<DisplayedListeningPos
               source: "resume_resolution",
               updatedAt: now(),
               chosenResumePositionMs: positionMs,
-              hasLocalEvidence: false,
+              hasLocalEvidence: Boolean(payload.hasLocalEvidence),
               lastTrustedPositionMs: positionMs,
               optimisticPositionMs: null,
             },

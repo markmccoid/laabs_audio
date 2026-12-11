@@ -44,6 +44,7 @@ import {
   resolveConfirmedLoadPosition,
   nativeResumeOverridesServer,
   resolveNativeResumePosition,
+  resolvePendingMarkUnreadPositionMs,
 } from "./listening-position-policy";
 import { chooseResumeResolutionCandidate } from "../progress/resume-resolution";
 import { resolveEpisodeResumePositionSeconds } from "../podcast/episode-progress-facade";
@@ -255,6 +256,17 @@ export type BookmarkRelocationUndoToken = {
 
 const secondsToMs = (value: number) => Math.max(0, Math.round(value * 1000));
 const msToSeconds = (value: number) => Math.max(0, Math.floor(value / 1000));
+const raceWithTimeout = <T>(request: Promise<T>, timeoutMs: number): Promise<T | null> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    request,
+    new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+};
 const clampPlaybackRate = (rate: number) => {
   const { playbackRateRangeMin, playbackRateRangeMax } = settingsStore.getState();
   return clampPlaybackRateToRange(rate, {
@@ -1243,11 +1255,11 @@ class PlayerService {
           });
       const storedBookRate = this.resolveStoredBookRate(rateCandidateIds);
       const queuedIntent = this.getQueuedProgressForCandidateIds(rateCandidateIds);
-      const pendingExplicitPositionMs = nativeResume && queuedIntent?.intentKind === "mark_unread" &&
-        queuedIntent.updatedAt > nativeResume.committedAt ? 0 : null;
+      const pendingExplicitPositionMs = resolvePendingMarkUnreadPositionMs(nativeResume, queuedIntent);
+      const localOverridesServer = nativeResumeOverridesServer(nativeResume, pendingExplicitPositionMs);
       // When local evidence decides the position, server progress cannot change it
       // (resolveNativeResumePosition ignores the fallback), so don't wait for it.
-      const freshServerProgress = nativeResumeOverridesServer(nativeResume, pendingExplicitPositionMs)
+      const freshServerProgress = localOverridesServer
         ? null
         : await this.awaitPlaybackStep(this.awaitFreshServerProgressForLoad({
             request: freshServerProgressRequest,
@@ -1290,6 +1302,7 @@ class PlayerService {
         libraryItemId: resolvedLibraryItemId,
         positionMs: playbackStartPositionMs,
         durationMs,
+        hasLocalEvidence: localOverridesServer,
       });
 
       this.listeningTime.reset();
@@ -2166,12 +2179,7 @@ class PlayerService {
       return null;
     }
 
-    const result = await Promise.race([
-      payload.request,
-      new Promise<null>((resolve) =>
-        setTimeout(() => resolve(null), LOAD_PROGRESS_FETCH_TIMEOUT_MS),
-      ),
-    ]);
+    const result = await raceWithTimeout(payload.request, LOAD_PROGRESS_FETCH_TIMEOUT_MS);
 
     if (!result) {
       this.logFreshServerProgressFetch({
@@ -3180,9 +3188,18 @@ class PlayerService {
       }
 
       attemptedDownloadedAudio = playbackSource === "local";
-      // Overlaps POST /play; awaited (bounded) below only when it can change the start.
+      const localIntent = getEpisodeProgressSyncIntent(libraryItemId, episodeId);
+      const episodePendingExplicitPositionMs = resolvePendingMarkUnreadPositionMs(
+        nativeResume,
+        localIntent,
+      );
+      const episodeLocalOverridesServer = nativeResumeOverridesServer(
+        nativeResume,
+        episodePendingExplicitPositionMs,
+      );
+      // Overlaps POST /play; skipped when local evidence already decides the start.
       const episodeProgressRequest: Promise<{ currentTime: number; isFinished: boolean } | null> | null =
-        this.canUseServer()
+        this.canUseServer() && !episodeLocalOverridesServer
           ? meApi.getEpisodeProgress(libraryItemId, episodeId).then(
               (progress) => ({ currentTime: progress.currentTime, isFinished: Boolean(progress.isFinished) }),
               () => null, // Offline / missing progress — Resume Resolution falls back to local intent.
@@ -3279,18 +3296,24 @@ class PlayerService {
         resolvedSessionId = streamedSession.id;
       }
 
-      const localIntent = getEpisodeProgressSyncIntent(libraryItemId, episodeId);
+      const latestLocalIntent = getEpisodeProgressSyncIntent(libraryItemId, episodeId);
+      const effectivePendingExplicitPositionMs = resolvePendingMarkUnreadPositionMs(
+        nativeResume,
+        latestLocalIntent,
+      );
+      const effectiveLocalOverridesServer = nativeResumeOverridesServer(
+        nativeResume,
+        effectivePendingExplicitPositionMs,
+      );
       let serverCurrentTimeSeconds: number | null = null;
       let serverIsFinished = false;
-      const episodePendingExplicitPositionMs = nativeResume && localIntent?.intentKind === "mark_unread" &&
-        localIntent.updatedAt > nativeResume.committedAt ? 0 : null;
-      if (episodeProgressRequest && !nativeResumeOverridesServer(nativeResume, episodePendingExplicitPositionMs)) {
+      if (episodeProgressRequest && !effectiveLocalOverridesServer) {
         // Episodes have no persisted server-progress cache to fall back on, so this
         // cap is longer than a book's; it used to be the full request timeout.
-        const serverProgress = await this.awaitPlaybackStep(Promise.race([
-          episodeProgressRequest,
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), EPISODE_PROGRESS_FETCH_TIMEOUT_MS)),
-        ]), actionEpoch);
+        const serverProgress = await this.awaitPlaybackStep(
+          raceWithTimeout(episodeProgressRequest, EPISODE_PROGRESS_FETCH_TIMEOUT_MS),
+          actionEpoch,
+        );
         if (serverProgress) {
           serverCurrentTimeSeconds = serverProgress.currentTime;
           serverIsFinished = serverProgress.isFinished;
@@ -3299,14 +3322,14 @@ class PlayerService {
 
       if (actionEpoch !== this.playbackActionEpoch || ownerId !== resolveListeningOwnerKey(libraryItemId)) return;
       const resumeSeconds = resolveEpisodeResumePositionSeconds({
-        localIntent,
+        localIntent: latestLocalIntent,
         serverCurrentTimeSeconds,
         serverIsFinished,
       });
       const resumePositionMs = nativeResume ? resolveNativeResumePosition({
         fallbackPositionMs: secondsToMs(resumeSeconds), nativePositionMs: nativeResume.positionMs,
         nativeSequence: nativeResume.sequence, syncedThroughSequence: nativeResume.syncedThroughSequence,
-        pendingExplicitPositionMs: episodePendingExplicitPositionMs,
+        pendingExplicitPositionMs: effectivePendingExplicitPositionMs,
       }) : secondsToMs(resumeSeconds);
       confirmedResumePositionMs = resumePositionMs;
       const resumePositionIntent = nativeResume && resumePositionMs !== nativeResume.positionMs ? "relocate" as const : "resume" as const;
@@ -3316,6 +3339,7 @@ class PlayerService {
         libraryItemId,
         positionMs: resumePositionMs,
         durationMs,
+        hasLocalEvidence: effectiveLocalOverridesServer,
       });
 
       this.listeningTime.reset();
