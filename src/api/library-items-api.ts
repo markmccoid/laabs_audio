@@ -388,7 +388,8 @@ export const libraryItemsApi = {
     // query string some servers mangle them (e.g. '+' → space), silently
     // returning zero favorites for affected usernames.
     const response = await absClient.get<{ results: LibraryItem[] }>(
-      `/api/libraries/${libraryIdToUse}/items?filter=tags.${encodeURIComponent(favoriteSearchString)}`,
+      // minified: callers only read item ids; full items are far larger.
+      `/api/libraries/${libraryIdToUse}/items?minified=1&filter=tags.${encodeURIComponent(favoriteSearchString)}`,
     );
 
     return response.results;

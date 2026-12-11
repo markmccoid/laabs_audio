@@ -1,4 +1,5 @@
 import { absClient } from "./abs-client";
+import { coalesceInFlight } from "./coalesce-in-flight";
 import type { FilterData, Library } from "../types/absTypes";
 
 export type LibrariesResponse = {
@@ -23,7 +24,9 @@ const requireLibraryId = (libraryId: string, requestName: string) => {
 
 export const librariesApi = {
   getAll() {
-    return absClient.get<LibrariesResponse>("/api/libraries");
+    return coalesceInFlight("libraries", () =>
+      absClient.get<LibrariesResponse>("/api/libraries"),
+    );
   },
 
   async getFilterData(libraryId: string): Promise<LibraryFilterData> {

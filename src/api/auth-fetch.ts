@@ -21,6 +21,14 @@ export const setAuthProvider = (provider: AuthProvider) => {
   authProvider = provider;
 };
 
+/** Identifies who a request runs as (server + token); null when signed out or unconfigured. */
+export const getRequestIdentityKey = (): string | null => {
+  if (!authProvider || authProvider.getIsAnonymous()) return null;
+  const serverUrl = authProvider.getServerUrl();
+  const accessToken = authProvider.getAccessToken();
+  return serverUrl && accessToken ? `${serverUrl}\n${accessToken}` : null;
+};
+
 const getProvider = (): AuthProvider => {
   if (!authProvider) {
     throw new Error("AuthProvider not configured");
