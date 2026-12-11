@@ -33,6 +33,7 @@ import {
   controlSize,
   foregroundStyle,
   keyboardType,
+  labelStyle,
   listRowBackground,
   multilineTextAlignment,
   scrollContentBackground,
@@ -111,6 +112,7 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
   const [username, setUsername] = useState(initialUsername);
   const [label, setLabel] = useState(() => session?.label ?? "");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [color, setColor] = useState<string | null>(() => session?.color ?? null);
   // Signing out clears the stored password, so only offer "keep current" when one exists.
   const [hasStoredPassword, setHasStoredPassword] = useState(false);
@@ -132,11 +134,19 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
     if (!session) return;
     let cancelled = false;
     authStorage.getSessionSecrets(session.key).then((secrets) => {
-      if (!cancelled) setHasStoredPassword(Boolean(secrets.password));
+      if (cancelled) return;
+      setHasStoredPassword(Boolean(secrets.password));
+      // Show the saved password (hidden) rather than an empty "keep current" field.
+      if (secrets.password) {
+        passwordState.set(secrets.password);
+        setPassword(secrets.password);
+      }
     });
     return () => {
       cancelled = true;
     };
+    // passwordState is a stable native-state handle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
   // A pasted full URL sets the toggle and keeps only the host in the field.
@@ -175,9 +185,15 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
   };
 
   const handleUpdate = async (existing: RememberedSessionRecord) => {
+    // The saved password is pre-filled, so an emptied field is a mistake, not "keep current".
+    if (hasStoredPassword && !password) {
+      setLocalError("Enter a password.");
+      return;
+    }
     await updateRememberedSession(existing.key, {
       label: label.trim() || existing.username,
-      password: password.trim() || undefined,
+      // Not trimmed: a password may really start or end with a space.
+      password: password || undefined,
       color,
     });
 
@@ -217,9 +233,7 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
   const errorMessage = localError;
   const footerHint = isAdding
     ? `${isSheet ? "Sign in to stream. Downloads stay available offline. " : ""}Tap https:// to use http:// for a server without HTTPS.`
-    : hasStoredPassword
-      ? "Server and username identify this sign-in and can't be changed. Leave the password blank to keep the current one."
-      : "Server and username identify this sign-in and can't be changed.";
+    : "Server and username identify this sign-in and can't be changed.";
   const rowBackground = listRowBackground(themeColors.surface);
   const valueStyle = foregroundStyle(themeColors.textMuted);
   const fieldModifiers = [
@@ -341,12 +355,35 @@ function SignInDetailScreen({ session }: SignInDetailScreenProps) {
               )}
             </LabeledContent>
             <LabeledContent label="Password">
-              <SecureField
-                text={passwordState}
-                onTextChange={setPassword}
-                placeholder={hasStoredPassword ? "Keep current" : "Required"}
-                modifiers={[multilineTextAlignment("trailing"), textContentType("password")]}
-              />
+              {/* Both fields bind the same native state, so toggling keeps what was typed. */}
+              <HStack spacing={10}>
+                {showPassword ? (
+                  <TextField
+                    text={passwordState}
+                    onTextChange={setPassword}
+                    placeholder="Required"
+                    modifiers={[
+                      multilineTextAlignment("trailing"),
+                      textContentType("password"),
+                      textInputAutocapitalization("never"),
+                      autocorrectionDisabled(),
+                    ]}
+                  />
+                ) : (
+                  <SecureField
+                    text={passwordState}
+                    onTextChange={setPassword}
+                    placeholder="Required"
+                    modifiers={[multilineTextAlignment("trailing"), textContentType("password")]}
+                  />
+                )}
+                <Button
+                  label={showPassword ? "Hide Password" : "Show Password"}
+                  systemImage={showPassword ? "eye.slash" : "eye"}
+                  onPress={() => setShowPassword((value) => !value)}
+                  modifiers={[buttonStyle("borderless"), labelStyle("iconOnly")]}
+                />
+              </HStack>
             </LabeledContent>
           </Section>
 

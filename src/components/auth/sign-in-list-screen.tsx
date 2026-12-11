@@ -446,7 +446,9 @@ export function SignInListScreen() {
                           label="Edit"
                           systemImage="pencil"
                           onPress={() => openEdit(session)}
-                          modifiers={[buttonStyle("borderedProminent")]}
+                          // A buttonStyle here hides the action: SwiftUI swipe actions only draw
+                          // plain Buttons. Color it with tint instead.
+                          modifiers={[tint(READY_COLOR)]}
                         />
                       </SwipeActions.Actions>
                     </SwipeActions>
