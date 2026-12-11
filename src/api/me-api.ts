@@ -1,31 +1,13 @@
 import { absClient } from "./abs-client";
-import { buildCoverUrls } from "./cover-urls";
 import { favoritesApi } from "./favorites-api";
 import { libraryItemsApi } from "./library-items-api";
 import { librariesApi } from "./libraries-api";
 import type {
   Bookmark,
-  ItemsInProgressResponse,
   LibraryItem,
   MediaProgress,
   User,
 } from "../types/absTypes";
-
-export type ItemsInProgressSummary = {
-  libraryItemId: string;
-  progressId: string | undefined;
-  title: string;
-  author: string;
-  narrator: string;
-  progressPercent?: number;
-  duration?: number;
-  currentTime?: number;
-  hideFromContinueListening?: boolean;
-  isFinished?: boolean;
-  cover: string;
-  coverFull: string;
-  lastUpdate: number;
-}[];
 
 export type UserBookProgress = {
   progressId: string;
@@ -73,14 +55,6 @@ export const createEmptyUserServerState = (
   bookmarksByLibraryItemId: {},
   favoriteByLibraryItemId: {},
 });
-
-const requireLibraryId = (libraryId: string, requestName: string) => {
-  const trimmed = libraryId.trim();
-  if (!trimmed) {
-    throw new Error(`${requestName} requires a libraryId`);
-  }
-  return trimmed;
-};
 
 const upsertProgress = (
   target: Record<string, UserBookProgress>,
@@ -304,59 +278,5 @@ export const meApi = {
         ? favoritesApi.buildFavoriteByLibraryItemId(favoriteItems)
         : null,
     };
-  },
-
-  async getItemsInProgress(libraryId: string): Promise<ItemsInProgressSummary> {
-    const libraryIdToUse = requireLibraryId(
-      libraryId,
-      "meApi.getItemsInProgress",
-    );
-
-    const [userData, progressData, finishedItems] = await Promise.all([
-      meApi.getMe(),
-      absClient.get<ItemsInProgressResponse>("/api/me/items-in-progress"),
-      libraryItemsApi.getFinishedItems(libraryIdToUse),
-    ]);
-
-    const mediaProgress = userData.mediaProgress ?? [];
-    const continueListeningBooks = progressData.libraryItems ?? [];
-    const finishedBooks = finishedItems ?? [];
-
-    const itemsInProgress: ItemsInProgressSummary = [];
-
-    for (const mediaMatch of mediaProgress) {
-      let book = continueListeningBooks.find(
-        (item) => item.id === mediaMatch?.libraryItemId,
-      );
-
-      if (!book) {
-        book = finishedBooks.find(
-          (item) => item.id === mediaMatch?.libraryItemId,
-        );
-      }
-
-      if (!book) continue;
-      if (book.libraryId !== libraryIdToUse) continue;
-
-      const coverUrls = buildCoverUrls(book.id, { version: book.updatedAt });
-
-      itemsInProgress.push({
-        progressId: mediaMatch?.id,
-        libraryItemId: book.id,
-        title: book.media.metadata.title,
-        author: book.media.metadata.authorName || "",
-        narrator: book.media.metadata.narratorName || "",
-        progressPercent: mediaMatch?.progress,
-        duration: mediaMatch?.duration,
-        currentTime: mediaMatch?.currentTime,
-        isFinished: mediaMatch?.isFinished,
-        hideFromContinueListening: mediaMatch?.hideFromContinueListening,
-        cover: coverUrls.thumb,
-        coverFull: coverUrls.full,
-        lastUpdate: mediaMatch?.lastUpdate || 0,
-      });
-    }
-
-    return itemsInProgress.sort((a, b) => b.lastUpdate - a.lastUpdate);
   },
 };

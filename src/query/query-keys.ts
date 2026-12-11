@@ -7,8 +7,6 @@ export const queryKeys = {
   ) => ["user", userKey ?? null, "library", libraryId ?? null, "playlists"] as const,
   libraryFilterData: (libraryId: string | null | undefined) =>
     ["library", libraryId ?? null, "filterData"] as const,
-  booksInProgress: (libraryId: string | null | undefined) =>
-    ["library", libraryId ?? null, "booksInProgress"] as const,
   userServerState: (userKey: string | null | undefined) =>
     ["user", userKey ?? null, "serverState"] as const,
   sqliteLibraryReadiness: (

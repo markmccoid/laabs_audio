@@ -112,7 +112,6 @@ export const toImportedItemDetails = (
     media,
     bookDuration: record.durationSeconds,
     coverUri: coverUri ?? undefined,
-    authorBookCount: 0,
     libraryFiles: [],
   };
 };

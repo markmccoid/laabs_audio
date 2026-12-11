@@ -430,9 +430,6 @@ export const useBookActionController = ({
       });
     }
     invalidateSqliteOverlayProjections(queryClient);
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.booksInProgress(activeLibraryId),
-    });
     toast.success(
       `Marked ${finished ? "read" : "unread"}${canUseServer ? "" : " offline"}`,
     );
@@ -486,9 +483,6 @@ export const useBookActionController = ({
         }),
     );
     invalidateSqliteOverlayProjections(queryClient);
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.booksInProgress(activeLibraryId),
-    });
     toast.success(
       nextHiddenValue
         ? "Hidden from Continue Listening"
