@@ -6,7 +6,6 @@ import {
 import { useThemeColors } from "@/theme/use-app-theme";
 import { SymbolView } from "expo-symbols";
 import {
-  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   Switch,
@@ -480,10 +479,7 @@ export const BookmarkEditorView = ({
   };
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: themeColors.bg }}
-      behavior="height"
-    >
+    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
       <ScrollView
         style={{ flex: 1 }}
         bounces={false}
@@ -491,6 +487,9 @@ export const BookmarkEditorView = ({
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
+        // KeyboardAvoidingView's "height" mode left the note under the keyboard; insetting
+        // the scroll content lets iOS scroll the focused field into view.
+        automaticallyAdjustKeyboardInsets
         contentContainerStyle={{
           flexGrow: 1,
           gap: 14,
@@ -636,6 +635,6 @@ export const BookmarkEditorView = ({
           </View>
         ) : null}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </View>
   );
 };

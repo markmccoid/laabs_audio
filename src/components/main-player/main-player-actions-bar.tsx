@@ -15,7 +15,7 @@ import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import type { ComponentProps, ReactNode } from "react";
-import { useRef } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
@@ -127,6 +127,15 @@ const ActionIconButton = ({
   );
 };
 
+// BookTimeSlider sits above this bar with zIndex 10 so its scrub bubble can follow the
+// finger down over the controls. While the rate gesture runs, the bar must win instead,
+// or the dragged hare icon and rate bubble slide under the progress/chapter card.
+const ACTIONS_BAR_RAISED_Z_INDEX = 20;
+// Long enough for the icon and bubble springs to settle back after release.
+const ACTIONS_BAR_LOWER_DELAY_MS = 450;
+
+const RaiseActionsBarContext = createContext<(raised: boolean) => void>(() => undefined);
+
 type RateActionButtonProps = {
   libraryItemId?: string;
   onPress: () => void;
@@ -136,6 +145,7 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
   const themeColors = useThemeColors();
   const lastGestureStartAtRef = useRef(0);
   const lastGestureFinalizeAtRef = useRef(0);
+  const setActionsBarRaised = useContext(RaiseActionsBarContext);
   const {
     bubbleOffsetY,
     bubbleProgress,
@@ -149,9 +159,11 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
     libraryItemId,
     onGestureStart: () => {
       lastGestureStartAtRef.current = Date.now();
+      setActionsBarRaised(true);
     },
     onGestureFinalize: () => {
       lastGestureFinalizeAtRef.current = Date.now();
+      setActionsBarRaised(false);
     },
   });
 
@@ -265,23 +277,51 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
 
 const PlayerActionsFrame = ({ children }: { children: ReactNode }) => {
   const themeColors = useThemeColors();
+  const [isRaised, setIsRaised] = useState(false);
+  const lowerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const setRaised = useCallback((raised: boolean) => {
+    if (lowerTimeoutRef.current) {
+      clearTimeout(lowerTimeoutRef.current);
+      lowerTimeoutRef.current = null;
+    }
+    if (raised) {
+      setIsRaised(true);
+      return;
+    }
+    lowerTimeoutRef.current = setTimeout(() => {
+      lowerTimeoutRef.current = null;
+      setIsRaised(false);
+    }, ACTIONS_BAR_LOWER_DELAY_MS);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (lowerTimeoutRef.current) clearTimeout(lowerTimeoutRef.current);
+    },
+    [],
+  );
+
   return (
-    <View
-      style={{
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        borderRadius: 18,
-        borderCurve: "continuous",
-        backgroundColor: themeColors.surface,
-        borderWidth: 1,
-        borderColor: themeColors.border,
-        boxShadow: "0 10px 18px rgba(15, 23, 42, 0.08)",
-      }}
-    >
-      <View style={{ flexDirection: "row", justifyContent: "space-around", alignItems: "center" }}>
-        {children}
+    <RaiseActionsBarContext.Provider value={setRaised}>
+      <View
+        style={{
+          zIndex: isRaised ? ACTIONS_BAR_RAISED_Z_INDEX : 0,
+          paddingVertical: 8,
+          paddingHorizontal: 12,
+          borderRadius: 18,
+          borderCurve: "continuous",
+          backgroundColor: themeColors.surface,
+          borderWidth: 1,
+          borderColor: themeColors.border,
+          boxShadow: "0 10px 18px rgba(15, 23, 42, 0.08)",
+        }}
+      >
+        <View style={{ flexDirection: "row", justifyContent: "space-around", alignItems: "center" }}>
+          {children}
+        </View>
       </View>
-    </View>
+    </RaiseActionsBarContext.Provider>
   );
 };
 

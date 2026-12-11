@@ -645,6 +645,9 @@ export const BookmarkSheetView = ({
       style={{ flex: 1, backgroundColor: themeColors.bg }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
+      // The note sits at the bottom of a tall sheet: inset the scroll content by the
+      // keyboard so the focused field scrolls into view instead of hiding behind it.
+      automaticallyAdjustKeyboardInsets
       contentContainerStyle={{
         gap: 12,
         paddingHorizontal: 16,
