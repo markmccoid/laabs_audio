@@ -178,17 +178,14 @@ const HomeShelvesScreen = () => {
           { userId: activeLibraryUserKey, libraryId: activeLibraryId },
           { forceCatalog: true, forceOverlay: true, queryClient },
         ),
-        queryClient.invalidateQueries({
+        // staleTime 0 forces one fresh fetch, in parallel with the SQLite refresh.
+        queryClient.fetchQuery({
           queryKey: queryKeys.libraryPlaylists(activeLibraryUserKey, activeLibraryId),
-          exact: true,
+          queryFn: () => playlistsApi.getLibraryPlaylists(activeLibraryId),
+          meta: { persist: true },
+          staleTime: 0,
         }),
       ]);
-
-      await queryClient.fetchQuery({
-        queryKey: queryKeys.libraryPlaylists(activeLibraryUserKey, activeLibraryId),
-        queryFn: () => playlistsApi.getLibraryPlaylists(activeLibraryId),
-        meta: { persist: true },
-      });
     } catch {
       setRefreshMessage("Refresh failed. Pull down to try again.");
     } finally {

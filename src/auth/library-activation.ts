@@ -48,6 +48,9 @@ const deferBackgroundRefresh = (refresh: () => void) => {
   setTimeout(refresh, 500);
 };
 
+// Matches usePodcastHomeShelves' playlist query staleTime.
+const PODCAST_PLAYLISTS_STALE_MS = 60 * 1000;
+
 const prefetchPlaylistsIfStale = (
   queryClient: QueryClient,
   activeLibraryUserKey: string,
@@ -97,18 +100,22 @@ export const activateLibrary = async ({
     );
     deferBackgroundRefresh(() => {
       backgroundRefresh(
-        playlistsApi.getLibraryPlaylists(library.id).then(async (playlists) => {
-          queryClient.setQueryData(
-            queryKeys.libraryPlaylists(activeLibraryUserKey, library.id),
-            playlists,
-          );
-          const scope = {
-            userKey: activeLibraryUserKey,
-            libraryId: library.id,
-          };
-          reconcilePodcastPlaylists(playlists, scope);
-          await replayPendingPodcastPlaylistOperations(scope);
-        }),
+        // Through the query cache: shares an in-flight fetch with the Podcast Home
+        // playlist query and skips the network while that query is still fresh.
+        queryClient
+          .fetchQuery({
+            queryKey: queryKeys.libraryPlaylists(activeLibraryUserKey, library.id),
+            queryFn: () => playlistsApi.getLibraryPlaylists(library.id),
+            staleTime: PODCAST_PLAYLISTS_STALE_MS,
+          })
+          .then(async (playlists) => {
+            const scope = {
+              userKey: activeLibraryUserKey,
+              libraryId: library.id,
+            };
+            reconcilePodcastPlaylists(playlists, scope);
+            await replayPendingPodcastPlaylistOperations(scope);
+          }),
       );
     });
     void recordTimingLog("library_switch", "activate_library_fetch", startedAt, {

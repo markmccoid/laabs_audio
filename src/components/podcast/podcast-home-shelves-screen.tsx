@@ -133,11 +133,15 @@ export const PodcastHomeShelvesScreen = () => {
     setIsRefreshing(true);
     setRefreshMessage(null);
     try {
-      const result = await refreshPodcastHomeShelvesDefault({
-        userId: activeLibraryUserKey,
-        libraryId: activeLibraryId,
-        libraryName: activeLibraryName ?? "Podcast Library",
-      });
+      // Playlists don't depend on the Recent refresh; fetch both at once.
+      const [result, playlistResult] = await Promise.all([
+        refreshPodcastHomeShelvesDefault({
+          userId: activeLibraryUserKey,
+          libraryId: activeLibraryId,
+          libraryName: activeLibraryName ?? "Podcast Library",
+        }),
+        playlistQuery.refetch(),
+      ]);
       if (
         result.recent.source === "snapshot" ||
         result.recent.source === "empty"
@@ -146,12 +150,12 @@ export const PodcastHomeShelvesScreen = () => {
           "Could not refresh Recent Episodes. Showing the last saved shelf.",
         );
       }
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.podcastRecentEpisodes(
-          activeLibraryUserKey,
-          activeLibraryId,
-        ),
-      });
+      // The refresh already assembled the shelf the Recent query would build;
+      // invalidating would fetch recent-episodes and /api/me a second time.
+      queryClient.setQueryData(
+        queryKeys.podcastRecentEpisodes(activeLibraryUserKey, activeLibraryId),
+        result.recent.episodes,
+      );
       await queryClient.invalidateQueries({
         queryKey: queryKeys.podcastContinueEpisodes(
           activeLibraryUserKey,
@@ -174,7 +178,6 @@ export const PodcastHomeShelvesScreen = () => {
           ),
         });
       }
-      const playlistResult = await playlistQuery.refetch();
       if (playlistResult.isError) {
         setRefreshMessage(
           "Podcast shelves refreshed, but Playlist Shelves could not be updated.",

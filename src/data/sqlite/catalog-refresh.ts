@@ -232,12 +232,10 @@ export const refreshShadowLibraryCatalog = (options: CatalogRefreshOptions = {})
       const existingItems = await getExistingLibraryCatalogItems(db, context);
       const seenServerIds = new Set<string>();
 
-      let page = 0;
-      do {
-        const networkStartedAt = now();
-        const response = await libraryItemsApi.getItemsPage({
+      const fetchPage = (pageIndex: number) => {
+        const request = libraryItemsApi.getItemsPage({
           libraryId: context.libraryId,
-          page,
+          page: pageIndex,
           limit: pageSize,
           sortBy: "progress",
           sortDesc: true,
@@ -245,9 +243,22 @@ export const refreshShadowLibraryCatalog = (options: CatalogRefreshOptions = {})
           // media.numAudioFiles, both of which toSummary stores.
           minified: true,
         });
+        // If a page write fails, the prefetched request is never awaited.
+        request.catch(() => undefined);
+        return request;
+      };
+
+      let page = 0;
+      let pageRequest = fetchPage(page);
+      do {
+        // Time spent waiting on the network, net of overlap with the previous write.
+        const networkStartedAt = now();
+        const response = await pageRequest;
         networkElapsedMs += now() - networkStartedAt;
         totalExpected = response.total;
         totalSeen += response.results.length;
+        // Fetch the next page while this one is written to SQLite.
+        if (totalSeen < totalExpected) pageRequest = fetchPage(page + 1);
 
         const writeStartedAt = now();
         const writeTimestamp = now();
