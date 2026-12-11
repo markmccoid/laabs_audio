@@ -7,7 +7,7 @@ import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/devi
 import { useThemeColors } from "@/theme/use-app-theme";
 import { requestPlaybackToggleForIdentity } from "@/player/request-playback-toggle";
 import { showPlaybackError } from "@/player/show-playback-error";
-import { NativeTabs } from "expo-router/unstable-native-tabs";
+import { NativeTabs } from "expo-router/native-tabs";
 
 export default function TabLayout() {
   const playerDisplayMedia = usePlayerDisplayMedia();
