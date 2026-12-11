@@ -23,6 +23,7 @@ import { importTouchedOverlaysFromRecentEpisodes } from "@/data/sqlite/touched-e
 import { meApi } from "@/api/me-api";
 import { episodeIdentityKey } from "@/podcast/episode-identity";
 import type { RecentEpisodeSummary } from "@/api/library-items-api";
+import type { User } from "@/types/absTypes";
 
 export const defaultPodcastLibraryExperienceDeps: PodcastLibraryExperienceDeps =
   {
@@ -37,10 +38,11 @@ export const defaultPodcastLibraryExperienceDeps: PodcastLibraryExperienceDeps =
  */
 const mergeMeProgressOntoRecentEpisodes = async (
   episodes: readonly RecentEpisodeSummary[],
+  mePromise: Promise<User>,
 ): Promise<RecentEpisodeSummary[]> => {
   if (episodes.length === 0) return [...episodes];
   try {
-    const me = await meApi.getMe();
+    const me = await mePromise;
     const byKey = new Map<
       string,
       NonNullable<RecentEpisodeSummary["progress"]>
@@ -85,12 +87,16 @@ const mergeMeProgressOntoRecentEpisodes = async (
 
 export const defaultPodcastHomeRefreshDeps: PodcastHomeRefreshDeps = {
   fetchRecentEpisodesPage: async (scope) => {
+    // /api/me does not depend on the page; start it alongside instead of after.
+    const mePromise = meApi.getMe();
+    // A failed page leaves mePromise unawaited; mark its rejection handled.
+    mePromise.catch(() => undefined);
     const page = await libraryItemsApi.getRecentEpisodesPage({
       libraryId: scope.libraryId,
       page: 0,
       limit: RECENT_EPISODES_HOME_PAGE_LIMIT,
     });
-    return mergeMeProgressOntoRecentEpisodes(page.episodes);
+    return mergeMeProgressOntoRecentEpisodes(page.episodes, mePromise);
   },
   replaceRecentSnapshot: replaceRecentEpisodesSnapshot,
   listRecentSnapshot: listRecentEpisodesSnapshot,
