@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Gesture } from "react-native-gesture-handler";
 import { runOnJS, useSharedValue, withSpring } from "react-native-reanimated";
 
+const RETURN_SPRING = { damping: 26, stiffness: 260 };
+
 const DEFAULT_MIN_RATE = 0.25;
 const DEFAULT_MAX_RATE = 4.0;
 const RATE_STEP = 0.05;
@@ -182,9 +184,10 @@ export const usePlaybackRateGesture = ({
       lockedAxis.value = "none";
       iconPressed.value = 0;
       bubbleProgress.value = withSpring(0, { damping: 18, stiffness: 220 });
-      dragOffsetX.value = withSpring(0, { damping: 14, stiffness: 180 });
-      dragOffsetY.value = withSpring(0, { damping: 14, stiffness: 180 });
-      bubbleOffsetY.value = withSpring(0, { damping: 14, stiffness: 180 });
+      // ~0.8 damping ratio: one small settle instead of a wobble back into place.
+      dragOffsetX.value = withSpring(0, RETURN_SPRING);
+      dragOffsetY.value = withSpring(0, RETURN_SPRING);
+      bubbleOffsetY.value = withSpring(0, RETURN_SPRING);
       runOnJS(notifyGestureFinalize)();
     });
 
