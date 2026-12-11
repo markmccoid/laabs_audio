@@ -3,6 +3,7 @@ import { buildCoverUrls } from "./cover-urls";
 import { favoritesApi } from "./favorites-api";
 import { libraryItemsApi } from "./library-items-api";
 import { librariesApi } from "./libraries-api";
+import { coalesceInFlight } from "./coalesce-in-flight";
 import type {
   Bookmark,
   ItemsInProgressResponse,
@@ -156,8 +157,12 @@ const getFavoriteItemsAcrossLibraries = async (): Promise<
     return null;
   }
 
+  // Favorites are a book feature; podcast libraries never carry the tag.
+  const bookLibraries = librariesResponse.libraries.filter(
+    (library) => (library.mediaType ?? "").trim().toLowerCase() !== "podcast",
+  );
   const results = await Promise.allSettled(
-    librariesResponse.libraries.map((library) =>
+    bookLibraries.map((library) =>
       libraryItemsApi.getFavorites(library.id, favoriteSearchString),
     ),
   );
@@ -174,7 +179,7 @@ const getFavoriteItemsAcrossLibraries = async (): Promise<
 
 export const meApi = {
   getMe() {
-    return absClient.get<User>("/api/me");
+    return coalesceInFlight("me", () => absClient.get<User>("/api/me"));
   },
 
   getProgress(itemId: string) {
@@ -240,7 +245,14 @@ export const meApi = {
     );
   },
 
-  async getUserServerState(): Promise<UserServerState> {
+  // TanStack's userServerState query and the SQLite overlay refresh both load
+  // this on cold start, library switch and retry; share the in-flight request.
+  getUserServerState(): Promise<UserServerState> {
+    return coalesceInFlight("userServerState", () => meApi.fetchUserServerState());
+  },
+
+  /** Uncoalesced load; call getUserServerState instead. */
+  async fetchUserServerState(): Promise<UserServerState> {
     const [userData, favoriteItems] = await Promise.all([
       meApi.getMe(),
       getFavoriteItemsAcrossLibraries(),
