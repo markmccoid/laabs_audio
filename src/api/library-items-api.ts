@@ -157,14 +157,6 @@ const pickRecentEpisodeProgress = (
   toRecentProgressOverlay(episode.mediaProgress) ??
   toRecentProgressOverlay(episode.mediaProgresses?.[0] ?? null);
 
-export type FavoriteOrFinishedItem = {
-  itemId: string;
-  title: string;
-  author: string;
-  imageURL: string;
-  type: ("isFavorite" | "isRead")[];
-};
-
 const requireLibraryId = (libraryId: string, requestName: string) => {
   const trimmed = libraryId.trim();
   if (!trimmed) {
@@ -359,19 +351,6 @@ export const libraryItemsApi = {
     };
   },
 
-  async getFinishedItems(libraryId: string): Promise<LibraryItem[]> {
-    const libraryIdToUse = requireLibraryId(
-      libraryId,
-      "libraryItemsApi.getFinishedItems",
-    );
-
-    const response = await absClient.get<{ results: LibraryItem[] }>(
-      `/api/libraries/${libraryIdToUse}/items?filter=progress.ZmluaXNoZWQ=`,
-    );
-
-    return response.results;
-  },
-
   async getFavorites(
     libraryId: string,
     favoriteTag?: string,
@@ -393,43 +372,5 @@ export const libraryItemsApi = {
     );
 
     return response.results;
-  },
-
-  async getFavoritedAndFinishedItems(
-    libraryId: string,
-  ): Promise<FavoriteOrFinishedItem[]> {
-    const libraryIdToUse = requireLibraryId(
-      libraryId,
-      "libraryItemsApi.getFavoritedAndFinishedItems",
-    );
-
-    const [finishedItems, favoriteItems] = await Promise.all([
-      libraryItemsApi.getFinishedItems(libraryIdToUse),
-      libraryItemsApi.getFavorites(libraryIdToUse),
-    ]);
-
-    const resultMap = new Map<string, FavoriteOrFinishedItem>();
-
-    const mergeItem = (item: LibraryItem, type: "isFavorite" | "isRead") => {
-      const coverUrls = buildCoverUrls(item.id, { version: item.updatedAt });
-
-      const existing = resultMap.get(item.id);
-      if (existing) {
-        existing.type = Array.from(new Set([...existing.type, type]));
-      } else {
-        resultMap.set(item.id, {
-          itemId: item.id,
-          title: item.media.metadata.title,
-          author: item.media.metadata.authorName || "",
-          imageURL: coverUrls.thumb,
-          type: [type],
-        });
-      }
-    };
-
-    finishedItems.forEach((item) => mergeItem(item, "isRead"));
-    favoriteItems.forEach((item) => mergeItem(item, "isFavorite"));
-
-    return Array.from(resultMap.values()).filter((item) => item.itemId);
   },
 };

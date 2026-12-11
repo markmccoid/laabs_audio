@@ -1,5 +1,4 @@
 import { absClient } from "./abs-client";
-import { authorsApi } from "./authors-api";
 import { buildCoverUrls } from "./cover-urls";
 import type { LibraryItem, PodcastEpisode, UserMediaProgress } from "../types/absTypes";
 
@@ -10,7 +9,6 @@ export type ItemDetails = {
   bookDuration: number;
   userMediaProgress?: UserMediaProgress;
   coverUri: string;
-  authorBookCount: number;
   updatedAt: number;
   libraryFiles: LibraryItem["libraryFiles"];
 };
@@ -37,14 +35,6 @@ export const itemsApi = {
       throw new Error("No media or audio files found");
     }
 
-    const authorId = response.media.metadata?.authors?.[0]?.id;
-    let authorBookCount = 0;
-
-    if (authorId) {
-      const authorResponse = await authorsApi.getAuthorWithItems(authorId);
-      authorBookCount = authorResponse.libraryItems.length;
-    }
-
     const coverUrls = buildCoverUrls(response.id, { version: response.updatedAt });
 
     return {
@@ -54,7 +44,6 @@ export const itemsApi = {
       bookDuration: response.media.duration,
       userMediaProgress: response.userMediaProgress,
       coverUri: coverUrls.full,
-      authorBookCount,
       updatedAt: response.updatedAt,
       libraryFiles: response.libraryFiles,
     };

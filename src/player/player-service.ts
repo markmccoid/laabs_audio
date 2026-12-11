@@ -3772,8 +3772,6 @@ class PlayerService {
     );
     const finalChapter = findChapterForPosition(state.chapterIndex, finalPositionMs);
     const finalCurrentTimeSeconds = msToSeconds(finalPositionMs);
-    const authState = authStore.getState();
-    const activeLibraryId = authState.activeLibraryId;
     const ownerId = state.ownerId ?? resolveListeningOwnerKey(payload.libraryItemId);
     if (ownerId) claimListeningMutation({ ownerId, libraryItemId: payload.libraryItemId, episodeId: state.episodeId });
 
@@ -3839,12 +3837,6 @@ class PlayerService {
         playbackStore.getState().actions.setLastSyncAt(timestamp);
       },
     });
-
-    if (activeLibraryId) {
-      void queryClient.invalidateQueries({
-        queryKey: queryKeys.booksInProgress(activeLibraryId),
-      });
-    }
 
     if (actionEpoch === this.playbackActionEpoch) {
       this.lastSyncAt = syncResult?.syncedToServer ? this.lastSyncAt : 0;

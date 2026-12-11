@@ -10,7 +10,6 @@ import { seriesApi, type SeriesWithProgress } from "../api/series-api";
 import {
   meApi,
   createEmptyUserServerState,
-  type ItemsInProgressSummary,
   type UserBookProgress,
   type UserServerState,
 } from "../api/me-api";
@@ -200,95 +199,6 @@ export const useGetSeriesWithProgress = (seriesId?: string) => {
     enabled: status === "authenticated" && !!seriesId,
     staleTime: 1000 * 30,
   });
-};
-
-//# ----------------------------------------------
-//# useGetBooksInProgress
-//# Returns data as { libraryItemId: {bookinfo}, ...}
-//# to facilitate quick lookup
-//# ----------------------------------------------
-export const useGetBooksInProgress = (enabled = true) => {
-  const status = useAuthStore((state) => state.status);
-  const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
-  // const bookActions = useBooksActions();
-
-  const { data, isError, ...rest } = useQuery({
-    queryKey: queryKeys.booksInProgress(activeLibraryId),
-    queryFn: async () => {
-      if (!activeLibraryId) return [];
-      return meApi.getItemsInProgress(activeLibraryId);
-    },
-    enabled: enabled && status === "authenticated" && !!activeLibraryId,
-    staleTime: 1000 * 60 * 2,
-    select: (items) => {
-      // Build lookup map once
-      const progressById = items.reduce<Record<string, ItemsInProgressSummary[number]>>(
-        (acc, item) => {
-          acc[item.libraryItemId] = item;
-          return acc;
-        },
-        {},
-      );
-      return { list: items, mapped: progressById };
-    },
-  });
-
-  //~ update the book store with this new progress information
-  //~ this way we do not need to augment data in the HomeContainer.
-  useEffect(() => {
-    if (!data) return;
-    // update the store-books.bookInfo[].positionInfo
-    // bookActions.updateMappedProgressPositions(data.mapped);
-  }, [data]);
-  return { data, isError, ...rest };
-};
-
-//# ----------------------------------------------
-//# useMoveBookToTopOfInProgress - Optimistic Update Helper
-//# ----------------------------------------------
-/**
- * Optimistically updates the booksInProgress cache to move a book to the top
- * when playback starts. This provides immediate UI feedback without waiting
- * for server synchronization.
- */
-export const useMoveBookToTopOfInProgress = () => {
-  const queryClient = useQueryClient();
-  const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
-
-  return useCallback(
-    (libraryItemId: string, libraryId?: string | null) => {
-      const resolvedLibraryId = libraryId ?? activeLibraryId ?? null;
-      if (!resolvedLibraryId) {
-        return;
-      }
-
-      const queryKey = queryKeys.booksInProgress(resolvedLibraryId);
-      const currentData = queryClient.getQueryData<ItemsInProgressSummary>(queryKey);
-
-      if (!currentData || currentData.length === 0) {
-        return;
-      }
-
-      const bookIndex = currentData.findIndex((book) => book.libraryItemId === libraryItemId);
-
-      if (bookIndex === -1) {
-        return;
-      }
-
-      if (bookIndex === 0) {
-        return;
-      }
-
-      const updatedData = [
-        currentData[bookIndex],
-        ...currentData.slice(0, bookIndex),
-        ...currentData.slice(bookIndex + 1),
-      ];
-
-      queryClient.setQueryData<ItemsInProgressSummary>(queryKey, updatedData);
-    },
-    [activeLibraryId, queryClient],
-  );
 };
 
 //# ----------------------------------------------
