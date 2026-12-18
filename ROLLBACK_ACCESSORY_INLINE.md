@@ -1,5 +1,8 @@
 # Change log: NativeTabs BottomAccessory inline-mode fix
 
+> **Historical:** no `react-native-screens` patch is applied any more (removed 2026-12-17 on
+> 4.31.0). Kept for background only.
+>
 > **Scope note:** this file documents only the *original* scroll-view hunk (Patch A).
 > `patches/react-native-screens+4.25.2.patch` has since grown two more fixes
 > (anti-duplication, anti stuck-inline). The full catalog is in

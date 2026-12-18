@@ -1,72 +1,55 @@
 # `react-native-screens` patches — catalog
 
-Single source of truth for everything inside
-`patches/react-native-screens+4.26.2.patch`. The current patch contains one fix for
-the iOS 26 `NativeTabs.BottomAccessory` (mini-player) on this app's tab layout.
+**Current state: no patch.** As of `react-native-screens@4.31.0` (Expo SDK 58) the app runs
+the stock library. The last patch was removed on 2026-12-17 (see history below).
 
-> How patches reach an EAS build (CNG / gitignored `ios/`) is documented separately in
-> [`eas-patch-package-cng-builds.md`](./eas-patch-package-cng-builds.md). TL;DR: the
-> `eas-build-post-install: patch-package` script in `package.json` is what makes native
-> `.mm` edits survive to compile time. **Native (`.mm`) changes require a native rebuild;
-> a Metro reload is not enough.**
+> How patches reach an EAS build (CNG / gitignored `ios/`) is documented in
+> [`eas-patch-package-cng-builds.md`](./eas-patch-package-cng-builds.md), in case a patch is
+> ever needed again.
 
-## Required upgrade gate
+## Upgrade regression check
 
-Whenever Expo, React Native, Expo Router, or `react-native-screens` is upgraded:
+Whenever Expo, React Native, Expo Router, or `react-native-screens` is upgraded, check the iOS 26+
+`NativeTabs.BottomAccessory` (mini player) on a simulator or device:
 
-1. Check the installed `react-native-screens` source and upstream release notes/issues to see
-   whether the dual-content BottomAccessory duplication has been fixed.
-2. On an iOS 26 simulator/device, play media, open the main player from the mini-player, dismiss
-   it, and confirm there is exactly one cover, metadata block, and play/pause control. Repeat the
-   cycle at least twice.
-3. If upstream is fixed, remove the patch and rerun the reproduction before committing the
-   upgrade. If it is not fixed, port/regenerate the patch for the exact installed version and
-   update this document and the patch filename together.
-4. Run `npm run postinstall` after the upgrade and confirm `patch-package` reports the installed
-   `react-native-screens` version as successfully patched. A stale versioned patch is not
-   protection—the 4.25.2 → 4.26.2 upgrade silently left this workaround behind until the doubled
-   mini-player was reproduced again.
+1. Play media so the mini player shows as the full-width bar.
+2. Open `/main-player` from the bar and close it by **swiping down**, then with the close button.
+   Repeat at least twice. Exactly one cover, title, and play/pause control must remain.
+3. Scroll Home down until the tab bar minimizes and the mini player becomes the inline pill.
+   Repeat step 2 from the pill; it must come back as one pill.
+4. Scroll up and down a few times: the bar ↔ pill switch should morph with the tab bar, with no
+   flash or overlapping copies.
+5. Check the zoom transition grows out of and shrinks back into both the bar and the pill.
+
+Stock `TabsHost` mounts two copies of the accessory (`regular` and `inline`
+`TabsBottomAccessoryContent`) and natively toggles `hidden` on the inactive one. In a native view
+dump, exactly one `RNSTabsBottomAccessoryContentComponentView` should have `hidden = NO`.
 
 ---
 
-## Current patch — Single-content BottomAccessory path (anti-duplication)
+## History
 
-**File (live):** `src/components/tabs/host/TabsHost.ios.tsx`
-**Files (redundant mirrors):** `lib/commonjs/.../TabsHost.ios.js`, `lib/module/.../TabsHost.ios.js`
-**Problem:** On RN ≥ 0.82 the stock `TabsHost` mounts **both** the `regular` and `inline`
-`TabsBottomAccessoryContent` views simultaneously and hides the inactive one purely via
-`layer.opacity` in `RNSTabsBottomAccessoryHelper`. `invalidateLayer` (fired by
-`finalizeUpdates` / trait changes) resets that opacity back to `1.0` without a guaranteed
-re-apply, so presenting + dismissing the `/main-player` `card` leaves **both** content views
-visible → a doubled / overlaid mini-player.
-**Fix:** Force the older single-content path on all RN versions — render one
-`TabsBottomAccessory` whose content is `ios.bottomAccessory(bottomAccessoryEnvironment)`,
-driven by `onEnvironmentChange`. Only one content view is ever mounted, so
-`isContentViewSwitchingWorkaroundActive` stays false and the opacity-switching bug can't
-occur. Trade-off: the minimize transition swaps content reactively instead of the native
-cross-fade (possible minor flicker, never duplication).
-**Why `src/`, not `lib/`:** `react-native-screens/package.json` sets `"react-native":
-"src/index"`, and Expo's default Metro `resolverMainFields` is `['react-native','browser',
-'main']` — so **Metro runs the TypeScript under `src/`**, never the prebuilt `lib/` bundles.
-A JS patch that only edits `lib/` is dead code. The `lib/*` hunks in our patch are harmless
-mirrors; the `src/` hunk is the one that runs.
-**Verify:** JS-only — reload Metro (`--clear`), play a book, open `/main-player`, swipe down.
-No doubled accessory.
-**Upgrade check:** if upstream's `src/.../TabsHost.ios.tsx` still mounts separate `regular`
-and `inline` `TabsBottomAccessoryContent` children, keep and regenerate this patch. If upstream
-uses one content tree or has otherwise fixed the visibility lifecycle, remove the patch and prove
-the open/dismiss reproduction stays green before shipping the upgrade.
+### Single-content BottomAccessory path (removed 2026-12-17, on 4.31.0)
 
----
+**Problem it fixed:** with the stock dual-content path, opening and dismissing `/main-player`
+left both copies of the mini player visible (doubled). Seen on 4.25.2 and again on 4.26.2.
+**Fix:** patched `src/components/tabs/host/TabsHost.ios.tsx` (the file Metro runs, via the
+package's `"react-native": "src/index"` field) to mount one content tree and swap the placement in
+JS from `onEnvironmentChange`.
+**Why removed:** every regular ↔ inline switch became a JS round trip plus a relayout after
+UIKit's animation, so the transition stuttered. On 4.31.0 the stock path was retested (open/close
+from bar and pill, swipe-down and button dismiss, tab switches, repeated scroll toggles) with no
+duplication, and the switch is smooth again. Upstream changes that likely helped: content views are
+toggled with `hidden` instead of `opacity` (react-native-screens #4196) and the accessory is no
+longer invalidated on window re-entry (#4155).
+**If doubling returns:** look first at react-native-screens PR #5405 (keeps the last regular/inline
+environment while UIKit reports `none`) before reinstating a single-tree patch.
 
-## Rollback (all patches)
+### Earlier native patches (removed before 4.31.0)
 
-```bash
-npx patch-package react-native-screens --reverse   # revert node_modules in place
-rm patches/react-native-screens+4.26.2.patch       # drop the patch
-npx expo run:ios                                    # native rebuild required
-```
-To remove a single fix, edit the patched `node_modules` file back to stock and re-run
-`npx patch-package react-native-screens` to regenerate the patch without that hunk.
-
-*Related: `eas-patch-package-cng-builds.md` (how patches survive EAS managed builds).*
+On 4.25.2 the patch also carried a tab-bar minimize fix (`contentScrollViewForEdge:` BFS in
+`RNSTabsScreenViewController.mm`, see `ROLLBACK_ACCESSORY_INLINE.md`) and four stuck-inline fixes
+in `RNSTabsBottomAccessory{ComponentView,Helper}.mm` (react-native-screens #4176, fixed upstream by
+#4155). Both were dropped in later upgrades. Minimize now depends on the screen's scroll view being
+on the `subviews[0]` chain; see the `collapsable={false}` screen roots and
+`patches/expo-router+58.0.35.patch`.

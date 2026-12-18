@@ -129,7 +129,7 @@ superseded in part by ADR-0019; read 0017 for the why, 0019 plus
 | --- | --- |
 | [react-native-audio-pro-changes.md](./react-native-audio-pro-changes.md) | the catalog of local changes to the vendored `react-native-audio-pro` module |
 | [react-native-readium-ios.md](./react-native-readium-ios.md) | how `react-native-readium` is wired for iOS (spec repo, Minizip, Nitro 0.35) |
-| [react-native-screens-patches.md](./react-native-screens-patches.md) | what's in the `react-native-screens` patch (iOS 26 mini-player fixes) |
+| [react-native-screens-patches.md](./react-native-screens-patches.md) | removed `react-native-screens` patch history + mini-player upgrade regression check |
 | [eas-patch-package-cng-builds.md](./eas-patch-package-cng-builds.md) | how `patch-package` native edits survive EAS/CNG builds |
 
 ## Agents & tooling
