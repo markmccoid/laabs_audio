@@ -26,6 +26,8 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, RefreshControl, Text, View } from "react-native";
+import { DelayedReveal } from "@/components/delayed-reveal";
+import { ColdStartFadeIn } from "@/components/cold-start-fade-in";
 import Animated, {
   useAnimatedScrollHandler,
   useSharedValue,
@@ -406,10 +408,11 @@ export const PodcastHomeShelvesScreen = () => {
       </Stack.Toolbar>
 
       {!hasHomeScope ? (
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <DelayedReveal style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
           <ActivityIndicator color={themeColors.accent} />
-        </View>
+        </DelayedReveal>
       ) : (
+        <ColdStartFadeIn>
         <AnimatedFlashList
         key={homeListOrderKey}
         contentInsetAdjustmentBehavior="automatic"
@@ -431,6 +434,7 @@ export const PodcastHomeShelvesScreen = () => {
           />
         }
         />
+        </ColdStartFadeIn>
       )}
     </View>
   );
