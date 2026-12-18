@@ -140,7 +140,9 @@ const SystemSettingsFallback = () => {
   const darkAccentColors = resolveAccentThemeColors("dark", darkAccentColorOverride);
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    // collapsable={false} keeps the list in UIKit's first-subview chain so the tab bar
+    // minimizes on scroll (see src/app/(tabs)/(home)/index.tsx).
+    <View collapsable={false} style={{ flex: 1, backgroundColor: themeColors.bg }}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{

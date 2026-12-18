@@ -1,0 +1,29 @@
+diff --git a/node_modules/expo-router/build/useScreens.js b/node_modules/expo-router/build/useScreens.js
+index 1f043a6..a8a1f61 100644
+--- a/node_modules/expo-router/build/useScreens.js
++++ b/node_modules/expo-router/build/useScreens.js
+@@ -363,9 +363,11 @@ function getQualifiedRouteComponent(value) {
+                     /*#__PURE__*/ (0, _jsxruntime().jsxs)(_zoomtransitioncontextproviders.ZoomTransitionTargetContextProvider, {
+                         route: route,
+                         children: [
+-                            /*#__PURE__*/ (0, _jsxruntime().jsx)(_ZoomTransitionEnabler.ZoomTransitionEnabler, {
+-                                route: route
+-                            }),
++                            // LOCAL PATCH (laabs_audio): render the 0x0 LinkZoomTransitionEnabler
++                            // AFTER the screen content. Before it, it became subviews[0] of the
++                            // screen, so UIKit's content-scroll-view search (which follows first
++                            // subviews) stopped on it and the iOS 26+ tab bar never minimized on
++                            // scroll for screens opened with a zoom transition.
+                             /*#__PURE__*/ (0, _jsxruntime().jsx)(_react().default.Suspense, {
+                                 name: route ? `Route(${route.name})` : undefined,
+                                 fallback: // `ResolvedSuspenseFallback` only selects between statically defined
+@@ -379,6 +381,9 @@ function getQualifiedRouteComponent(value) {
+                                     type: value.type,
+                                     children: screenContent
+                                 })
++                            }),
++                            /*#__PURE__*/ (0, _jsxruntime().jsx)(_ZoomTransitionEnabler.ZoomTransitionEnabler, {
++                                route: route
+                             })
+                         ]
+                     })

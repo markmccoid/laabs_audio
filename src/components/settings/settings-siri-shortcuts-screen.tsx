@@ -32,7 +32,9 @@ export const SettingsSiriShortcutsScreen = () => {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    // collapsable={false} keeps the list in UIKit's first-subview chain so the tab bar
+    // minimizes on scroll (see src/app/(tabs)/(home)/index.tsx).
+    <View collapsable={false} style={{ flex: 1, backgroundColor: themeColors.bg }}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: 32, gap: 20 }}

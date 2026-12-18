@@ -32,6 +32,7 @@ import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Stack, router, useSegments } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -43,6 +44,11 @@ import {
   useColorScheme,
   useWindowDimensions,
 } from "react-native";
+import Animated, {
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUniwind } from "uniwind";
 import { useShelfBookCardMenuActions } from "../Home/shelf-book-card-menu-shared";
@@ -134,8 +140,21 @@ const BookContainer = ({ libraryItemId }: Props) => {
     (state) => state.defaultBookProgressTimeDisplay,
   );
   const openPlayerOnPlaybackStart = useSettingsStore((state) => state.openPlayerOnPlaybackStart);
-  const { width: viewportWidth } = useWindowDimensions();
+  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  // The backdrop lives inside the ScrollView (see the render below) and is pinned to the
+  // screen by translating it by the scroll offset. With the transparent header and automatic
+  // insets, the list starts at contentOffset.y = -headerHeight, before any scroll event.
+  const headerHeight = useHeaderHeight();
+  const scrollOffsetY = useSharedValue(-headerHeight);
+  const handleScroll = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollOffsetY.value = event.contentOffset.y;
+    },
+  });
+  const pinnedBackdropStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: scrollOffsetY.value }],
+  }));
   const bookTitle = bookData?.title ?? "Book";
   const metadata = bookData?.media?.metadata;
   const authorFromList = metadata?.authors
@@ -386,33 +405,12 @@ const BookContainer = ({ libraryItemId }: Props) => {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
-      {showBlurredCoverBackground ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Image
-            source={backgroundSource}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            transition={280}
-          />
-          <BlurView
-            tint={isDarkTheme ? "dark" : "light"}
-            intensity={95}
-            experimentalBlurMethod="dimezisBlurView"
-            style={StyleSheet.absoluteFill}
-          />
-          <LinearGradient
-            colors={gradientColors}
-            locations={[0, 0.5, 1]}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-        </View>
-      ) : null}
-      <CoverPaletteBackground palette={coverPalette} baseColor={themeColors.bg} variant="linear" />
-
-      <ScrollView
+    // The tab bar only minimizes on scroll (and drops the mini player inline) when UIKit can
+    // find this ScrollView by following first subviews from the screen. So the root must stay
+    // a real native view (collapsable={false}), and the ScrollView must be its first child:
+    // the cover backdrop lives inside the ScrollView, pinned in place, rather than before it.
+    <View collapsable={false} style={{ flex: 1, backgroundColor: themeColors.bg }}>
+      <Animated.ScrollView
         contentInsetAdjustmentBehavior="automatic"
         style={{ flex: 1, backgroundColor: "transparent" }}
         contentContainerStyle={{
@@ -420,7 +418,47 @@ const BookContainer = ({ libraryItemId }: Props) => {
           paddingTop: 0,
           paddingBottom: Math.max(28, insets.bottom + 16),
         }}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
       >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            {
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: viewportWidth,
+              height: viewportHeight,
+            },
+            pinnedBackdropStyle,
+          ]}
+        >
+          {showBlurredCoverBackground ? (
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              <Image
+                source={backgroundSource}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                transition={280}
+              />
+              <BlurView
+                tint={isDarkTheme ? "dark" : "light"}
+                intensity={95}
+                experimentalBlurMethod="dimezisBlurView"
+                style={StyleSheet.absoluteFill}
+              />
+              <LinearGradient
+                colors={gradientColors}
+                locations={[0, 0.5, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          ) : null}
+          <CoverPaletteBackground palette={coverPalette} baseColor={themeColors.bg} variant="linear" />
+        </Animated.View>
         <Stack.Screen options={{ headerTitle: bookTitle }} />
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Menu icon="ellipsis">
@@ -738,7 +776,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
             /> */}
           </>
         ) : null}
-      </ScrollView>
+      </Animated.ScrollView>
     </View>
   );
 };

@@ -22,16 +22,21 @@ import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { Stack, router, useLocalSearchParams, useSegments } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { SymbolView } from "expo-symbols";
 import { useMemo } from "react";
 import {
-  ScrollView,
   StyleSheet,
   Text,
   View,
   useColorScheme,
   useWindowDimensions,
 } from "react-native";
+import Animated, {
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUniwind } from "uniwind";
 import type { EpisodeDetailRouteSource } from "@/navigation/episode-links";
@@ -68,7 +73,20 @@ export const EpisodeDetailContainer = () => {
   const colorScheme = useColorScheme();
   const segments = useSegments();
   const routeSource = useMemo(() => resolveRouteSource(segments), [segments]);
-  const { width: viewportWidth } = useWindowDimensions();
+  const { width: viewportWidth, height: viewportHeight } = useWindowDimensions();
+  // The backdrop lives inside the ScrollView and is pinned to the screen by the scroll offset
+  // (same as BookContainer). With the transparent header and automatic insets, the list starts
+  // at contentOffset.y = -headerHeight, before any scroll event.
+  const headerHeight = useHeaderHeight();
+  const scrollOffsetY = useSharedValue(-headerHeight);
+  const handleScroll = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollOffsetY.value = event.contentOffset.y;
+    },
+  });
+  const pinnedBackdropStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: scrollOffsetY.value }],
+  }));
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     libraryItemId?: string | string[];
@@ -236,30 +254,12 @@ export const EpisodeDetailContainer = () => {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Image
-          source={backgroundSource}
-          style={StyleSheet.absoluteFill}
-          contentFit="cover"
-          transition={280}
-        />
-        <BlurView
-          tint={isDarkTheme ? "dark" : "light"}
-          intensity={95}
-          experimentalBlurMethod="dimezisBlurView"
-          style={StyleSheet.absoluteFill}
-        />
-        <LinearGradient
-          colors={gradientColors}
-          locations={[0, 0.5, 1]}
-          start={{ x: 0.5, y: 0 }}
-          end={{ x: 0.5, y: 1 }}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
-
-      <ScrollView
+    // The tab bar only minimizes on scroll (and drops the mini player inline) when UIKit can
+    // find this ScrollView by following first subviews from the screen. So the root stays a
+    // real native view (collapsable={false}) with the ScrollView as its first child, and the
+    // backdrop lives inside the ScrollView, pinned in place (see BookContainer).
+    <View collapsable={false} style={{ flex: 1, backgroundColor: themeColors.bg }}>
+      <Animated.ScrollView
         contentInsetAdjustmentBehavior="automatic"
         style={{ flex: 1, backgroundColor: "transparent" }}
         contentContainerStyle={{
@@ -267,7 +267,45 @@ export const EpisodeDetailContainer = () => {
           paddingTop: 0,
           paddingBottom: Math.max(28, insets.bottom + 16),
         }}
+        onScroll={handleScroll}
+        scrollEventThrottle={16}
       >
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            {
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: viewportWidth,
+              height: viewportHeight,
+            },
+            pinnedBackdropStyle,
+          ]}
+        >
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            <Image
+              source={backgroundSource}
+              style={StyleSheet.absoluteFill}
+              contentFit="cover"
+              transition={280}
+            />
+            <BlurView
+              tint={isDarkTheme ? "dark" : "light"}
+              intensity={95}
+              experimentalBlurMethod="dimezisBlurView"
+              style={StyleSheet.absoluteFill}
+            />
+            <LinearGradient
+              colors={gradientColors}
+              locations={[0, 0.5, 1]}
+              start={{ x: 0.5, y: 0 }}
+              end={{ x: 0.5, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+          </View>
+        </Animated.View>
+
         <Stack.Screen
           options={{
             headerShown: true,
@@ -381,7 +419,7 @@ export const EpisodeDetailContainer = () => {
         <View className="h-[10]" />
 
         <EpisodeDetails title={episodeTitle} description={description} />
-      </ScrollView>
+      </Animated.ScrollView>
     </View>
   );
 };

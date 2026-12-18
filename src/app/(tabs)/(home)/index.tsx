@@ -54,7 +54,10 @@ export default function HomeIndex() {
     experience === "unresolved" && pendingSessionKey ? previousExperience : experience;
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    // collapsable={false}: Fabric otherwise hoists this view's children up to the screen as
+    // siblings, so the shelf list is no longer the first-subview chain UIKit follows to find
+    // the tab's content scroll view, and the tab bar never minimizes on scroll.
+    <View collapsable={false} style={{ flex: 1, backgroundColor: themeColors.bg }}>
       {visibleExperience === "podcast" ? (
         <PodcastHomeShelvesScreen key={homeScopeKey} />
       ) : visibleExperience === "book" || isLocalOnly ? (
