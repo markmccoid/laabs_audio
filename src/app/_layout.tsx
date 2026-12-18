@@ -83,6 +83,9 @@ const logStartupDebug = (event: string, payload?: Record<string, unknown>) => {
 };
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+// Dissolve the splash into the already-drawn app instead of cutting away. This does not move
+// when the splash hides; hideNativeSplash still decides that.
+SplashScreen.setOptions({ fade: true, duration: 300 });
 
 const resolveParam = (value?: string | string[]) => {
   if (Array.isArray(value)) {

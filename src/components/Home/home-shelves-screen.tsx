@@ -33,6 +33,8 @@ import {
   useAudioImportFlow,
 } from "@/components/imported/use-audio-import-flow";
 import { HomeShelfSection } from "./home-shelf-section";
+import { DelayedReveal } from "@/components/delayed-reveal";
+import { ColdStartFadeIn } from "@/components/cold-start-fade-in";
 import { endSwitchTrace, markSwitchGate } from "@/utils/switch-trace";
 import { homeSessionSwitchStore, useHomeSessionSwitch } from "./home-session-switch-store";
 import { useHomeSignInSwitcher } from "./home-sign-in-switcher";
@@ -465,7 +467,7 @@ const HomeShelvesScreen = () => {
         </Stack.Toolbar.Menu>
       </Stack.Toolbar>
       {isCatalogLoading ? (
-        <View
+        <DelayedReveal
           style={{
             flex: 1,
             alignItems: "center",
@@ -524,8 +526,9 @@ const HomeShelvesScreen = () => {
               </View>
             </View>
           ) : null}
-        </View>
+        </DelayedReveal>
       ) : (
+        <ColdStartFadeIn>
         <FlashList
           key={homeListOrderKey}
           contentInsetAdjustmentBehavior="automatic"
@@ -546,6 +549,7 @@ const HomeShelvesScreen = () => {
             />
           }
         />
+        </ColdStartFadeIn>
       )}
       <AudioImportProgressOverlay progress={importProgress} />
     </View>
