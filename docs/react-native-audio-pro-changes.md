@@ -3,8 +3,7 @@
 Single source of truth for the changes this app has made to its **vendored, owned copy** of
 `react-native-audio-pro` at `modules/react-native-audio-pro/`.
 
-Unlike `react-native-screens` (which we modify through `patch-package` — see
-[`react-native-screens-patches.md`](./react-native-screens-patches.md)), this module lives
+Unlike dependencies we modify through `patch-package` (see `patches/`), this module lives
 in-repo as a **local autolinked module**. Its `ios/` and `android/` source is compiled
 directly, so edits here are normal source changes — no patch file, no `eas-build-post-install`
 step. They persist through prebuild/CNG because the module is not in `node_modules`.
