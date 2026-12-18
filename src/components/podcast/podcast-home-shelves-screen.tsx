@@ -293,7 +293,9 @@ export const PodcastHomeShelvesScreen = () => {
   }, [accessMode, activeLibraryId, hasHomeScope, hasPodcastHomeLaidOut, visibleShelves.length]);
 
   return (
+    // collapsable={false} keeps the list in UIKit's first-subview chain (see (home)/index.tsx).
     <View
+      collapsable={false}
       style={{ flex: 1, backgroundColor: themeColors.bg }}
       onLayout={handlePodcastHomeLayout}
     >

@@ -364,7 +364,12 @@ const HomeShelvesScreen = () => {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }} onLayout={handleHomeLayout}>
+    // collapsable={false} keeps the list in UIKit's first-subview chain (see (home)/index.tsx).
+    <View
+      collapsable={false}
+      style={{ flex: 1, backgroundColor: themeColors.bg }}
+      onLayout={handleHomeLayout}
+    >
       {storedUsername ? (
         <Stack.Toolbar placement="left">
           <Stack.Toolbar.Menu tintColor={activeColor}>
