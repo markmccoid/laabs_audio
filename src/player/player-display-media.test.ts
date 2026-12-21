@@ -1,4 +1,5 @@
 import type { PlaybackStoreState } from "./playback-store";
+import { PLAYBACK_CONTROL_INTENT_STALE_MS } from "./playback-control-intent";
 import { selectPlayerDisplayMedia } from "./player-display-media";
 
 const playbackState = (
@@ -110,7 +111,7 @@ describe("selectPlayerDisplayMedia", () => {
 
   it.each([
     { startedAt: 1000 },
-    { startedAt: 23000, finishedAt: 23001 },
+    { startedAt: 1000 + PLAYBACK_CONTROL_INTENT_STALE_MS, finishedAt: 1000 + PLAYBACK_CONTROL_INTENT_STALE_MS + 1 },
   ])("ignores stale or finished incoming starts and shows retained failure identity", (timing) => {
     const selected = selectPlayerDisplayMedia(playbackState({
       libraryItemId: "failed-book", playbackState: "error", queue: [], error: "Audio did not load",
@@ -118,7 +119,7 @@ describe("selectPlayerDisplayMedia", () => {
         id: "stale", kind: "start", libraryItemId: "incoming-book",
         requestedAudibleState: "playing", ...timing,
       },
-    }), 23002);
+    }), 1000 + PLAYBACK_CONTROL_INTENT_STALE_MS + 2);
     expect(selected).toMatchObject({
       displayLibraryItemId: "failed-book", source: "active-playback",
       isPlaybackStartAttempt: false, hasLoadedMedia: false,

@@ -57,28 +57,33 @@ const buildUrl = (serverUrl: string, path: string) => {
   return `${base}/${path}`;
 };
 
+export type AuthFetchOptions = RequestInit & {
+  timeoutMs?: number;
+};
+
 const SERVER_REQUEST_TIMEOUT_MS = 15_000;
 
 const fetchFromAudiobookshelf = async (
   url: string,
-  options: RequestInit,
+  options: AuthFetchOptions,
   provider: AuthProvider,
 ) => {
+  const { timeoutMs = SERVER_REQUEST_TIMEOUT_MS, ...fetchOptions } = options;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => {
     controller.abort(new Error("Audiobookshelf request timed out"));
-  }, SERVER_REQUEST_TIMEOUT_MS);
-  const abortFromParent = () => controller.abort(options.signal?.reason);
+  }, timeoutMs);
+  const abortFromParent = () => controller.abort(fetchOptions.signal?.reason);
 
-  if (options.signal) {
-    if (options.signal.aborted) abortFromParent();
+  if (fetchOptions.signal) {
+    if (fetchOptions.signal.aborted) abortFromParent();
     else
-      options.signal.addEventListener("abort", abortFromParent, { once: true });
+      fetchOptions.signal.addEventListener("abort", abortFromParent, { once: true });
   }
 
   try {
     const response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       signal: controller.signal,
     });
     if (isAudiobookshelfGatewayUnavailable(response.status)) {
@@ -92,7 +97,7 @@ const fetchFromAudiobookshelf = async (
     return response;
   } catch (error) {
     if (error instanceof AuthUnavailableError) throw error;
-    if (options.signal?.aborted) throw error;
+    if (fetchOptions.signal?.aborted) throw error;
     provider.setServerConnectionStatus("unreachable");
     throw new AuthUnavailableError(
       "Audiobookshelf server is unreachable",
@@ -100,7 +105,7 @@ const fetchFromAudiobookshelf = async (
     );
   } finally {
     clearTimeout(timeoutId);
-    options.signal?.removeEventListener("abort", abortFromParent);
+    fetchOptions.signal?.removeEventListener("abort", abortFromParent);
   }
 };
 
@@ -137,7 +142,7 @@ const ensureAccessToken = async (forceRefresh = false) => {
 
 export const authFetch = async (
   path: string,
-  options: RequestInit = {},
+  options: AuthFetchOptions = {},
 ): Promise<Response> => {
   const provider = getProvider();
   throwIfRequestAborted(options.signal);

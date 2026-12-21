@@ -10,8 +10,10 @@ import { getPendingProgressSyncIntent } from "../progress/progress-sync-intent-s
 import { deviceBooksStore } from "../store/device-books-store";
 import { resolvePlaybackControls } from "./playback-controls-policy";
 
-// This bridge double follows RequestedPlaybackState.swift: accepting desire does
-// not release a source; only resumeRequested with the current command may do so.
+// This bridge double follows RequestedPlaybackState.swift and AudioPro.swift:
+// accepting desire does not release a source on its own; play() with autoPlay:true
+// and matching playbackRequestCommandId authorizes native auto-start after initial
+// seek/ledger commit unless a later Pause or target change revokes startAllowed.
 let mockBridge: ReturnType<typeof createBridge>;
 function createBridge() {
   const bridge = {
@@ -25,6 +27,7 @@ function createBridge() {
     options: null as any,
     state: "STOPPED",
     desired: "paused",
+    startAllowed: false,
     command: undefined as string | undefined,
     target: undefined as string | undefined,
     loadedTarget: undefined as string | undefined,
@@ -55,7 +58,12 @@ function createBridge() {
     ready() {
       bridge.pending = false;
       bridge.position = bridge.options.startTimeMs;
-      bridge.state = "PAUSED";
+      bridge.sampledAt = Date.now();
+      const mayStart =
+        bridge.desired === "playing" &&
+        bridge.startAllowed &&
+        bridge.target === bridge.loadedTarget;
+      bridge.state = mayStart ? "PLAYING" : "PAUSED";
       bridge.emit();
     },
     checkpoint() {
@@ -118,6 +126,7 @@ jest.mock("react-native-audio-pro", () => ({
     clear: jest.fn(() => { mockBridge.track = null; mockBridge.jsTrack = null; mockBridge.nativePlayerExists = false; mockBridge.loadSerial++; mockBridge.state = "IDLE"; }),
     setRequestedPlaybackState: jest.fn((state, command, target) => {
       mockBridge.desired = state; mockBridge.command = command; mockBridge.target = target;
+      mockBridge.startAllowed = false;
       mockBridge.revision++;
       const acknowledgment = { ...mockBridge.snapshot() };
       const publish = () => mockBridge.emit("REQUESTED_PLAYBACK_STATE_CHANGED", acknowledgment);
@@ -130,6 +139,17 @@ jest.mock("react-native-audio-pro", () => ({
     play: jest.fn((track, options) => {
       mockBridge.jsTrack = track;
       const serial = ++mockBridge.loadSerial;
+      mockBridge.loadedTarget = options.playbackTargetId;
+      if (options.playbackRequestCommandId) {
+        if (options.autoPlay && options.playbackRequestCommandId === mockBridge.command && mockBridge.desired === "playing") {
+          mockBridge.startAllowed = true;
+        } else {
+          mockBridge.startAllowed = false;
+        }
+      } else {
+        mockBridge.desired = options.autoPlay ? "playing" : "paused";
+        mockBridge.startAllowed = Boolean(options.autoPlay);
+      }
       const constructPlayer = () => {
         if (serial !== mockBridge.loadSerial) return;
         mockBridge.track = track; mockBridge.options = options;
@@ -143,10 +163,12 @@ jest.mock("react-native-audio-pro", () => ({
       if (mockBridge.deferNativeConstruction) setTimeout(constructPlayer, 1);
       else constructPlayer();
     }),
-    pauseRequested: jest.fn(() => { mockBridge.state = "PAUSED"; mockBridge.emit(); }),
+    pauseRequested: jest.fn(() => { mockBridge.startAllowed = false; mockBridge.state = "PAUSED"; mockBridge.emit(); }),
     resumeRequested: jest.fn((command) => {
       if (command === mockBridge.command && mockBridge.desired === "playing" &&
           mockBridge.target === mockBridge.loadedTarget && !mockBridge.pending) {
+        mockBridge.startAllowed = true;
+        mockBridge.sampledAt = Date.now();
         mockBridge.state = "PLAYING"; mockBridge.emit();
       }
     }),
@@ -209,7 +231,10 @@ describe("public player requests through the real audio engine", () => {
     expect(playbackStore.getState()).toMatchObject({ libraryItemId: "book", playbackState: "playing",
       requestedPlaybackState: "playing", isPreparingPlayback: false, error: null });
     expect(AudioPro.play).toHaveBeenCalledTimes(1);
-    expect(AudioPro.resumeRequested).toHaveBeenCalledTimes(1);
+    // Streamed starts collapse the load -> seek -> play handshake inside native
+    // without a second JS resumeRequested round-trip. Downloaded loads still run
+    // auto-rewind before performPlay releases them.
+    expect(AudioPro.resumeRequested).toHaveBeenCalledTimes(source === "streamed" ? 0 : 1);
     // Reentrant native acknowledgments must not mint additional service commands.
     expect(AudioPro.setRequestedPlaybackState).toHaveBeenCalledTimes(1);
   });
@@ -328,7 +353,7 @@ describe("public player requests through the real audio engine", () => {
     await flushUntil(() => settled);
     await request;
     expect(AudioPro.play).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
-      startTimeMs: 180_000, autoPlay: false, playbackTargetId: "book",
+      startTimeMs: 180_000, autoPlay: source === "streamed", playbackTargetId: "book",
       listeningContext: expect.objectContaining({ ownerId: "listener", libraryItemId: "book", episodeId: null }),
     }));
     expect(mockBridge.state).toBe("PLAYING");

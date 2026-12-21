@@ -1,6 +1,17 @@
-import { directPlayMimeTypes } from "./playback-api";
+import { PLAY_INFO_REQUEST_TIMEOUT_MS, PLAY_INFO_RETRY_DELAY_MS } from "../player/playback-start-attempt";
+import { AbsApiError, AbsAuthRequiredError, AbsOfflineError, AbsServerUnavailableError, absClient } from "./abs-client";
+import { directPlayMimeTypes, playbackApi } from "./playback-api";
 
-jest.mock("./abs-client", () => ({ absClient: { post: jest.fn() } }));
+jest.mock("./abs-client", () => {
+  const actual = jest.requireActual("./abs-client");
+  return {
+    ...actual,
+    absClient: {
+      ...actual.absClient,
+      post: jest.fn(),
+    },
+  };
+});
 
 describe("directPlayMimeTypes", () => {
   it("keeps the formats every platform direct-plays", () => {
@@ -19,5 +30,75 @@ describe("directPlayMimeTypes", () => {
   it("never offers raw ADTS AAC, which neither player seeks reliably", () => {
     expect(directPlayMimeTypes("ios")).not.toContain("audio/aac");
     expect(directPlayMimeTypes("android")).not.toContain("audio/aac");
+  });
+});
+
+describe("playbackApi play-info timeout and retry", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("passes the 25s play-info request timeout and retries once on transient server unavailability", async () => {
+    const session = { id: "session-1", playMethod: 0 };
+    jest
+      .mocked(absClient.post)
+      .mockRejectedValueOnce(new AbsServerUnavailableError("timeout"))
+      .mockResolvedValueOnce(session as any);
+    const onRetry = jest.fn();
+
+    const promise = playbackApi.getPlayInfo("book-1", { onRetry });
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(PLAY_INFO_RETRY_DELAY_MS);
+    const result = await promise;
+
+    expect(result).toBe(session);
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(absClient.post).toHaveBeenCalledTimes(2);
+    expect(absClient.post).toHaveBeenCalledWith(
+      "/api/items/book-1/play",
+      expect.any(Object),
+      expect.objectContaining({ timeoutMs: PLAY_INFO_REQUEST_TIMEOUT_MS }),
+    );
+  });
+
+  it("stops after 1 retry when transient failures persist", async () => {
+    jest
+      .mocked(absClient.post)
+      .mockRejectedValue(new AbsServerUnavailableError("unreachable"));
+
+    const promise = playbackApi.getEpisodePlayInfo("pod-1", "ep-2");
+    const expectation = expect(promise).rejects.toBeInstanceOf(AbsServerUnavailableError);
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(PLAY_INFO_RETRY_DELAY_MS);
+    await expectation;
+    expect(absClient.post).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry on offline, auth, 404, or aborted errors", async () => {
+    for (const error of [
+      new AbsOfflineError(),
+      new AbsAuthRequiredError(),
+      new AbsApiError("Not Found", 404),
+    ]) {
+      jest.mocked(absClient.post).mockReset().mockRejectedValueOnce(error);
+      await expect(playbackApi.getPlayInfo("book-1")).rejects.toBe(error);
+      expect(absClient.post).toHaveBeenCalledTimes(1);
+    }
+
+    const controller = new AbortController();
+    controller.abort();
+    jest
+      .mocked(absClient.post)
+      .mockReset()
+      .mockRejectedValueOnce(new AbsServerUnavailableError());
+    await expect(
+      playbackApi.getPlayInfo("book-1", { signal: controller.signal }),
+    ).rejects.toBeInstanceOf(AbsServerUnavailableError);
+    expect(absClient.post).toHaveBeenCalledTimes(1);
   });
 });

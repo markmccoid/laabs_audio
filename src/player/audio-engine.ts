@@ -17,6 +17,7 @@ import { DEFAULT_BOOK_COVER } from "../constants/default-book-cover";
 import { settingsStore, type RemoteCommandMode } from "../store/settings-store";
 import { describeLocalAudioSourceUri } from "./local-audio-source-diagnostics";
 import { resolvePreciseTiming } from "./mp3-timing-probe";
+import { NATIVE_PREPARE_MAX_TIMEOUT_MS } from "./playback-start-attempt";
 import type {
   PitchCorrectionQuality,
   PlaybackQueueItem,
@@ -27,6 +28,22 @@ type AudioHeaders = {
   audio?: Record<string, string>;
   artwork?: Record<string, string>;
 };
+
+type NativeStartupTimingsPayload = {
+  nativeReadyMs?: number;
+  seekMs?: number;
+  playingMs?: number;
+};
+
+type ExtendedPlaybackSnapshot = PlaybackSnapshot &
+  NativeStartupTimingsPayload & {
+    bufferedEndMs?: number;
+    bytesTransferred?: number;
+    mediaRequests?: number;
+  };
+
+type ExtendedAudioProEventOrder = AudioProEventOrder &
+  NativeStartupTimingsPayload;
 
 type AudioProRuntimeConfig = {
   contentType: AudioProContentType;
@@ -75,6 +92,12 @@ export type AudioEngineLoadResult = {
   playbackGeneration?: number;
   positionRevision?: number;
   positionSequence?: number;
+  nativeState?: AudioProState;
+  timings?: {
+    nativeReadyMs?: number;
+    seekMs?: number;
+    playingMs?: number;
+  };
 };
 
 export type AudioEngine = {
@@ -91,6 +114,7 @@ export type AudioEngine = {
       loadId?: string;
       signal?: AbortSignal;
       playbackTargetId?: string;
+      readyTimeoutMs?: number;
     },
   ) => Promise<AudioEngineLoadResult>;
   setRequestedPlaybackState: (
@@ -111,7 +135,10 @@ export type AudioEngine = {
   getPositionMs: () => Promise<number>;
   getDurationMs: () => Promise<number>;
   waitForReady: (options?: { timeoutMs?: number }) => Promise<void>;
-  waitForPlaying: (options?: { timeoutMs?: number }) => Promise<void>;
+  waitForPlaying: (options?: {
+    timeoutMs?: number;
+    maxTimeoutMs?: number;
+  }) => Promise<void>;
   // Debug-only snapshot of the underlying engine state.
   getDebugSnapshot: () => Record<string, unknown> | null;
   unload: () => Promise<void>;
@@ -286,20 +313,24 @@ export const createAudioEngine = (): AudioEngine => {
   const readNativeSnapshot = (
     timeoutMs = NATIVE_SNAPSHOT_TIMEOUT_MS,
     signal = operationController.signal,
-  ) =>
+  ): Promise<ExtendedPlaybackSnapshot | null> =>
     awaitBounded(
-      nativeListeningPosition.snapshot(),
+      nativeListeningPosition.snapshot() as Promise<ExtendedPlaybackSnapshot | null>,
       timeoutMs,
       "native playback snapshot",
       signal,
     );
 
-  const waitForNativeMovement = async (timeoutMs: number) => {
+  const waitForNativeMovement = async (
+    timeoutMs: number,
+    maxTimeoutMs = timeoutMs,
+  ) => {
+    const effectiveMaxTimeoutMs = Math.max(timeoutMs, maxTimeoutMs);
     const attempt = loadAttempt;
     movementController.abort();
     movementController = new AbortController();
     const signal = movementController.signal;
-    const deadlineAt = Date.now() + timeoutMs;
+    const deadlineAt = Date.now() + effectiveMaxTimeoutMs;
     const first = await readNativeSnapshot(
       Math.min(timeoutMs, NATIVE_SNAPSHOT_TIMEOUT_MS),
       signal,
@@ -316,6 +347,11 @@ export const createAudioEngine = (): AudioEngine => {
       let polling = false;
       let settled = false;
       const startedAt = Date.now();
+      const firstClock = first.monotonicTimeMs ?? startedAt;
+      let lastProgressClock = firstClock;
+      let maxBufferedEndMs = first.bufferedEndMs ?? 0;
+      let maxBytesTransferred = first.bytesTransferred ?? 0;
+      let maxMediaRequests = first.mediaRequests ?? 0;
       const finish = (error?: Error) => {
         if (settled) return;
         settled = true;
@@ -347,12 +383,33 @@ export const createAudioEngine = (): AudioEngine => {
             );
             return;
           }
-          const elapsed =
+          const nowClock =
             snapshot.monotonicTimeMs !== undefined &&
             first.monotonicTimeMs !== undefined
-              ? snapshot.monotonicTimeMs - first.monotonicTimeMs
-              : Date.now() - startedAt;
-          if (elapsed >= timeoutMs) {
+              ? snapshot.monotonicTimeMs
+              : Date.now();
+          const bufferedEndMs = snapshot.bufferedEndMs ?? 0;
+          const bytesTransferred = snapshot.bytesTransferred ?? 0;
+          const mediaRequests = snapshot.mediaRequests ?? 0;
+          if (
+            bufferedEndMs > maxBufferedEndMs + 50 ||
+            bytesTransferred > maxBytesTransferred ||
+            mediaRequests > maxMediaRequests
+          ) {
+            maxBufferedEndMs = Math.max(maxBufferedEndMs, bufferedEndMs);
+            maxBytesTransferred = Math.max(
+              maxBytesTransferred,
+              bytesTransferred,
+            );
+            maxMediaRequests = Math.max(maxMediaRequests, mediaRequests);
+            lastProgressClock = nowClock;
+          }
+          const totalElapsed = nowClock - firstClock;
+          const idleElapsed = nowClock - lastProgressClock;
+          if (
+            totalElapsed >= effectiveMaxTimeoutMs ||
+            idleElapsed >= timeoutMs
+          ) {
             finish(new Error("Timed out waiting for native playback movement"));
           } else if (
             snapshot.state === AudioProState.ERROR ||
@@ -872,16 +929,21 @@ export const createAudioEngine = (): AudioEngine => {
         playbackRequestCommandId,
         playbackTargetId: options?.playbackTargetId ?? playbackTargetId,
       };
-      // Once a playback request command exists, native start is gated on an
-      // explicit resumeRequested for it (RequestedPlaybackState.startAllowed),
-      // and the pauseRequested above has just revoked that permission. Native
-      // then settles PAUSED after the initial seek and never auto-starts, so
-      // waiting for PLAYING here would hang until the readiness timeout (a
-      // cross-file seek while playing). Wait for a ready source instead; the
-      // caller releases it through play(). Only a load without a request
-      // command lets native honor autoPlay on its own.
+      // When a playback request command exists, native authorizes auto-start
+      // inside play() only if autoPlay is true and the command is still the
+      // latest Play request (ADR-0042). A Pause during preparation revokes
+      // startAllowed so native settles PAUSED instead of PLAYING; either
+      // ready state settles load() here so the caller sees the confirmed state.
       const expectsNativeAutoStart =
         Boolean(options?.autoPlay) && !currentPlayOptions.playbackRequestCommandId;
+      const readyTimeoutMs =
+        options?.readyTimeoutMs ??
+        (track.source.isLocal
+          ? options?.initialPositionMs
+            ? DEFAULT_READY_TIMEOUT_MS + 5000
+            : DEFAULT_READY_TIMEOUT_MS
+          : NATIVE_PREPARE_MAX_TIMEOUT_MS);
+      let settledReadyEvent: AudioProEvent | undefined;
       // Register first: native readiness can arrive synchronously on a local file.
       const ready = waitForState(
         "track and initial seek to be ready",
@@ -902,13 +964,13 @@ export const createAudioEngine = (): AudioEngine => {
           )
             return false;
           const state = event.payload?.state ?? currentState;
-          return expectsNativeAutoStart
+          const matched = expectsNativeAutoStart
             ? state === AudioProState.PLAYING
             : isReadyState(state);
+          if (matched) settledReadyEvent = event;
+          return matched;
         },
-        options?.initialPositionMs
-          ? DEFAULT_READY_TIMEOUT_MS + 5000
-          : DEFAULT_READY_TIMEOUT_MS,
+        readyTimeoutMs,
         { allowImmediate: false },
       );
       try {
@@ -925,7 +987,63 @@ export const createAudioEngine = (): AudioEngine => {
       }
       await ready;
       assertCurrent();
+      const extractTimings = (payload?: ExtendedAudioProEventOrder) =>
+        payload &&
+        (payload.nativeReadyMs !== undefined ||
+          payload.seekMs !== undefined ||
+          payload.playingMs !== undefined)
+          ? {
+              nativeReadyMs: payload.nativeReadyMs,
+              seekMs: payload.seekMs,
+              playingMs: payload.playingMs,
+            }
+          : undefined;
+      const readyPayload = settledReadyEvent?.payload as
+        | (NonNullable<AudioProEvent["payload"]> & NativeStartupTimingsPayload)
+        | undefined;
+      const readyState = readyPayload?.state ?? currentState;
+      const readyEventConfirmsOwnedLoad = (ctx: ListeningContext) => {
+        if (!readyPayload) return false;
+        if (settledReadyEvent?.track?.id !== audioTrack.id) return false;
+        if (readyPayload.loadId !== loadId) return false;
+        if (readyPayload.initialSeekPending === true) return false;
+        if (!Number.isFinite(readyPayload.position)) return false;
+        if (
+          expectsNativeAutoStart
+            ? readyState !== AudioProState.PLAYING
+            : !isReadyState(readyState)
+        ) {
+          return false;
+        }
+        if (
+          ctx.captureEnabled &&
+          (readyPayload.ownerId !== ctx.ownerId ||
+            readyPayload.libraryItemId !== ctx.libraryItemId ||
+            readyPayload.episodeId !== ctx.episodeId)
+        ) {
+          return false;
+        }
+        return true;
+      };
       if (options?.listeningContext) {
+        // Collapse the post-readiness readNativeSnapshot() bridge round-trip on
+        // autoPlay loads whenever the native ready event already carries full
+        // confirmed ledger metadata (ADR-0041).
+        if (options.autoPlay && readyEventConfirmsOwnedLoad(options.listeningContext)) {
+          lastAppliedPositionMs = readyPayload!.position!;
+          lastOrder = { ...lastOrder, ...readyPayload };
+          currentState = readyState;
+          const timings = extractTimings(readyPayload);
+          return {
+            positionMs: readyPayload!.position!,
+            loadId,
+            playbackGeneration: readyPayload?.playbackGeneration,
+            positionRevision: readyPayload?.positionRevision,
+            positionSequence: readyPayload?.positionSequence,
+            nativeState: readyState,
+            ...(timings ? { timings } : {}),
+          };
+        }
         const snapshot = await readNativeSnapshot(
           NATIVE_SNAPSHOT_TIMEOUT_MS,
           signal,
@@ -952,21 +1070,27 @@ export const createAudioEngine = (): AudioEngine => {
           lastAppliedPositionMs = snapshot.position;
           lastOrder = { ...snapshot };
           currentState = snapshot.state;
+          const timings = extractTimings(snapshot);
           return {
             positionMs: snapshot.position,
             loadId,
             playbackGeneration: snapshot.playbackGeneration,
             positionRevision: snapshot.positionRevision,
             positionSequence: snapshot.positionSequence,
+            nativeState: snapshot.state,
+            ...(timings ? { timings } : {}),
           };
         }
       }
+      const fallbackTimings = extractTimings(readyPayload ?? lastOrder);
       return {
         positionMs: lastAppliedPositionMs,
         loadId,
         playbackGeneration: lastOrder.playbackGeneration,
         positionRevision: lastOrder.positionRevision,
         positionSequence: lastOrder.positionSequence,
+        nativeState: readyState,
+        ...(fallbackTimings ? { timings: fallbackTimings } : {}),
       };
     },
     async play() {
@@ -1105,6 +1229,7 @@ export const createAudioEngine = (): AudioEngine => {
       if (durableContext && nativeListeningPosition.capability() !== "web") {
         await waitForNativeMovement(
           options?.timeoutMs ?? DEFAULT_PLAYING_TIMEOUT_MS,
+          options?.maxTimeoutMs,
         );
         return;
       }
@@ -1119,7 +1244,7 @@ export const createAudioEngine = (): AudioEngine => {
             event?.track?.id ?? AudioPro.getPlayingTrack()?.id;
           return resolvedTrackId === targetTrackId;
         },
-        options?.timeoutMs ?? DEFAULT_PLAYING_TIMEOUT_MS,
+        options?.maxTimeoutMs ?? options?.timeoutMs ?? DEFAULT_PLAYING_TIMEOUT_MS,
       );
     },
     getDebugSnapshot() {

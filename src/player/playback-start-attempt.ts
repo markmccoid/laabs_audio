@@ -1,3 +1,19 @@
+// Stage-aware budgets for streamed playback start (ADR-0007).
+// Keeping per-stage budgets separate prevents slow session metadata from
+// starving native media preparation, while preserving bounded worst-case failure.
+export const PLAY_INFO_REQUEST_TIMEOUT_MS = 25_000;
+export const PLAY_INFO_RETRY_DELAY_MS = 500;
+export const PLAY_INFO_STAGE_TIMEOUT_MS = 52_000;
+
+export const NATIVE_PREPARE_IDLE_TIMEOUT_MS = 20_000;
+export const NATIVE_PREPARE_MAX_TIMEOUT_MS = 60_000;
+
+export const PLAYBACK_MOVEMENT_IDLE_TIMEOUT_MS = 20_000;
+export const PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS = 30_000;
+
+// Outer wall-clock ceiling for a full streamed start (metadata + native prepare + movement).
+export const STREAMED_PLAYBACK_START_MAX_TIMEOUT_MS = 90_000;
+// Default single-stage timeout (e.g. resuming an already-loaded stream).
 export const STREAMED_PLAYBACK_START_TIMEOUT_MS = 20_000;
 export const LOCAL_PLAYBACK_SESSION_ID = "local";
 

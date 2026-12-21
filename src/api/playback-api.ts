@@ -1,6 +1,10 @@
 import { Platform } from "react-native";
+import {
+  PLAY_INFO_REQUEST_TIMEOUT_MS,
+  PLAY_INFO_RETRY_DELAY_MS,
+} from "../player/playback-start-attempt";
 import type { AudiobookSession } from "../types/absTypes";
-import { absClient } from "./abs-client";
+import { AbsApiError, AbsServerUnavailableError, absClient } from "./abs-client";
 
 /**
  * MIME types (as Audiobookshelf labels audio files) the native player can direct-play.
@@ -18,30 +22,97 @@ export const directPlayMimeTypes = (os: string = Platform.OS): string[] => {
   return common;
 };
 
+type PlayInfoRequestOptions = {
+  signal?: AbortSignal;
+  onRetry?: (attempt: number, error: unknown) => void;
+};
+
+const isRetryablePlayInfoError = (error: unknown, signal?: AbortSignal): boolean => {
+  if (signal?.aborted) return false;
+  if (error instanceof AbsServerUnavailableError) return true;
+  if (error instanceof AbsApiError) {
+    return (
+      error.status === 408 ||
+      error.status === 502 ||
+      error.status === 503 ||
+      error.status === 504
+    );
+  }
+  return false;
+};
+
+const waitBeforeRetry = (delayMs: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error("Audiobookshelf request was cancelled"));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Audiobookshelf request was cancelled"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+
+const postPlayInfoWithRetry = async (
+  path: string,
+  body: Record<string, unknown>,
+  options?: PlayInfoRequestOptions,
+): Promise<AudiobookSession> => {
+  const maxRetries = 1;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      return await absClient.post<AudiobookSession>(path, body, {
+        signal: options?.signal,
+        timeoutMs: PLAY_INFO_REQUEST_TIMEOUT_MS,
+      });
+    } catch (error) {
+      if (attempt >= maxRetries || !isRetryablePlayInfoError(error, options?.signal)) {
+        throw error;
+      }
+      options?.onRetry?.(attempt + 1, error);
+      await waitBeforeRetry(PLAY_INFO_RETRY_DELAY_MS, options?.signal);
+    }
+  }
+  throw new AbsServerUnavailableError();
+};
+
 export const playbackApi = {
-  getPlayInfo(itemId: string, options?: { signal?: AbortSignal }) {
-    return absClient.post<AudiobookSession>(`/api/items/${itemId}/play`, {
-      deviceInfo: {
-        id: "react-native-player",
-        name: "laabs audio",
-        version: "1.0.0",
+  getPlayInfo(itemId: string, options?: PlayInfoRequestOptions) {
+    return postPlayInfoWithRetry(
+      `/api/items/${itemId}/play`,
+      {
+        deviceInfo: {
+          id: "react-native-player",
+          name: "laabs audio",
+          version: "1.0.0",
+        },
+        supportedMimeTypes: directPlayMimeTypes(),
+        forceDirectPlay: false,
+        forceTranscode: false,
       },
-      supportedMimeTypes: directPlayMimeTypes(),
-      forceDirectPlay: false,
-      forceTranscode: false,
-    }, options);
+      options,
+    );
   },
 
-  getEpisodePlayInfo(itemId: string, episodeId: string, options?: { signal?: AbortSignal }) {
-    return absClient.post<AudiobookSession>(`/api/items/${itemId}/play/${episodeId}`, {
-      deviceInfo: {
-        id: "react-native-player",
-        name: "laabs audio",
-        version: "1.0.0",
+  getEpisodePlayInfo(itemId: string, episodeId: string, options?: PlayInfoRequestOptions) {
+    return postPlayInfoWithRetry(
+      `/api/items/${itemId}/play/${episodeId}`,
+      {
+        deviceInfo: {
+          id: "react-native-player",
+          name: "laabs audio",
+          version: "1.0.0",
+        },
+        supportedMimeTypes: directPlayMimeTypes(),
+        forceDirectPlay: false,
+        forceTranscode: false,
       },
-      supportedMimeTypes: directPlayMimeTypes(),
-      forceDirectPlay: false,
-      forceTranscode: false,
-    }, options);
+      options,
+    );
   },
 };

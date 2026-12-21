@@ -40,4 +40,34 @@ describe("authFetch ABS reachability", () => {
     await expect(authFetch("/api/libraries")).resolves.toHaveProperty("status", 200);
     expect(mockSetServerConnectionStatus).toHaveBeenCalledWith("reachable");
   });
+
+  it("honors a custom per-request timeoutMs beyond the 15s default", async () => {
+    jest.useFakeTimers();
+    try {
+      let capturedSignal: AbortSignal | undefined;
+      let resolveFetch!: (response: Response) => void;
+      jest.spyOn(global, "fetch").mockImplementation((_url, init) => {
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise<Response>((resolve, reject) => {
+          resolveFetch = resolve;
+          capturedSignal?.addEventListener("abort", () => reject(new Error("aborted")), {
+            once: true,
+          });
+        });
+      });
+
+      const pending = authFetch("/api/items/book-1/play", {
+        method: "POST",
+        timeoutMs: 25_000,
+      });
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(capturedSignal?.aborted).toBe(false);
+
+      resolveFetch(new Response("{}", { status: 200 }));
+      await expect(pending).resolves.toHaveProperty("status", 200);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

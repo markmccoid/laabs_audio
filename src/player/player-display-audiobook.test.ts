@@ -1,5 +1,6 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { PLAYBACK_CONTROL_INTENT_STALE_MS } from "./playback-control-intent";
 import { usePlayerDisplayAudiobook, usePlayerDisplayMedia } from "./player-display-audiobook";
 
 const mockPlaybackState = {
@@ -33,7 +34,7 @@ describe("player display expiration", () => {
       act(() => { renderer = create(React.createElement(Probe)); });
       expect(currentSource).toBe("playback-start-attempt");
       expect(deprecatedSource).toBe("playback-start-attempt");
-      act(() => { jest.advanceTimersByTime(22001); });
+      act(() => { jest.advanceTimersByTime(PLAYBACK_CONTROL_INTENT_STALE_MS + 1); });
       expect(currentSource).toBe("active-playback");
       expect(deprecatedSource).toBe("active-playback");
     } finally {
