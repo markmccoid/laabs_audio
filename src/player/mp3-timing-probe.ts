@@ -11,7 +11,9 @@
  * a Xing table from its first frame, so it looks constant-bitrate). So for MP3 we read the
  * start of the file with a range request, look for an Info (CBR) / Xing / VBRI tag, and
  * otherwise compare the bitrate of the first few hundred frames. The verdict is cached per
- * file, so each file is probed once. Anything uncertain keeps precise timing.
+ * file, so each file is probed once. Only a positive VBR match enables precise timing; a
+ * timed-out, failed, or inconclusive probe fails open to fast start (uncached) so a slow
+ * network never falls back to downloading the entire MP3 before playback can begin.
  */
 import { Platform } from "react-native";
 import { createMMKV } from "react-native-mmkv";
@@ -184,21 +186,21 @@ const probe = async (source: PlaybackSource, deps: Required<Pick<ProbeDeps, "fet
   const timer = setTimeout(() => controller.abort(), deps.timeoutMs);
   try {
     const head = await fetchRange(source, 0, FIRST_RANGE_BYTES, deps.fetchImpl, controller.signal);
-    if (!head) return { precise: true, reason: "server did not honour the range request", definitive: false };
+    if (!head) return { precise: false, reason: "server did not honour the range request", definitive: false };
     let result = classifyMp3Bytes(head);
     if (result.kind === "need-more") {
       const rest = await fetchRange(source, result.offset, SECOND_RANGE_BYTES, deps.fetchImpl, controller.signal);
-      if (!rest) return { precise: true, reason: "server did not honour the range request", definitive: false };
+      if (!rest) return { precise: false, reason: "server did not honour the range request", definitive: false };
       result = classifyMp3Bytes(rest, { afterId3: true });
     }
-    if (result.kind === "need-more") return { precise: true, reason: "header not found", definitive: false };
+    if (result.kind === "need-more") return { precise: false, reason: "header not found", definitive: false };
     return {
-      precise: result.kind !== "cbr",
+      precise: result.kind === "vbr",
       reason: `${result.kind}: ${result.reason}`,
       definitive: result.kind !== "unknown",
     };
   } catch (error) {
-    return { precise: true, reason: `probe failed: ${error instanceof Error ? error.message : String(error)}`, definitive: false };
+    return { precise: false, reason: `probe failed: ${error instanceof Error ? error.message : String(error)}`, definitive: false };
   } finally {
     clearTimeout(timer);
   }
@@ -206,7 +208,8 @@ const probe = async (source: PlaybackSource, deps: Required<Pick<ProbeDeps, "fet
 
 /**
  * Whether the native player should open this streamed source with precise timing.
- * Never rejects; anything uncertain answers `precise: true` (the old, safe behaviour).
+ * Never rejects; failed, timed-out, or inconclusive probes fail open (`precise: false`,
+ * uncached) so slow networks can still start playback without scanning the entire file.
  */
 export const resolvePreciseTiming = (source: PlaybackSource, deps: ProbeDeps = {}): Promise<PreciseTimingVerdict> => {
   if (source.isLocal || !source.uri) return Promise.resolve({ precise: true, reason: "local file", cached: false });

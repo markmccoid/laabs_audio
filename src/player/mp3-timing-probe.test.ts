@@ -159,24 +159,26 @@ describe("resolvePreciseTiming", () => {
     expect(fetchImpl.mock.calls[1][1].headers.Range).toBe("bytes=300010-365545");
   });
 
-  it("keeps precise timing, uncached, when the server ignores Range or the probe fails", async () => {
+  it("fails open to fast start, uncached, when the server ignores Range or the probe fails", async () => {
     const store = memoryStore();
     await expect(resolvePreciseTiming(source(), { fetchImpl: jest.fn(async () => rangeResponse(new Uint8Array(0), 200)), store }))
-      .resolves.toMatchObject({ precise: true });
+      .resolves.toMatchObject({ precise: false });
     await expect(resolvePreciseTiming(source(), { fetchImpl: jest.fn(async () => { throw new Error("offline"); }), store }))
-      .resolves.toMatchObject({ precise: true, reason: "probe failed: offline" });
+      .resolves.toMatchObject({ precise: false, reason: "probe failed: offline" });
     expect(store.map.size).toBe(0);
   });
 
-  it("gives up after the timeout and keeps precise timing", async () => {
+  it("gives up after the timeout and fails open to fast start without caching", async () => {
     jest.useFakeTimers();
     try {
+      const store = memoryStore();
       const fetchImpl = jest.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
         init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
       }));
-      const verdict = resolvePreciseTiming(source(), { fetchImpl: fetchImpl as unknown as typeof fetch, store: memoryStore(), timeoutMs: 100 });
+      const verdict = resolvePreciseTiming(source(), { fetchImpl: fetchImpl as unknown as typeof fetch, store, timeoutMs: 100 });
       jest.advanceTimersByTime(150);
-      await expect(verdict).resolves.toMatchObject({ precise: true });
+      await expect(verdict).resolves.toMatchObject({ precise: false, cached: false });
+      expect(store.map.size).toBe(0);
     } finally {
       jest.useRealTimers();
     }

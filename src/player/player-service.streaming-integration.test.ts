@@ -439,4 +439,47 @@ describe("streamed playback from API metadata through retry", () => {
     expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", error: null, positionMs: 180_000 });
     expect(engine.unload).not.toHaveBeenCalled();
   });
+
+  it("clears a stale serverConnectionStatus='unreachable' latch on explicit user Play while online", async () => {
+    jest.spyOn(service, "canUseServer").mockRestore();
+    authStore.setState({
+      status: "authenticated",
+      isOnline: true,
+      serverConnectionStatus: "unreachable",
+      accessToken: "test-token",
+      serverUrl: "https://example.com",
+    });
+
+    await playerService.requestStart("book");
+
+    expect(authStore.getState().serverConnectionStatus).toBe("unknown");
+    expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
+    expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", error: null });
+  });
+
+  it("aborts a timed-out fresh server progress fetch so it cannot linger or mark the server unreachable", async () => {
+    jest.useFakeTimers();
+    try {
+      const { meApi } = require("../api/me-api");
+      jest.spyOn(service, "startFreshServerProgressFetch").mockRestore();
+      let capturedSignal: AbortSignal | undefined;
+      jest.spyOn(meApi, "getProgress").mockImplementation((_itemId: string, options?: RequestInit) => {
+        capturedSignal = options?.signal ?? undefined;
+        return new Promise(() => undefined);
+      });
+
+      const loadPromise = track(playerService.loadBook("book", { autoPlay: true }));
+      for (let i = 0; i < 20 && !capturedSignal; i++) await Promise.resolve();
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+
+      await jest.advanceTimersByTimeAsync(400);
+      await loadPromise;
+
+      expect(capturedSignal?.aborted).toBe(true);
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", error: null });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

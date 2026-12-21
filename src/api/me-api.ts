@@ -156,13 +156,14 @@ export const meApi = {
     return coalesceInFlight("me", () => absClient.get<User>("/api/me"));
   },
 
-  getProgress(itemId: string) {
-    return absClient.get<MediaProgress>(`/api/me/progress/${itemId}`);
+  getProgress(itemId: string, options?: RequestInit) {
+    return absClient.get<MediaProgress>(`/api/me/progress/${itemId}`, options);
   },
 
-  getEpisodeProgress(itemId: string, episodeId: string) {
+  getEpisodeProgress(itemId: string, episodeId: string, options?: RequestInit) {
     return absClient.get<MediaProgress>(
       `/api/me/progress/${itemId}/${episodeId}`,
+      options,
     );
   },
 
