@@ -4985,7 +4985,8 @@ class PlayerService {
       });
     }
 
-    if (status.isPlaying === true && state.requestedPlaybackState !== "paused" && previousPlaybackState !== "playing") {
+    if (status.isPlaying === true && state.requestedPlaybackState !== "paused" &&
+        previousPlaybackState !== "playing" && previousPlaybackState !== "loading") {
       await this.applyAutoRewindBeforePlay(playbackStore.getState());
     }
 

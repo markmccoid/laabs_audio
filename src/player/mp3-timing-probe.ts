@@ -207,39 +207,17 @@ const probe = async (source: PlaybackSource, deps: Required<Pick<ProbeDeps, "fet
 };
 
 /**
- * Whether the native player should open this streamed source with precise timing.
- * Never rejects; failed, timed-out, or inconclusive probes fail open (`precise: false`,
- * uncached) so slow networks can still start playback without scanning the entire file.
+ * Whether the native player should open this source with precise asset timing.
+ *
+ * Local downloaded files keep precise timing (instant on disk, exact seeking for Read-Along
+ * and clips). Remote streams always use fast start (`precise: false`, matching AudioBooth):
+ * `AVURLAssetPreferPreciseDurationAndTimingKey = true` makes AVFoundation scan nearly the
+ * entire remote MP3 (~100–200+ MB) before `readyToPlay`, which makes streaming impossible
+ * on anything slower than fast LTE/Wi-Fi.
  */
-export const resolvePreciseTiming = (source: PlaybackSource, deps: ProbeDeps = {}): Promise<PreciseTimingVerdict> => {
+export const resolvePreciseTiming = (source: PlaybackSource, _deps: ProbeDeps = {}): Promise<PreciseTimingVerdict> => {
   if (source.isLocal || !source.uri) return Promise.resolve({ precise: true, reason: "local file", cached: false });
-  if (!(deps.isIOS ?? Platform.OS === "ios")) {
-    return Promise.resolve({ precise: false, reason: "platform ignores precise timing", cached: false });
-  }
-  if (source.mimeType === "application/vnd.apple.mpegurl") {
-    return Promise.resolve({ precise: false, reason: "HLS stream", cached: false });
-  }
-  if (!isMp3Source(source)) return Promise.resolve({ precise: false, reason: `not MP3 (${source.codec ?? source.mimeType ?? "unknown"})`, cached: false });
-  if (!source.timingKey) return Promise.resolve({ precise: true, reason: "no file identity to cache against", cached: false });
-
-  const store = deps.store ?? getDefaultStore();
-  const key = `v${CACHE_VERSION}|${source.timingKey}`;
-  const stored = store.get(key);
-  if (stored === "precise" || stored === "fast") {
-    return Promise.resolve({ precise: stored === "precise", reason: "cached", cached: true });
-  }
-  const existing = inFlight.get(key);
-  if (existing) return existing;
-
-  const run = probe(source, {
-    fetchImpl: deps.fetchImpl ?? fetch,
-    timeoutMs: deps.timeoutMs ?? PROBE_TIMEOUT_MS,
-  }).then((result) => {
-    if (result.definitive) store.set(key, result.precise ? "precise" : "fast");
-    return { precise: result.precise, reason: result.reason, cached: false };
-  }).finally(() => inFlight.delete(key));
-  inFlight.set(key, run);
-  return run;
+  return Promise.resolve({ precise: false, reason: "remote stream", cached: false });
 };
 
 /** Test-only. */

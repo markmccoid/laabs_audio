@@ -1716,7 +1716,9 @@ class AudioPro: RCTEventEmitter {
         let center = NotificationCenter.default
         itemNotificationTokens.append(center.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main) { [weak self] _ in
             guard let self, self.player?.currentItem === item else { return }
-            self.transportReason = "stalled"; self.captureListeningPosition(reason: "stalled")
+            // Treat transient AVFoundation rebuffering as "buffering", not a fatal "stalled"
+            // teardown. The listeningTimer escalates to "stalled" if no buffer growth occurs.
+            self.transportReason = "buffering"; self.captureListeningPosition(reason: "buffering")
             self.sendStateEvent(state: self.STATE_LOADING, track: self.currentTrack)
         })
         itemNotificationTokens.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
@@ -1801,7 +1803,7 @@ class AudioPro: RCTEventEmitter {
 		// un-paused tracks (e.g. right after a load with autoPlay:false).
 		// While paused, the speed is recorded above and applied by resume().
 		let isPlaying = player.rate != 0
-		if isPlaying {
+		if isPlaying && abs(player.rate - Float(speed)) > 0.001 {
 			player.rate = Float(speed)
 		}
 
