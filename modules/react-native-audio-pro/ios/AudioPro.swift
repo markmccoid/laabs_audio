@@ -120,6 +120,9 @@ class AudioPro: RCTEventEmitter {
     private var itemNotificationTokens: [NSObjectProtocol] = []
     private var noMovementSince = ProcessInfo.processInfo.systemUptime
     private var lastObservedPosition: Double = 0
+    private var lastBufferProgressAt = ProcessInfo.processInfo.systemUptime
+    private var lastBufferedEndSeconds: Double = 0
+    private var deferredArtworkTask: (() -> Void)?
 
 
     // Legacy evidence is retained for diagnostics; ownerless records are never assigned to a user.
@@ -674,20 +677,50 @@ class AudioPro: RCTEventEmitter {
             }
         }
     }
+    private func bufferedEndSeconds(for item: AVPlayerItem?) -> Double {
+        guard let item else { return 0 }
+        var maxEnd: Double = 0
+        for value in item.loadedTimeRanges {
+            let range = value.timeRangeValue
+            let start = range.start.seconds
+            let duration = range.duration.seconds
+            if start.isFinite && duration.isFinite {
+                maxEnd = max(maxEnd, start + duration)
+            }
+        }
+        return maxEnd
+    }
     private func startListeningCapture() {
         listeningTimer?.invalidate()
-        noMovementSince = ProcessInfo.processInfo.systemUptime
+        let now = ProcessInfo.processInfo.systemUptime
+        noMovementSince = now
+        lastBufferProgressAt = now
+        lastBufferedEndSeconds = bufferedEndSeconds(for: player?.currentItem)
         lastObservedPosition = player?.currentTime().seconds ?? 0
         listeningTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, !self.initialSeekPending else { return }
+            let now = ProcessInfo.processInfo.systemUptime
             let position = self.player?.currentTime().seconds ?? 0
             if position.isFinite && abs(position - self.lastObservedPosition) > 0.05 {
-                self.lastObservedPosition = position; self.noMovementSince = ProcessInfo.processInfo.systemUptime
-            } else if self.shouldBePlaying && self.requestedPlayback.mayStart && !self.isPreparingLoad && !self.interruptionActive && ProcessInfo.processInfo.systemUptime - self.noMovementSince >= 5 {
-                self.transportReason = "stalled"
-                let info = self.getPlaybackInfo()
-                self.sendEvent(type: self.EVENT_TYPE_STATE_CHANGED, track: self.currentTrack,
-                               payload: ["state": self.STATE_LOADING, "position": info.position, "duration": info.duration])
+                self.lastObservedPosition = position
+                self.noMovementSince = now
+                self.lastBufferProgressAt = now
+                if self.transportReason == "stalled" {
+                    self.publishTransport()
+                }
+            } else if self.shouldBePlaying && self.requestedPlayback.mayStart && !self.isPreparingLoad && !self.interruptionActive {
+                let bufferedEnd = self.bufferedEndSeconds(for: self.player?.currentItem)
+                if bufferedEnd > self.lastBufferedEndSeconds + 0.05 {
+                    self.lastBufferedEndSeconds = bufferedEnd
+                    self.lastBufferProgressAt = now
+                }
+                let isActivelyBuffering = self.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let stallThreshold: TimeInterval = isActivelyBuffering ? 15 : 5
+                let idleReference = isActivelyBuffering ? self.lastBufferProgressAt : self.noMovementSince
+                if now - self.noMovementSince >= 5 && now - idleReference >= stallThreshold {
+                    self.transportReason = "stalled"
+                    self.sendStateEvent(state: self.STATE_LOADING, track: self.currentTrack)
+                }
             }
             if self.player?.timeControlStatus == .playing { self.captureListeningPosition(reason: "periodic") }
         }
@@ -877,6 +910,7 @@ class AudioPro: RCTEventEmitter {
 	/// - Does not emit any state or clear currentTrack
 	/// - Does not destroy the media session
 	private func prepareForNewPlayback() {
+        deferredArtworkTask = nil
         timeControlObservation = nil
         itemNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
         itemNotificationTokens.removeAll()
@@ -1179,6 +1213,7 @@ class AudioPro: RCTEventEmitter {
 				MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
 			}
 		}
+		deferredArtworkTask = nil
 		if artworkUrl.isFileURL {
 			DispatchQueue.global(qos: .utility).async {
 				applyArtwork(try? Data(contentsOf: artworkUrl))
@@ -1192,10 +1227,23 @@ class AudioPro: RCTEventEmitter {
 					}
 				}
 			}
-			URLSession.shared.dataTask(with: request) { data, response, error in
-				let status = (response as? HTTPURLResponse)?.statusCode ?? 200
-				applyArtwork(error == nil && (200..<300).contains(status) ? data : nil)
-			}.resume()
+			if let cached = URLCache.shared.cachedResponse(for: request) {
+				applyArtwork(cached.data)
+			} else {
+				// Defer remote cover downloads until the stream is playing (or settled paused)
+				// so artwork never competes with initial audio bytes on a slow network.
+				let fetchArtwork: () -> Void = {
+					URLSession.shared.dataTask(with: request) { data, response, error in
+						let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+						applyArtwork(error == nil && (200..<300).contains(status) ? data : nil)
+					}.resume()
+				}
+				if !initialSeekPending && (player?.timeControlStatus == .playing || !requestedPlayback.playing) {
+					fetchArtwork()
+				} else {
+					deferredArtworkTask = fetchArtwork
+				}
+			}
 		}
 	}
 
@@ -1393,7 +1441,10 @@ class AudioPro: RCTEventEmitter {
             guard self.requestedPlayback.mayStart, !self.isPreparingLoad, !self.persistenceFailed, !self.initialSeekPending, self.pendingSeekCommand == nil, !self.interruptionActive else { return }
             self.shouldBePlaying = true
             self.transportReason = "resume-requested"
-            self.noMovementSince = ProcessInfo.processInfo.systemUptime
+            let now = ProcessInfo.processInfo.systemUptime
+            self.noMovementSince = now
+            self.lastBufferProgressAt = now
+            self.lastBufferedEndSeconds = self.bufferedEndSeconds(for: self.player?.currentItem)
             guard self.activateAudioSessionForPlayback() else { return }
 
             // Restore committed evidence if the item lost its time during a system interruption.
@@ -1511,6 +1562,7 @@ class AudioPro: RCTEventEmitter {
 		log("Cleanup", "emitStateChange:", emitStateChange, "clearTrack:", clearTrack)
 
         listeningTimer?.invalidate(); listeningTimer = nil
+        deferredArtworkTask = nil
         timeControlObservation = nil
         itemNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
         itemNotificationTokens.removeAll()
@@ -1596,7 +1648,7 @@ class AudioPro: RCTEventEmitter {
                 player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { completed in
                     self.runOnMain {
                         guard self.player === player, self.loadSerial == serial, self.pendingSeekCommand == command else { return }
-                        guard completed, player.currentTime().seconds.isFinite, abs(player.currentTime().seconds - target) <= 0.1 else {
+                        guard completed, player.currentTime().seconds.isFinite, abs(player.currentTime().seconds - target) <= 2.0 else {
                             self.player?.pause(); self.shouldBePlaying = false
                             self.transportReason = "seek-failed"; self.sendStateEvent(state: self.STATE_ERROR, track: self.currentTrack)
                             self.emitPlaybackError("Audio seek did not complete; saved listening position retained"); return
@@ -1633,6 +1685,25 @@ class AudioPro: RCTEventEmitter {
         guard initialSeekPending, pendingSeekCommand == nil, let target = pendingStartTimeMs,
               let player, player.currentItem?.status == .readyToPlay else { return }
         pendingStartTimeMs = nil
+        if target <= 50 && loadPositionIntent != "relocate" {
+            let serial = loadSerial
+            captureListeningPosition(reason: "initial-seek-complete") { result in
+                guard self.loadSerial == serial else { return }
+                if case .failure = result { return }
+                self.initialSeekPending = false
+                self.transportReason = "seek-complete"
+                self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: player.currentTime().seconds * 1000)
+                if self.requestedPlayback.mayStart && !self.interruptionActive && !self.persistenceFailed {
+                    guard self.activateAudioSessionForPlayback() else { return }
+                    player.playImmediately(atRate: self.currentPlaybackSpeed)
+                    let now = ProcessInfo.processInfo.systemUptime
+                    self.noMovementSince = now
+                    self.lastBufferProgressAt = now
+                }
+                self.publishTransport()
+            }
+            return
+        }
         performSeek(to: target, intentional: loadPositionIntent == "relocate")
     }
     private func observeTransport(_ observed: AVPlayer, item: AVPlayerItem) {
@@ -1645,7 +1716,9 @@ class AudioPro: RCTEventEmitter {
         let center = NotificationCenter.default
         itemNotificationTokens.append(center.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main) { [weak self] _ in
             guard let self, self.player?.currentItem === item else { return }
-            self.transportReason = "stalled"; self.captureListeningPosition(reason: "stalled")
+            // Treat transient AVFoundation rebuffering as "buffering", not a fatal "stalled"
+            // teardown. The listeningTimer escalates to "stalled" if no buffer growth occurs.
+            self.transportReason = "buffering"; self.captureListeningPosition(reason: "buffering")
             self.sendStateEvent(state: self.STATE_LOADING, track: self.currentTrack)
         })
         itemNotificationTokens.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
@@ -1662,6 +1735,11 @@ class AudioPro: RCTEventEmitter {
         sendStateEvent(state: state, track: currentTrack)
         updateNowPlayingInfo(rate: state == STATE_PLAYING ? player.rate : 0, playbackState: state == STATE_PLAYING ? .playing : .paused)
         if state == STATE_PLAYING { startProgressTimer() } else { stopTimer() }
+        if (state == STATE_PLAYING || (state == STATE_PAUSED && !requestedPlayback.playing)),
+           let artworkTask = deferredArtworkTask {
+            deferredArtworkTask = nil
+            artworkTask()
+        }
         if state == STATE_PLAYING {
             AudioWidgetBridge.trace("AudioPro playing")
             AudioWidgetBridge.clearPendingPlay()
@@ -1725,7 +1803,7 @@ class AudioPro: RCTEventEmitter {
 		// un-paused tracks (e.g. right after a load with autoPlay:false).
 		// While paused, the speed is recorded above and applied by resume().
 		let isPlaying = player.rate != 0
-		if isPlaying {
+		if isPlaying && abs(player.rate - Float(speed)) > 0.001 {
 			player.rate = Float(speed)
 		}
 

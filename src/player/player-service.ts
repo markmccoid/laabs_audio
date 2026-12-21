@@ -1137,6 +1137,10 @@ class PlayerService {
     let tornDownExistingPlayback = false;
     let createdStreamSessionId: string | null = null;
     let confirmedResumePositionMs = playbackStore.getState().libraryItemId === libraryItemId ? playbackStore.getState().positionMs : 0;
+    const progressAbort = new AbortController();
+    const abortProgressFetch = () => progressAbort.abort();
+    if (attempt.controller.signal.aborted) abortProgressFetch();
+    else attempt.controller.signal.addEventListener("abort", abortProgressFetch, { once: true });
 
     if (__DEV__) {
       console.log("[player-service] loadBook:start", { libraryItemId });
@@ -1176,6 +1180,7 @@ class PlayerService {
         libraryItemId,
         bookTitle: downloadedSession?.bookTitle ?? null,
         sessionKind: earlySessionKind,
+        signal: progressAbort.signal,
       });
       const streamedSession = downloadedSession
         ? null
@@ -1252,11 +1257,15 @@ class PlayerService {
             libraryItemId: resolvedLibraryItemId,
             bookTitle: resolvedBookTitle,
             sessionKind,
+            signal: progressAbort.signal,
           });
       const storedBookRate = this.resolveStoredBookRate(rateCandidateIds);
       const queuedIntent = this.getQueuedProgressForCandidateIds(rateCandidateIds);
       const pendingExplicitPositionMs = resolvePendingMarkUnreadPositionMs(nativeResume, queuedIntent);
       const localOverridesServer = nativeResumeOverridesServer(nativeResume, pendingExplicitPositionMs);
+      if (localOverridesServer) {
+        progressAbort.abort();
+      }
       // When local evidence decides the position, server progress cannot change it
       // (resolveNativeResumePosition ignores the fallback), so don't wait for it.
       const freshServerProgress = localOverridesServer
@@ -1266,6 +1275,7 @@ class PlayerService {
             libraryItemId: resolvedLibraryItemId,
             bookTitle: resolvedBookTitle,
             sessionKind,
+            abort: abortProgressFetch,
           }), actionEpoch);
       const fallbackResumePositionMs = this.resolveResumePositionMs({
         candidateIds: rateCandidateIds,
@@ -1423,6 +1433,7 @@ class PlayerService {
       }
       throw failure;
     } finally {
+      attempt.controller.signal.removeEventListener("abort", abortProgressFetch);
       this.finishPlaybackAttempt(attempt);
       if (actionEpoch === this.playbackActionEpoch) {
         this.activePreparationTarget = null;
@@ -2011,6 +2022,17 @@ class PlayerService {
     );
   }
 
+  /**
+   * An explicit user Play tap while online should always be allowed to retry the server
+   * instead of failing locally because an earlier slow request latched "unreachable".
+   */
+  private clearStaleServerUnreachableForUserRequest() {
+    const authState = authStore.getState();
+    if (authState.isOnline !== false && authState.serverConnectionStatus === "unreachable") {
+      authState.actions.setServerConnectionStatus("unknown");
+    }
+  }
+
   private logFreshServerProgressFetch(payload: {
     libraryItemId: string;
     bookTitle: string | null;
@@ -2101,13 +2123,14 @@ class PlayerService {
     libraryItemId: string;
     bookTitle: string | null;
     sessionKind: ProgressLogSessionKind;
+    signal?: AbortSignal;
   }) {
     if (isImportedAudiobookId(payload.libraryItemId) || !this.shouldFetchFreshServerProgressForLoad()) {
       return null;
     }
 
     return meApi
-      .getProgress(payload.libraryItemId)
+      .getProgress(payload.libraryItemId, payload.signal ? { signal: payload.signal } : undefined)
       .then((serverProgress) => {
         const result = this.applyServerProgressSnapshotToCache(
           payload.libraryItemId,
@@ -2174,6 +2197,7 @@ class PlayerService {
     libraryItemId: string;
     bookTitle: string | null;
     sessionKind: ProgressLogSessionKind;
+    abort?: () => void;
   }) {
     if (!payload.request) {
       return null;
@@ -2182,6 +2206,9 @@ class PlayerService {
     const result = await raceWithTimeout(payload.request, LOAD_PROGRESS_FETCH_TIMEOUT_MS);
 
     if (!result) {
+      // Abort the timed-out optional progress fetch so it stops competing on a slow link
+      // and cannot later hit the 15s request timeout and mark the server unreachable.
+      payload.abort?.();
       this.logFreshServerProgressFetch({
         libraryItemId: payload.libraryItemId,
         bookTitle: payload.bookTitle,
@@ -3089,6 +3116,7 @@ class PlayerService {
   private async requestTarget(libraryItemId: string, episodeId: string | null,
     options?: { episodeTitle?: string | null; podcastTitle?: string | null }, fromNative = false): Promise<PlaybackControlResult> {
     invalidateBookmarkRelocationUndo();
+    this.clearStaleServerUnreachableForUserRequest();
     const state = playbackStore.getState();
     if (this.preparationMatches(libraryItemId, episodeId)) {
       if (this.activePreparationTarget) this.activePreparationTarget.explicitlyRequested = true;
@@ -3169,6 +3197,10 @@ class PlayerService {
     let tornDownExistingPlayback = false;
     let createdStreamSessionId: string | null = null;
     let confirmedResumePositionMs = playbackStore.getState().libraryItemId === libraryItemId ? playbackStore.getState().positionMs : 0;
+    const progressAbort = new AbortController();
+    const abortProgressFetch = () => progressAbort.abort();
+    if (attempt.controller.signal.aborted) abortProgressFetch();
+    else attempt.controller.signal.addEventListener("abort", abortProgressFetch, { once: true });
     let attemptedDownloadedAudio = false;
 
     try {
@@ -3200,7 +3232,7 @@ class PlayerService {
       // Overlaps POST /play; skipped when local evidence already decides the start.
       const episodeProgressRequest: Promise<{ currentTime: number; isFinished: boolean } | null> | null =
         this.canUseServer() && !episodeLocalOverridesServer
-          ? meApi.getEpisodeProgress(libraryItemId, episodeId).then(
+          ? meApi.getEpisodeProgress(libraryItemId, episodeId, { signal: progressAbort.signal }).then(
               (progress) => ({ currentTime: progress.currentTime, isFinished: Boolean(progress.isFinished) }),
               () => null, // Offline / missing progress — Resume Resolution falls back to local intent.
             )
@@ -3317,7 +3349,11 @@ class PlayerService {
         if (serverProgress) {
           serverCurrentTimeSeconds = serverProgress.currentTime;
           serverIsFinished = serverProgress.isFinished;
+        } else {
+          progressAbort.abort();
         }
+      } else if (effectiveLocalOverridesServer) {
+        progressAbort.abort();
       }
 
       if (actionEpoch !== this.playbackActionEpoch || ownerId !== resolveListeningOwnerKey(libraryItemId)) return;
@@ -3444,6 +3480,7 @@ class PlayerService {
       }
       throw failure;
     } finally {
+      attempt.controller.signal.removeEventListener("abort", abortProgressFetch);
       this.finishPlaybackAttempt(attempt);
       if (actionEpoch === this.playbackActionEpoch) {
         this.activePreparationTarget = null;
@@ -3455,6 +3492,7 @@ class PlayerService {
 
   async requestPlay(): Promise<PlaybackControlResult> {
     invalidateBookmarkRelocationUndo();
+    this.clearStaleServerUnreachableForUserRequest();
     if (this.temporaryPlaybackSession) {
       this.publishPlaybackRequest("playing");
       await this.resumeTemporaryPlayback();
@@ -4947,7 +4985,8 @@ class PlayerService {
       });
     }
 
-    if (status.isPlaying === true && state.requestedPlaybackState !== "paused" && previousPlaybackState !== "playing") {
+    if (status.isPlaying === true && state.requestedPlaybackState !== "paused" &&
+        previousPlaybackState !== "playing" && previousPlaybackState !== "loading") {
       await this.applyAutoRewindBeforePlay(playbackStore.getState());
     }
 

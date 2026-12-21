@@ -611,14 +611,8 @@ describe("bounded engine startup and cancellation", () => {
     readyEvent();
     await loading;
   });
-  it("rejects cancellation during the timing probe immediately and never plays a late response", async () => {
-    let release: ((response: { status: number }) => void) | undefined;
-    global.fetch = jest.fn(
-      () =>
-        new Promise((resolve) => {
-          release = resolve;
-        }),
-    ) as typeof fetch;
+  it("skips network timing probes for remote MP3s and passes preciseTiming: false immediately", async () => {
+    global.fetch = jest.fn() as typeof fetch;
     const engine = createAudioEngine();
     const controller = new AbortController();
     const result = engine.load(
@@ -627,11 +621,13 @@ describe("bounded engine startup and cancellation", () => {
     );
     const rejected = expect(result).rejects.toThrow(/cancel/i);
     await flush();
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(AudioPro.play).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ preciseTiming: false }),
+    );
     controller.abort();
     await rejected;
-    release?.({ status: 500 });
-    await flush();
-    expect(AudioPro.play).not.toHaveBeenCalled();
   });
   it("bounds the first native snapshot within the play confirmation deadline", async () => {
     const engine = createAudioEngine();

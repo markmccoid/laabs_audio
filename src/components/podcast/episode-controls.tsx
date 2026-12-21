@@ -120,7 +120,7 @@ export const EpisodeControls = ({
   const canStart = canUseServer || hasPlayableLocalDownload || Boolean(isEpisodeActive && playbackError);
   const { canToggle, action, isPreparing } = usePlaybackControls(identity, canStart);
   const canSeek = isEpisodeLoaded && !isPreparing &&
-    (playbackState === "playing" || playbackState === "paused" || playbackState === "ready");
+    (playbackState === "playing" || playbackState === "paused" || playbackState === "ready" || playbackState === "loading");
 
   const handleToggle = async () => {
     try {

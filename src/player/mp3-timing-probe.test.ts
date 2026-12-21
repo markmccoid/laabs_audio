@@ -110,82 +110,16 @@ describe("resolvePreciseTiming", () => {
 
   beforeEach(() => resetPreciseTimingProbeForTests());
 
-  it("skips the probe where the native player ignores precise timing", async () => {
-    const fetchImpl = jest.fn();
-    await expect(
-      resolvePreciseTiming(
-        { uri: "https://abs.test/book.mp3", codec: "mp3", timingKey: "ino-1" },
-        { isIOS: false, fetchImpl: fetchImpl as unknown as typeof fetch },
-      ),
-    ).resolves.toMatchObject({ precise: false });
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it("skips the probe for non-MP3, HLS and local sources", async () => {
+  it("returns fast start immediately with no network probe for all remote streams (including MP3)", async () => {
     const fetchImpl = jest.fn();
     const store = memoryStore();
+    await expect(resolvePreciseTiming(source({ codec: "mp3" }), { fetchImpl, store })).resolves.toEqual({
+      precise: false, reason: "remote stream", cached: false,
+    });
     await expect(resolvePreciseTiming(source({ codec: "aac" }), { fetchImpl, store })).resolves.toMatchObject({ precise: false });
     await expect(resolvePreciseTiming(source({ mimeType: "application/vnd.apple.mpegurl" }), { fetchImpl, store })).resolves.toMatchObject({ precise: false });
     await expect(resolvePreciseTiming(source({ isLocal: true }), { fetchImpl, store })).resolves.toMatchObject({ precise: true });
     expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
-  it("turns precise timing off for a CBR MP3, with one range request, and caches it", async () => {
-    const store = memoryStore();
-    const fetchImpl = jest.fn(async () => rangeResponse(concat(id3(2000), frames(100, () => 5))));
-    await expect(resolvePreciseTiming(source(), { fetchImpl, store })).resolves.toEqual({
-      precise: false, reason: "cbr: constant bitrate across frames", cached: false,
-    });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(fetchImpl.mock.calls[0][1]).toMatchObject({
-      headers: { Authorization: "Bearer t", Range: "bytes=0-131071" },
-    });
-    await expect(resolvePreciseTiming(source(), { fetchImpl, store })).resolves.toMatchObject({ precise: false, cached: true });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps precise timing for a VBR MP3", async () => {
-    const store = memoryStore();
-    const fetchImpl = jest.fn(async () => rangeResponse(frames(60, (i) => (i % 2 ? 9 : 5))));
-    await expect(resolvePreciseTiming(source(), { fetchImpl, store })).resolves.toMatchObject({ precise: true });
-    expect([...store.map.values()]).toEqual(["precise"]);
-  });
-
-  it("reads past a large ID3 tag with a second range request", async () => {
-    const fetchImpl = jest.fn()
-      .mockResolvedValueOnce(rangeResponse(id3(300_000).subarray(0, 128 * 1024)))
-      .mockResolvedValueOnce(rangeResponse(frames(60, () => 5)));
-    await expect(resolvePreciseTiming(source(), { fetchImpl, store: memoryStore() })).resolves.toMatchObject({ precise: false });
-    expect(fetchImpl.mock.calls[1][1].headers.Range).toBe("bytes=300010-365545");
-  });
-
-  it("keeps precise timing, uncached, when the server ignores Range or the probe fails", async () => {
-    const store = memoryStore();
-    await expect(resolvePreciseTiming(source(), { fetchImpl: jest.fn(async () => rangeResponse(new Uint8Array(0), 200)), store }))
-      .resolves.toMatchObject({ precise: true });
-    await expect(resolvePreciseTiming(source(), { fetchImpl: jest.fn(async () => { throw new Error("offline"); }), store }))
-      .resolves.toMatchObject({ precise: true, reason: "probe failed: offline" });
     expect(store.map.size).toBe(0);
-  });
-
-  it("gives up after the timeout and keeps precise timing", async () => {
-    jest.useFakeTimers();
-    try {
-      const fetchImpl = jest.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
-        init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
-      }));
-      const verdict = resolvePreciseTiming(source(), { fetchImpl: fetchImpl as unknown as typeof fetch, store: memoryStore(), timeoutMs: 100 });
-      jest.advanceTimersByTime(150);
-      await expect(verdict).resolves.toMatchObject({ precise: true });
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it("shares one probe between concurrent loads of the same file", async () => {
-    const fetchImpl = jest.fn(async () => rangeResponse(frames(60, () => 5)));
-    const store = memoryStore();
-    await Promise.all([resolvePreciseTiming(source(), { fetchImpl, store }), resolvePreciseTiming(source(), { fetchImpl, store })]);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 });

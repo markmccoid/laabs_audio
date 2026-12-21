@@ -11,7 +11,9 @@
  * a Xing table from its first frame, so it looks constant-bitrate). So for MP3 we read the
  * start of the file with a range request, look for an Info (CBR) / Xing / VBRI tag, and
  * otherwise compare the bitrate of the first few hundred frames. The verdict is cached per
- * file, so each file is probed once. Anything uncertain keeps precise timing.
+ * file, so each file is probed once. Only a positive VBR match enables precise timing; a
+ * timed-out, failed, or inconclusive probe fails open to fast start (uncached) so a slow
+ * network never falls back to downloading the entire MP3 before playback can begin.
  */
 import { Platform } from "react-native";
 import { createMMKV } from "react-native-mmkv";
@@ -184,59 +186,38 @@ const probe = async (source: PlaybackSource, deps: Required<Pick<ProbeDeps, "fet
   const timer = setTimeout(() => controller.abort(), deps.timeoutMs);
   try {
     const head = await fetchRange(source, 0, FIRST_RANGE_BYTES, deps.fetchImpl, controller.signal);
-    if (!head) return { precise: true, reason: "server did not honour the range request", definitive: false };
+    if (!head) return { precise: false, reason: "server did not honour the range request", definitive: false };
     let result = classifyMp3Bytes(head);
     if (result.kind === "need-more") {
       const rest = await fetchRange(source, result.offset, SECOND_RANGE_BYTES, deps.fetchImpl, controller.signal);
-      if (!rest) return { precise: true, reason: "server did not honour the range request", definitive: false };
+      if (!rest) return { precise: false, reason: "server did not honour the range request", definitive: false };
       result = classifyMp3Bytes(rest, { afterId3: true });
     }
-    if (result.kind === "need-more") return { precise: true, reason: "header not found", definitive: false };
+    if (result.kind === "need-more") return { precise: false, reason: "header not found", definitive: false };
     return {
-      precise: result.kind !== "cbr",
+      precise: result.kind === "vbr",
       reason: `${result.kind}: ${result.reason}`,
       definitive: result.kind !== "unknown",
     };
   } catch (error) {
-    return { precise: true, reason: `probe failed: ${error instanceof Error ? error.message : String(error)}`, definitive: false };
+    return { precise: false, reason: `probe failed: ${error instanceof Error ? error.message : String(error)}`, definitive: false };
   } finally {
     clearTimeout(timer);
   }
 };
 
 /**
- * Whether the native player should open this streamed source with precise timing.
- * Never rejects; anything uncertain answers `precise: true` (the old, safe behaviour).
+ * Whether the native player should open this source with precise asset timing.
+ *
+ * Local downloaded files keep precise timing (instant on disk, exact seeking for Read-Along
+ * and clips). Remote streams always use fast start (`precise: false`, matching AudioBooth):
+ * `AVURLAssetPreferPreciseDurationAndTimingKey = true` makes AVFoundation scan nearly the
+ * entire remote MP3 (~100–200+ MB) before `readyToPlay`, which makes streaming impossible
+ * on anything slower than fast LTE/Wi-Fi.
  */
-export const resolvePreciseTiming = (source: PlaybackSource, deps: ProbeDeps = {}): Promise<PreciseTimingVerdict> => {
+export const resolvePreciseTiming = (source: PlaybackSource, _deps: ProbeDeps = {}): Promise<PreciseTimingVerdict> => {
   if (source.isLocal || !source.uri) return Promise.resolve({ precise: true, reason: "local file", cached: false });
-  if (!(deps.isIOS ?? Platform.OS === "ios")) {
-    return Promise.resolve({ precise: false, reason: "platform ignores precise timing", cached: false });
-  }
-  if (source.mimeType === "application/vnd.apple.mpegurl") {
-    return Promise.resolve({ precise: false, reason: "HLS stream", cached: false });
-  }
-  if (!isMp3Source(source)) return Promise.resolve({ precise: false, reason: `not MP3 (${source.codec ?? source.mimeType ?? "unknown"})`, cached: false });
-  if (!source.timingKey) return Promise.resolve({ precise: true, reason: "no file identity to cache against", cached: false });
-
-  const store = deps.store ?? getDefaultStore();
-  const key = `v${CACHE_VERSION}|${source.timingKey}`;
-  const stored = store.get(key);
-  if (stored === "precise" || stored === "fast") {
-    return Promise.resolve({ precise: stored === "precise", reason: "cached", cached: true });
-  }
-  const existing = inFlight.get(key);
-  if (existing) return existing;
-
-  const run = probe(source, {
-    fetchImpl: deps.fetchImpl ?? fetch,
-    timeoutMs: deps.timeoutMs ?? PROBE_TIMEOUT_MS,
-  }).then((result) => {
-    if (result.definitive) store.set(key, result.precise ? "precise" : "fast");
-    return { precise: result.precise, reason: result.reason, cached: false };
-  }).finally(() => inFlight.delete(key));
-  inFlight.set(key, run);
-  return run;
+  return Promise.resolve({ precise: false, reason: "remote stream", cached: false });
 };
 
 /** Test-only. */

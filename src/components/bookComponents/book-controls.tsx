@@ -135,7 +135,7 @@ const BookControls = ({
   const { canToggle, action, isPreparing } = usePlaybackControls({ libraryItemId }, canStart);
   const isPlayOnly = variant === "play-only";
   const canControl = isBookLoaded && !isPreparing &&
-    (playbackState === "playing" || playbackState === "paused" || playbackState === "ready");
+    (playbackState === "playing" || playbackState === "paused" || playbackState === "ready" || playbackState === "loading");
   const canUseChapterControls = canControl && chapterCount > 0;
 
   const seekBackwardIcon = resolveSeekBackwardIcon(seekBackwardSeconds);
