@@ -132,6 +132,12 @@ export type PlaybackSnapshot = {
 	playbackRequestRevision?: number;
 	playbackRequestCommandId?: string | null;
 	playbackTargetId?: string | null;
+	bufferedEndMs?: number;
+	bytesTransferred?: number;
+	mediaRequests?: number;
+	nativeReadyMs?: number;
+	seekMs?: number;
+	playingMs?: number;
 };
 
 export type AudioProEventOrder = {
@@ -150,6 +156,9 @@ export type AudioProEventOrder = {
 	playbackRequestRevision?: number;
 	playbackRequestCommandId?: string | null;
 	playbackTargetId?: string | null;
+	nativeReadyMs?: number;
+	seekMs?: number;
+	playingMs?: number;
 };
 
 // ==============================

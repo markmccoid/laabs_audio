@@ -305,6 +305,7 @@ describe("confirmed native listening positions", () => {
       playbackGeneration: 3,
       positionRevision: 2,
       positionSequence: 14,
+      nativeState: AudioProState.PAUSED,
     });
   });
   it("keeps intentional backward loads at their applied revision", async () => {
@@ -385,6 +386,97 @@ describe("confirmed native listening positions", () => {
     readyEvent({ position: 0, state: AudioProState.PAUSED });
     expect(onStatus).toHaveBeenLastCalledWith(expect.objectContaining({ positionMs: 601_000 }));
   });
+  it("collapses post-readiness snapshot round-trips on autoPlay loads when native ready event confirms ledger metadata", async () => {
+    const engine = createAudioEngine();
+    engine.setRequestedPlaybackState("playing", "book-owned");
+    const loading = engine.load(ownedTrack, {
+      listeningContext,
+      initialPositionMs: 180_000,
+      loadId: "load-owned",
+      autoPlay: true,
+    });
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    readyEvent({
+      state: AudioProState.PLAYING,
+      position: 180_000,
+      nativeReadyMs: 420,
+      seekMs: 35,
+      playingMs: 460,
+    });
+    const result = await loading;
+    expect(nativeListeningPosition.snapshot).not.toHaveBeenCalled();
+    expect(result).toEqual({
+      positionMs: 180_000,
+      loadId: "load-owned",
+      playbackGeneration: 3,
+      positionRevision: 2,
+      positionSequence: 14,
+      nativeState: AudioProState.PLAYING,
+      timings: { nativeReadyMs: 420, seekMs: 35, playingMs: 460 },
+    });
+  });
+
+  it("keeps movement wait alive past idle timeout while native buffer/bytes grow, up to maxTimeoutMs", async () => {
+    const engine = createAudioEngine();
+    const { result } = await startOwnedLoad(engine);
+    readyEvent();
+    await result;
+
+    let snap = {
+      ...snapshot,
+      state: AudioProState.LOADING,
+      monotonicTimeMs: 1000,
+      bufferedEndMs: 0,
+      bytesTransferred: 0,
+      mediaRequests: 1,
+    };
+    jest.mocked(nativeListeningPosition.snapshot).mockImplementation(async () => ({ ...snap }));
+    const moving = engine.waitForPlaying({ timeoutMs: 5_000, maxTimeoutMs: 12_000 });
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
+
+    // Advance 4s and report growing bytesTransferred -> resets idle clock.
+    snap = { ...snap, monotonicTimeMs: 5_000, bytesTransferred: 500_000 };
+    readyEvent({ state: AudioProState.LOADING });
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
+
+    // Advance to 8s total (past 5s idle timeout, but only 3s since last progress) -> still alive!
+    snap = { ...snap, monotonicTimeMs: 8_000, bufferedEndMs: 10_000, bytesTransferred: 1_200_000 };
+    readyEvent({ state: AudioProState.LOADING });
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
+
+    // Movement arrives at 9s total -> resolves cleanly!
+    snap = { ...snap, state: AudioProState.PLAYING, monotonicTimeMs: 9_000, position: snapshot.position + 150 };
+    readyEvent({ state: AudioProState.PLAYING, position: snapshot.position + 150 });
+    await expect(moving).resolves.toBeUndefined();
+  });
+
+  it("rejects movement wait at maxTimeoutMs outer cap even if buffer keeps growing", async () => {
+    const engine = createAudioEngine();
+    const { result } = await startOwnedLoad(engine);
+    readyEvent();
+    await result;
+
+    let snap = {
+      ...snapshot,
+      state: AudioProState.LOADING,
+      monotonicTimeMs: 1_000,
+      bufferedEndMs: 0,
+      bytesTransferred: 0,
+    };
+    jest.mocked(nativeListeningPosition.snapshot).mockImplementation(async () => ({ ...snap }));
+    const moving = engine.waitForPlaying({ timeoutMs: 5_000, maxTimeoutMs: 10_000 });
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
+
+    snap = { ...snap, monotonicTimeMs: 6_000, bytesTransferred: 500_000 };
+    readyEvent({ state: AudioProState.LOADING });
+    for (let index = 0; index < 5; index += 1) await Promise.resolve();
+
+    // At 11_000 (10s elapsed >= maxTimeoutMs), fails even though bytes grew again.
+    snap = { ...snap, monotonicTimeMs: 11_000, bytesTransferred: 1_000_000 };
+    readyEvent({ state: AudioProState.LOADING });
+    await expect(moving).rejects.toThrow("Timed out");
+  });
+
   it("requires movement and uses native elapsed time after suspended delivery", async () => {
     const engine = createAudioEngine();
     const { result } = await startOwnedLoad(engine);

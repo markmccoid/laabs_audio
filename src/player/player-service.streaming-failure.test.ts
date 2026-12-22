@@ -3,6 +3,7 @@ import { playbackApi } from "../api/playback-api";
 import { sessionsApi } from "../api/sessions-api";
 import { playbackStore } from "./playback-store";
 import { playerService } from "./player-service";
+import { PLAYBACK_CONTROL_INTENT_STALE_MS } from "./playback-control-intent";
 import { StreamedPlaybackStartFailureError, PlaybackStorageFailureError } from "./playback-start-attempt";
 
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "owner-1" }));
@@ -185,7 +186,7 @@ it("a confirmed streamed start releases controls without waiting on checkpoint c
 
 it("foreground reconciliation clears stale intents before its empty-queue early return", async () => {
   playbackStore.getState().actions.setPlaybackControlIntent({ id: "stale", kind: "play", libraryItemId: "book-1",
-    episodeId: null, requestedAudibleState: "playing", startedAt: Date.now() - 23_000 });
+    episodeId: null, requestedAudibleState: "playing", startedAt: Date.now() - (PLAYBACK_CONTROL_INTENT_STALE_MS + 1_000) });
   await playerService.reconcileNativePlayback();
   expect(playbackStore.getState().playbackControlIntent).toBeNull();
 });

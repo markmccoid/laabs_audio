@@ -2,7 +2,7 @@ import {
   ImportedAudiobookServerRequestError,
   referencesImportedAudiobookId,
 } from "@/imported/imported-audiobook-identity";
-import { AuthUnavailableError, authFetch } from "./auth-fetch";
+import { AuthUnavailableError, authFetch, type AuthFetchOptions } from "./auth-fetch";
 
 let authErrorHandler: ((message: string) => void) | null = null;
 export const setAuthErrorHandler = (handler: (message: string) => void) => {
@@ -90,7 +90,7 @@ const handleAuthUnavailable = (error: AuthUnavailableError): never => {
 };
 
 export const absClient = {
-  async request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  async request<T>(path: string, options: AuthFetchOptions = {}): Promise<T> {
     let response: Response;
     const method = (options.method ?? "GET").toUpperCase();
     // Last-resort guard: callers filter Imported Audiobooks out before reaching the server.
@@ -131,11 +131,11 @@ export const absClient = {
     return parseJson<T>(response);
   },
 
-  get<T>(path: string, options: RequestInit = {}) {
+  get<T>(path: string, options: AuthFetchOptions = {}) {
     return absClient.request<T>(path, { ...options, method: "GET" });
   },
 
-  post<T>(path: string, body?: unknown, options: RequestInit = {}) {
+  post<T>(path: string, body?: unknown, options: AuthFetchOptions = {}) {
     const headers = {
       "Content-Type": "application/json",
       ...(options.headers ?? {}),
@@ -149,7 +149,7 @@ export const absClient = {
     });
   },
 
-  put<T>(path: string, body?: unknown, options: RequestInit = {}) {
+  put<T>(path: string, body?: unknown, options: AuthFetchOptions = {}) {
     const headers = {
       "Content-Type": "application/json",
       ...(options.headers ?? {}),
@@ -163,11 +163,11 @@ export const absClient = {
     });
   },
 
-  delete<T>(path: string, options: RequestInit = {}) {
+  delete<T>(path: string, options: AuthFetchOptions = {}) {
     return absClient.request<T>(path, { ...options, method: "DELETE" });
   },
 
-  patch<T>(path: string, body?: unknown, options: RequestInit = {}) {
+  patch<T>(path: string, body?: unknown, options: AuthFetchOptions = {}) {
     const headers = {
       "Content-Type": "application/json",
       ...(options.headers ?? {}),

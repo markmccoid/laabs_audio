@@ -45,7 +45,12 @@ export const watchPlaybackLoadingToast = () => {
       return;
     }
     announced = true;
-    toast.info("Still loading audio…", { id: TOAST_ID, duration: 4_000 });
+    // Stay visible throughout slow-network connecting/buffering until dismissed
+    // by audible playback, pause, failure, end, or target replacement.
+    toast.info("Still loading audio…", {
+      id: TOAST_ID,
+      duration: Number.POSITIVE_INFINITY,
+    });
   };
   const unsubscribe = playbackStore.subscribe(update);
   const appStateSubscription = AppState.addEventListener("change", (state) => {

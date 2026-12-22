@@ -42,7 +42,10 @@ describe("playback loading toast", () => {
     expect(toast.info).not.toHaveBeenCalled();
     update({});
     jest.advanceTimersByTime(1);
-    expect(toast.info).toHaveBeenCalledWith("Still loading audio…", { id: "playback-still-loading", duration: 4000 });
+    expect(toast.info).toHaveBeenCalledWith("Still loading audio…", {
+      id: "playback-still-loading",
+      duration: Number.POSITIVE_INFINITY,
+    });
     update({});
     jest.advanceTimersByTime(10000);
     expect(toast.info).toHaveBeenCalledTimes(1);

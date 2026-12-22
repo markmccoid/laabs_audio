@@ -96,10 +96,15 @@ import {
 import {
   isStreamedPlaybackStartFailure,
   LOCAL_PLAYBACK_SESSION_ID,
+  NATIVE_PREPARE_MAX_TIMEOUT_MS,
+  PLAYBACK_MOVEMENT_IDLE_TIMEOUT_MS,
+  PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS,
+  PLAY_INFO_STAGE_TIMEOUT_MS,
   resolveLocalPlaybackFallbackTarget,
   runLocalPlaybackFallback,
   StreamedPlaybackStartFailureError,
   withPlaybackStartTimeout,
+  STREAMED_PLAYBACK_START_MAX_TIMEOUT_MS,
   STREAMED_PLAYBACK_START_TIMEOUT_MS,
   PlaybackCancelledError,
   PlaybackStorageFailureError,
@@ -305,12 +310,35 @@ const resolveQueueDurationMs = (queue: PlaybackQueueItem[]) => {
   return Math.max(0, lastTrack.startOffsetMs + lastTrack.durationMs);
 };
 
+type StreamStartFailureStage = "play_info" | "native_prepare" | "playing_confirm" | "other";
+
+type StreamStartMetrics = {
+  startedAtMs: number;
+  libraryItemId: string;
+  episodeId: string | null;
+  title: string | null;
+  playInfoMs: number | null;
+  playInfoRetries: number;
+  playMethod: number | null;
+  mimeType: string | null;
+  startPositionMs: number;
+  nativeReadyMs: number | null;
+  seekMs: number | null;
+  loadMs: number | null;
+  playingMs: number | null;
+  nativeAutoStarted: boolean;
+  logged: boolean;
+};
+
 // Orchestrates playback between the UI, store, and audio engine.
 class PlayerService {
   private playbackActionEpoch = 0;
   private playbackAttempt: { epoch: number; controller: AbortController; deadline: number; timer: ReturnType<typeof setTimeout>; detach: () => void } | null = null;
 
-  private beginPlaybackAttempt(signal?: AbortSignal) {
+  private beginPlaybackAttempt(
+    signal?: AbortSignal,
+    timeoutMs = STREAMED_PLAYBACK_START_MAX_TIMEOUT_MS,
+  ) {
     this.finishPlaybackAttempt();
     const controller = new AbortController();
     const abort = () => abortPlaybackAttempt(controller, playbackAbortReason(signal));
@@ -318,8 +346,8 @@ class PlayerService {
     else signal?.addEventListener("abort", abort, { once: true });
     const attempt = {
       epoch: this.playbackActionEpoch, controller,
-      deadline: Date.now() + STREAMED_PLAYBACK_START_TIMEOUT_MS,
-      timer: setTimeout(() => abortPlaybackAttempt(controller, new StreamedPlaybackStartFailureError()), STREAMED_PLAYBACK_START_TIMEOUT_MS),
+      deadline: Date.now() + timeoutMs,
+      timer: setTimeout(() => abortPlaybackAttempt(controller, new StreamedPlaybackStartFailureError()), timeoutMs),
       detach: () => signal?.removeEventListener("abort", abort),
     };
     this.playbackAttempt = attempt;
@@ -333,16 +361,57 @@ class PlayerService {
     if (this.playbackAttempt === attempt) this.playbackAttempt = null;
   }
 
-  private async awaitPlaybackStep<T>(task: Promise<T>, epoch: number) {
+  private async awaitPlaybackStep<T>(task: Promise<T>, epoch: number, stageTimeoutMs?: number) {
     const attempt = this.playbackAttempt;
     if (epoch !== this.playbackActionEpoch) throw new PlaybackCancelledError();
-    const value = await withPlaybackStartTimeout(task,
-      attempt?.epoch === epoch ? Math.max(0, attempt.deadline - Date.now()) : undefined,
-      attempt?.epoch === epoch ? attempt.controller.signal : undefined);
+    const attemptRemaining =
+      attempt?.epoch === epoch ? Math.max(0, attempt.deadline - Date.now()) : undefined;
+    const effectiveTimeoutMs =
+      attemptRemaining !== undefined && stageTimeoutMs !== undefined
+        ? Math.min(attemptRemaining, stageTimeoutMs)
+        : stageTimeoutMs ?? attemptRemaining;
+    const value = await withPlaybackStartTimeout(
+      task,
+      effectiveTimeoutMs,
+      attempt?.epoch === epoch ? attempt.controller.signal : undefined,
+    );
     if (epoch !== this.playbackActionEpoch) throw new PlaybackCancelledError();
     if (attempt && Date.now() >= attempt.deadline) abortPlaybackAttempt(attempt.controller, new StreamedPlaybackStartFailureError());
     if (attempt?.controller.signal.aborted) throw playbackAbortReason(attempt.controller.signal);
     return value;
+  }
+
+  private logStreamStartMetrics(
+    outcome: "started" | "paused" | "failed",
+    metrics: StreamStartMetrics,
+    failure?: { stage: StreamStartFailureStage; reason: string },
+  ) {
+    if (metrics.logged) return;
+    metrics.logged = true;
+    const totalMs = Math.max(0, Date.now() - metrics.startedAtMs);
+    console.log(
+      "[player-service][stream-start]",
+      JSON.stringify({
+        outcome,
+        libraryItemId: metrics.libraryItemId,
+        ...(metrics.episodeId ? { episodeId: metrics.episodeId } : {}),
+        title: metrics.title,
+        playInfoMs: metrics.playInfoMs,
+        playInfoRetries: metrics.playInfoRetries,
+        playMethod: metrics.playMethod,
+        mimeType: metrics.mimeType,
+        startPositionMs: metrics.startPositionMs,
+        nativeReadyMs: metrics.nativeReadyMs,
+        seekMs: metrics.seekMs,
+        loadMs: metrics.loadMs,
+        playingMs: metrics.playingMs ?? (outcome === "started" ? totalMs : null),
+        totalMs,
+        nativeAutoStarted: metrics.nativeAutoStarted,
+        ...(failure
+          ? { failureStage: failure.stage, failureReason: failure.reason }
+          : {}),
+      }),
+    );
   }
 
   private releaseAudibleIntent(state: "playing" | "paused") {
@@ -413,8 +482,17 @@ class PlayerService {
     if (accepted.status === "accepted" && state.playbackState === requestedState) this.finishPlaybackControlIntent(accepted.intentId);
   }
 
-  private async awaitTransportStep<T>(task: Promise<T>, epoch: number, signal: AbortSignal) {
-    return this.awaitPlaybackStep(withPlaybackStartTimeout(task, undefined, signal), epoch);
+  private async awaitTransportStep<T>(
+    task: Promise<T>,
+    epoch: number,
+    signal: AbortSignal,
+    stageTimeoutMs?: number,
+  ) {
+    return this.awaitPlaybackStep(
+      withPlaybackStartTimeout(task, stageTimeoutMs ?? STREAMED_PLAYBACK_START_MAX_TIMEOUT_MS, signal),
+      epoch,
+      stageTimeoutMs,
+    );
   }
   private sessionServerUrl: string | null = null;
   private recoveryAbort: AbortController | null = null;
@@ -1137,6 +1215,8 @@ class PlayerService {
     let tornDownExistingPlayback = false;
     let createdStreamSessionId: string | null = null;
     let confirmedResumePositionMs = playbackStore.getState().libraryItemId === libraryItemId ? playbackStore.getState().positionMs : 0;
+    let streamMetrics: StreamStartMetrics | null = null;
+    let streamFailureStage: StreamStartFailureStage = "other";
     const progressAbort = new AbortController();
     const abortProgressFetch = () => progressAbort.abort();
     if (attempt.controller.signal.aborted) abortProgressFetch();
@@ -1182,15 +1262,51 @@ class PlayerService {
         sessionKind: earlySessionKind,
         signal: progressAbort.signal,
       });
-      const streamedSession = downloadedSession
-        ? null
-        : await this.awaitPlaybackStep(withPlaybackStartTimeout(playbackApi.getPlayInfo(libraryItemId, { signal: attempt.controller.signal }).then((session) => {
-            createdStreamSessionId = session.id;
-            if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
-              this.closeProvisionalSession(createdStreamSessionId); createdStreamSessionId = null;
-            }
-            return session;
-          })), actionEpoch);
+      let streamedSession: Awaited<ReturnType<typeof playbackApi.getPlayInfo>> | null = null;
+      if (!downloadedSession) {
+        const playInfoStartedAt = Date.now();
+        streamMetrics = {
+          startedAtMs: playInfoStartedAt,
+          libraryItemId,
+          episodeId: null,
+          title: null,
+          playInfoMs: null,
+          playInfoRetries: 0,
+          playMethod: null,
+          mimeType: null,
+          startPositionMs: 0,
+          nativeReadyMs: null,
+          seekMs: null,
+          loadMs: null,
+          playingMs: null,
+          nativeAutoStarted: false,
+          logged: false,
+        };
+        streamFailureStage = "play_info";
+        streamedSession = await this.awaitPlaybackStep(
+          playbackApi
+            .getPlayInfo(libraryItemId, {
+              signal: attempt.controller.signal,
+              onRetry: () => {
+                if (streamMetrics) streamMetrics.playInfoRetries += 1;
+              },
+            })
+            .then((session) => {
+              createdStreamSessionId = session.id;
+              if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
+                this.closeProvisionalSession(createdStreamSessionId);
+                createdStreamSessionId = null;
+              }
+              return session;
+            }),
+          actionEpoch,
+          PLAY_INFO_STAGE_TIMEOUT_MS,
+        );
+        streamMetrics.playInfoMs = Math.max(0, Date.now() - playInfoStartedAt);
+        streamMetrics.playMethod =
+          typeof streamedSession?.playMethod === "number" ? streamedSession.playMethod : null;
+        streamFailureStage = "other";
+      }
       if (actionEpoch !== this.playbackActionEpoch || ownerId !== resolveListeningOwnerKey(libraryItemId)) return;
 
       // Commit point — the new book is startable; NOW tear down the old one.
@@ -1322,6 +1438,11 @@ class PlayerService {
 
       if (!shouldUseDownloadedAudio && options?.autoPlay) {
         createdStreamSessionId = null;
+        if (streamMetrics) {
+          streamMetrics.libraryItemId = resolvedLibraryItemId;
+          streamMetrics.title = resolvedBookTitle;
+          streamMetrics.startPositionMs = playbackStartPositionMs;
+        }
         await this.startProvisionalStreamedPlayback({
           libraryItemId: resolvedLibraryItemId,
           bookTitle: resolvedBookTitle,
@@ -1335,6 +1456,7 @@ class PlayerService {
           positionIntent: resumePositionIntent,
           ownerId,
           actionEpoch,
+          streamMetrics: streamMetrics ?? undefined,
         });
         return;
       }
@@ -1420,6 +1542,12 @@ class PlayerService {
         throw error;
       }
       const failure = this.markPlaybackFailure(this.classifyPlaybackFailure(error));
+      if (streamMetrics) {
+        this.logStreamStartMetrics("failed", streamMetrics, {
+          stage: streamFailureStage,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
       if (this.playbackAttempt) abortPlaybackAttempt(this.playbackAttempt.controller, failure instanceof Error ? failure : new StreamedPlaybackStartFailureError());
       await this.resetAfterStreamedPlaybackStartFailure({
         libraryItemId, bookTitle: state.libraryItemId === libraryItemId ? state.bookTitle : null,
@@ -1458,6 +1586,7 @@ class PlayerService {
     ownerId?: string | null;
     actionEpoch?: number;
     positionIntent?: "resume" | "relocate";
+    streamMetrics?: StreamStartMetrics;
   }) {
     const targetTrack =
       findTrackForPosition(payload.queue, payload.resumePositionMs) ?? payload.queue[0];
@@ -1470,6 +1599,27 @@ class PlayerService {
     let trackPositionMs = Math.max(0, payload.resumePositionMs - targetTrack.startOffsetMs);
     let appliedLoad: AudioEngineLoadResult | void = undefined;
     const actionEpoch = payload.actionEpoch ?? this.playbackActionEpoch;
+    const metrics: StreamStartMetrics = payload.streamMetrics ?? {
+      startedAtMs: Date.now(),
+      libraryItemId: payload.libraryItemId,
+      episodeId: payload.episodeId ?? null,
+      title: payload.bookTitle,
+      playInfoMs: null,
+      playInfoRetries: 0,
+      playMethod: null,
+      mimeType: targetTrack.source.mimeType ?? null,
+      startPositionMs: payload.resumePositionMs,
+      nativeReadyMs: null,
+      seekMs: null,
+      loadMs: null,
+      playingMs: null,
+      nativeAutoStarted: false,
+      logged: false,
+    };
+    metrics.mimeType = targetTrack.source.mimeType ?? metrics.mimeType;
+    metrics.startPositionMs = payload.resumePositionMs;
+    metrics.title = payload.bookTitle ?? metrics.title;
+    let currentStage: StreamStartFailureStage = "native_prepare";
     const assertCurrent = () => {
       if (actionEpoch !== this.playbackActionEpoch || attemptId !== this.playbackStartAttemptId) {
         throw new StreamedPlaybackStartFailureError("Streamed playback start attempt was superseded");
@@ -1477,26 +1627,43 @@ class PlayerService {
     };
 
     try {
-      await withPlaybackStartTimeout(
-        (async () => {
-          assertCurrent();
-          appliedLoad = await this.awaitPlaybackStep(this.engine.load(targetTrack, {
-            signal: this.playbackAttempt?.controller.signal,
-            initialPositionMs: trackPositionMs,
-            rate: payload.rate,
-            pitchCorrectionQuality: settingsStore.getState().pitchCorrectionQuality,
-            listeningContext: this.listeningContext(targetTrack, {
-              ownerId: payload.ownerId, episodeId: payload.episodeId ?? null,
-              durationMs: payload.durationMs,
-            }),
-            positionCommandId: payload.autoRewindDecision?.commandId,
-            positionIntent: payload.autoRewindDecision?.status === "applied" ? "relocate" : payload.positionIntent ?? "resume",
-          }), actionEpoch);
-          assertCurrent();
-          trackPositionMs = resolveConfirmedLoadPosition(appliedLoad, trackPositionMs);
-          await this.awaitPlaybackStep(this.engine.setRate(payload.rate, settingsStore.getState().pitchCorrectionQuality), actionEpoch);
-        })(),
+      assertCurrent();
+      const atListeningEnd =
+        payload.durationMs > 0 && payload.resumePositionMs >= payload.durationMs - secondsToMs(3);
+      // Let native start playback directly after initial seek + ledger commit
+      // unless the user already paused or we're resuming at the end of the book.
+      const shouldAutoStart = this.wantedPlayback && !atListeningEnd;
+      const loadStartedAt = Date.now();
+      appliedLoad = await this.awaitPlaybackStep(
+        this.engine.load(targetTrack, {
+          signal: this.playbackAttempt?.controller.signal,
+          initialPositionMs: trackPositionMs,
+          rate: payload.rate,
+          pitchCorrectionQuality: settingsStore.getState().pitchCorrectionQuality,
+          autoPlay: shouldAutoStart,
+          playbackTargetId: this.playbackTargetId(payload.libraryItemId, payload.episodeId ?? null),
+          readyTimeoutMs: NATIVE_PREPARE_MAX_TIMEOUT_MS,
+          listeningContext: this.listeningContext(targetTrack, {
+            ownerId: payload.ownerId, episodeId: payload.episodeId ?? null,
+            durationMs: payload.durationMs,
+          }),
+          positionCommandId: payload.autoRewindDecision?.commandId,
+          positionIntent: payload.autoRewindDecision?.status === "applied" ? "relocate" : payload.positionIntent ?? "resume",
+        }),
+        actionEpoch,
+        NATIVE_PREPARE_MAX_TIMEOUT_MS,
       );
+      assertCurrent();
+      metrics.loadMs = Math.max(0, Date.now() - loadStartedAt);
+      if (appliedLoad?.timings?.nativeReadyMs !== undefined) {
+        metrics.nativeReadyMs = appliedLoad.timings.nativeReadyMs;
+      }
+      if (appliedLoad?.timings?.seekMs !== undefined) {
+        metrics.seekMs = appliedLoad.timings.seekMs;
+      }
+      const nativeAutoStarted = appliedLoad?.nativeState === "PLAYING";
+      metrics.nativeAutoStarted = nativeAutoStarted;
+      trackPositionMs = resolveConfirmedLoadPosition(appliedLoad, trackPositionMs);
 
       if (attemptId !== this.playbackStartAttemptId) {
         throw new StreamedPlaybackStartFailureError(
@@ -1533,13 +1700,21 @@ class PlayerService {
         isFinished: payload.durationMs > 0 && bookPositionMs >= payload.durationMs - secondsToMs(3),
       });
 
-      // A opposite tap can replace a transport wait while preparation remains
+      // An opposite tap can replace a transport wait while preparation remains
       // owned. Apply only the latest desire, never replay historical requests.
+      currentStage = "playing_confirm";
+      let skipNativeStart = nativeAutoStarted;
       while (this.wantedPlayback && playbackStore.getState().playbackState !== "playing") {
-        await this.performPlay({ applyAutoRewind: false, touchProgressCache: false });
+        await this.performPlay({
+          applyAutoRewind: false,
+          touchProgressCache: false,
+          skipNativeStart,
+        });
+        skipNativeStart = false;
         assertCurrent();
       }
       assertCurrent();
+      metrics.playingMs = Math.max(0, Date.now() - metrics.startedAtMs);
       playbackStore.getState().actions.setIsPreparingPlayback(false);
       this.releaseAudibleIntent(this.wantedPlayback ? "playing" : "paused");
       this.finishPlaybackAttempt();
@@ -1556,6 +1731,7 @@ class PlayerService {
       if (!payload.episodeId) {
         this.runPlaybackFollowUp("touch-stream-start-cache", () => this.touchUserServerStateCacheForPlayStart());
       }
+      this.logStreamStartMetrics(this.wantedPlayback ? "started" : "paused", metrics);
       this.logPlaybackResult("started");
     } catch (error) {
       if (actionEpoch !== this.playbackActionEpoch || attemptId !== this.playbackStartAttemptId) {
@@ -1563,6 +1739,10 @@ class PlayerService {
         throw error;
       }
       if (error instanceof PlaybackStorageFailureError) throw error;
+      this.logStreamStartMetrics("failed", metrics, {
+        stage: currentStage,
+        reason: error instanceof Error ? error.message : String(error),
+      });
       if (this.playbackAttempt) abortPlaybackAttempt(this.playbackAttempt.controller, error instanceof Error ? error : new StreamedPlaybackStartFailureError());
       this.playbackStartAttemptId += 1;
       await this.resetAfterStreamedPlaybackStartFailure({
@@ -2878,11 +3058,15 @@ class PlayerService {
     updatePlaybackStore?: boolean;
     disableLocalStreamFallback?: boolean;
     applyAutoRewind?: boolean;
+    skipNativeStart?: boolean;
   }) {
     const actionEpoch = this.playbackActionEpoch;
     const requestRevision = this.playbackRequestRevision;
     const signal = this.transportAbort.signal;
-    const attempt = playbackStore.getState().isPreparingPlayback && this.playbackAttempt ? this.playbackAttempt : this.beginPlaybackAttempt();
+    const attempt =
+      playbackStore.getState().isPreparingPlayback && this.playbackAttempt
+        ? this.playbackAttempt
+        : this.beginPlaybackAttempt(undefined, STREAMED_PLAYBACK_START_TIMEOUT_MS);
     const assertCurrent = () => {
       if (actionEpoch !== this.playbackActionEpoch || requestRevision !== this.playbackRequestRevision || !this.wantedPlayback) throw new PlaybackCancelledError();
     };
@@ -2913,14 +3097,27 @@ class PlayerService {
     }
     const shouldVerifyDownloadedPlayback =
       options?.updatePlaybackStore !== false && Boolean(currentTrack?.source.isLocal);
+    const isStreamedTrack = Boolean(currentTrack && !currentTrack.source.isLocal);
+    const movementIdleTimeoutMs = isStreamedTrack ? PLAYBACK_MOVEMENT_IDLE_TIMEOUT_MS : 15_000;
+    const movementMaxTimeoutMs = isStreamedTrack ? PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS : 15_000;
 
       assertCurrent();
-      await this.awaitTransportStep(this.engine.play(), actionEpoch, signal);
-      assertCurrent();
+      if (!options?.skipNativeStart) {
+        await this.awaitTransportStep(this.engine.play(), actionEpoch, signal, movementMaxTimeoutMs);
+        assertCurrent();
+      }
       this.playbackTrace("performPlay:waiting-for-playing");
 
       try {
-        await this.awaitTransportStep(this.engine.waitForPlaying({ timeoutMs: 15000 }), actionEpoch, signal);
+        await this.awaitTransportStep(
+          this.engine.waitForPlaying({
+            timeoutMs: movementIdleTimeoutMs,
+            maxTimeoutMs: movementMaxTimeoutMs,
+          }),
+          actionEpoch,
+          signal,
+          movementMaxTimeoutMs,
+        );
       } catch (waitError) {
         assertCurrent();
         this.playbackTrace(
@@ -2928,8 +3125,8 @@ class PlayerService {
         );
         // Some devices can settle in PAUSED/STOPPED briefly after load.
         // Retry play once, then wait again before surfacing an error.
-        await this.awaitTransportStep(this.engine.play(), actionEpoch, signal);
-        await this.awaitTransportStep(this.engine.waitForPlaying({ timeoutMs: 15000 }), actionEpoch, signal);
+        await this.awaitTransportStep(this.engine.play(), actionEpoch, signal, 15_000);
+        await this.awaitTransportStep(this.engine.waitForPlaying({ timeoutMs: 15_000 }), actionEpoch, signal, 15_000);
       }
       assertCurrent();
       this.playbackTrace("performPlay:playing-confirmed");
@@ -3197,6 +3394,8 @@ class PlayerService {
     let tornDownExistingPlayback = false;
     let createdStreamSessionId: string | null = null;
     let confirmedResumePositionMs = playbackStore.getState().libraryItemId === libraryItemId ? playbackStore.getState().positionMs : 0;
+    let streamMetrics: StreamStartMetrics | null = null;
+    let streamFailureStage: StreamStartFailureStage = "other";
     const progressAbort = new AbortController();
     const abortProgressFetch = () => progressAbort.abort();
     if (attempt.controller.signal.aborted) abortProgressFetch();
@@ -3239,15 +3438,48 @@ class PlayerService {
           : null;
       let streamedSession: Awaited<ReturnType<typeof playbackApi.getEpisodePlayInfo>> | null = null;
       if (playbackSource === "stream") {
-        streamedSession = await this.awaitPlaybackStep(withPlaybackStartTimeout(
-          playbackApi.getEpisodePlayInfo(libraryItemId, episodeId, { signal: attempt.controller.signal }).then((session) => {
-            createdStreamSessionId = session.id;
-            if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
-              this.closeProvisionalSession(createdStreamSessionId); createdStreamSessionId = null;
-            }
-            return session;
-          }),
-        ), actionEpoch);
+        const playInfoStartedAt = Date.now();
+        streamMetrics = {
+          startedAtMs: playInfoStartedAt,
+          libraryItemId,
+          episodeId,
+          title: options?.episodeTitle?.trim() || null,
+          playInfoMs: null,
+          playInfoRetries: 0,
+          playMethod: null,
+          mimeType: null,
+          startPositionMs: 0,
+          nativeReadyMs: null,
+          seekMs: null,
+          loadMs: null,
+          playingMs: null,
+          nativeAutoStarted: false,
+          logged: false,
+        };
+        streamFailureStage = "play_info";
+        streamedSession = await this.awaitPlaybackStep(
+          playbackApi
+            .getEpisodePlayInfo(libraryItemId, episodeId, {
+              signal: attempt.controller.signal,
+              onRetry: () => {
+                if (streamMetrics) streamMetrics.playInfoRetries += 1;
+              },
+            })
+            .then((session) => {
+              createdStreamSessionId = session.id;
+              if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
+                this.closeProvisionalSession(createdStreamSessionId);
+                createdStreamSessionId = null;
+              }
+              return session;
+            }),
+          actionEpoch,
+          PLAY_INFO_STAGE_TIMEOUT_MS,
+        );
+        streamMetrics.playInfoMs = Math.max(0, Date.now() - playInfoStartedAt);
+        streamMetrics.playMethod =
+          typeof streamedSession?.playMethod === "number" ? streamedSession.playMethod : null;
+        streamFailureStage = "other";
       }
       if (actionEpoch !== this.playbackActionEpoch || ownerId !== resolveListeningOwnerKey(libraryItemId)) return;
 
@@ -3385,6 +3617,10 @@ class PlayerService {
 
       if (playbackSource === "stream" && options?.autoPlay) {
         createdStreamSessionId = null;
+        if (streamMetrics) {
+          streamMetrics.title = episodeTitle;
+          streamMetrics.startPositionMs = resumePositionMs;
+        }
         await this.startProvisionalStreamedPlayback({
           libraryItemId,
           bookTitle: episodeTitle,
@@ -3399,6 +3635,7 @@ class PlayerService {
           rate: storedBookRate,
           ownerId,
           actionEpoch,
+          streamMetrics: streamMetrics ?? undefined,
         });
         return;
       }
@@ -3466,6 +3703,12 @@ class PlayerService {
         throw error;
       }
       const failure = this.markPlaybackFailure(this.classifyPlaybackFailure(error));
+      if (streamMetrics) {
+        this.logStreamStartMetrics("failed", streamMetrics, {
+          stage: streamFailureStage,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
       if (this.playbackAttempt) abortPlaybackAttempt(this.playbackAttempt.controller, failure instanceof Error ? failure : new StreamedPlaybackStartFailureError());
       await this.resetAfterStreamedPlaybackStartFailure({
         libraryItemId, episodeId, secondaryTitle: options?.podcastTitle ?? state.secondaryTitle,
@@ -4783,7 +5026,10 @@ class PlayerService {
     this.lastTrackedPositionMs = bookPositionMs;
 
     if (options?.autoPlay && this.wantedPlayback) {
-      await this.performPlay({ applyAutoRewind: false });
+      await this.performPlay({
+        applyAutoRewind: false,
+        skipNativeStart: applied?.nativeState === "PLAYING",
+      });
     }
   }
 

@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import type { PlaybackControlIntent } from "./playback-store";
+import { PLAYBACK_CONTROL_INTENT_STALE_MS } from "./playback-control-intent";
 import { usePlaybackControlIntentBlocking } from "./use-playback-control-intent-blocking";
 
 let mockAppStateChange: ((state: string) => void) | undefined;
@@ -36,7 +37,7 @@ describe("playback intent deadline rendering", () => {
   it("rerenders once the same stored intent becomes stale", () => {
     act(() => { renderer = create(React.createElement(Probe, { intent })); });
     expect(latest).toBe(true);
-    act(() => { jest.advanceTimersByTime(22001); });
+    act(() => { jest.advanceTimersByTime(PLAYBACK_CONTROL_INTENT_STALE_MS + 1); });
     expect(latest).toBe(false);
   });
   it("unblocks a completed intent immediately and cleans up the listener", () => {
@@ -48,7 +49,7 @@ describe("playback intent deadline rendering", () => {
   });
   it("rechecks on foreground entry when timers did not execute while suspended", () => {
     act(() => { renderer = create(React.createElement(Probe, { intent })); });
-    jest.setSystemTime(30000);
+    jest.setSystemTime(1000 + PLAYBACK_CONTROL_INTENT_STALE_MS + 5_000);
     expect(latest).toBe(true);
     act(() => { mockAppStateChange?.("active"); });
     expect(latest).toBe(false);
