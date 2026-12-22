@@ -120,26 +120,33 @@ class AudioPro: RCTEventEmitter {
     private var lastLoadOptions: NSDictionary?
     private var transportReason = "idle"
     private var timeControlObservation: NSKeyValueObservation?
+    private var loadedTimeRangesObservation: NSKeyValueObservation?
+    private var likelyToKeepUpObservation: NSKeyValueObservation?
     private var itemNotificationTokens: [NSObjectProtocol] = []
     private var noMovementSince = ProcessInfo.processInfo.systemUptime
     private var lastObservedPosition: Double = 0
     private var lastBufferProgressAt = ProcessInfo.processInfo.systemUptime
-    private var lastBufferedEndSeconds: Double = 0
+    private var lastTotalBufferedSeconds: Double = 0
     private var deferredArtworkTask: (() -> Void)?
 
     // Fast-start buffering & progress-aware prepare timeouts (Phase 2).
     private let remotePreferredForwardBufferSeconds: TimeInterval = 30.0
-    private let prepareIdleTimeoutSeconds: TimeInterval = 20.0
+    private let prepareIdleTimeoutSeconds: TimeInterval = 25.0
     private let prepareMaxTimeoutSeconds: TimeInterval = 60.0
+    private var isCurrentTrackRemote = false
+    private var awaitingBufferRecovery = false
+    private var hasObservedMovementForLoad = false
+    private var lastBufferRecoveryAttemptAt: TimeInterval = 0
     private var loadStartedAt: TimeInterval = 0
     private var lastPrepareProgressAt: TimeInterval = 0
-    private var lastPrepareBufferedEnd: Double = 0
+    private var lastPrepareBufferedSeconds: Double = 0
     private var lastPrepareBytesTransferred: Int64 = 0
     private var lastPrepareMediaRequests: Int = 0
     private var nativeReadyMs: Int? = nil
     private var seekStartedAt: TimeInterval? = nil
     private var seekMs: Int? = nil
     private var playingMs: Int? = nil
+    private var firstMovementMs: Int? = nil
     private var loggedStreamStartOutcome = false
 
 
@@ -255,6 +262,8 @@ class AudioPro: RCTEventEmitter {
         listeningTimer?.invalidate()
         timer?.invalidate()
         timeControlObservation = nil
+        loadedTimeRangesObservation = nil
+        likelyToKeepUpObservation = nil
         itemNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
         removeCarPlayObservers()
         removeAudioSessionInterruptionObserver()
@@ -519,6 +528,7 @@ class AudioPro: RCTEventEmitter {
                     self.wasPlayingBeforeInterruption = self.requestedPlayback.playing
                 }
                 self.transportReason = "interruption"
+                self.awaitingBufferRecovery = false
                 self.player?.pause()
                 self.captureListeningPosition(reason: "interruption")
                 self.stopTimer()
@@ -634,12 +644,13 @@ class AudioPro: RCTEventEmitter {
         let info = getPlaybackInfo()
         let item = player?.currentItem
         let transfer = accessLogTransferStats(for: item)
+        let isRecoveringBuffer = awaitingBufferRecovery && shouldBePlaying && requestedPlayback.mayStart && !interruptionActive
         var fields = metadata()
-        fields["state"] = isInErrorState || persistenceFailed ? STATE_ERROR : initialSeekPending ? STATE_LOADING : transportReason == "stalled" ? STATE_LOADING : interruptionActive ? STATE_PAUSED : player?.timeControlStatus == .playing ? STATE_PLAYING : player?.timeControlStatus == .waitingToPlayAtSpecifiedRate ? STATE_LOADING : currentTrack == nil ? STATE_IDLE : STATE_PAUSED
+        fields["state"] = isInErrorState || persistenceFailed ? STATE_ERROR : initialSeekPending ? STATE_LOADING : transportReason == "stalled" ? STATE_LOADING : interruptionActive ? STATE_PAUSED : player?.timeControlStatus == .playing ? STATE_PLAYING : (player?.timeControlStatus == .waitingToPlayAtSpecifiedRate || isRecoveringBuffer) ? STATE_LOADING : currentTrack == nil ? STATE_IDLE : STATE_PAUSED
         fields["position"] = info.position; fields["duration"] = info.duration
         fields["trackId"] = currentTrack?["id"] ?? NSNull()
         fields["monotonicTimeMs"] = ProcessInfo.processInfo.systemUptime * 1000
-        fields["bufferedEndMs"] = Int(round(bufferedEndSeconds(for: item) * 1000))
+        fields["bufferedEndMs"] = Int(round(totalBufferedDurationSeconds(for: item) * 1000))
         fields["bytesTransferred"] = transfer.bytes
         fields["mediaRequests"] = transfer.requests
         return fields
@@ -703,18 +714,33 @@ class AudioPro: RCTEventEmitter {
             }
         }
     }
-    private func bufferedEndSeconds(for item: AVPlayerItem?) -> Double {
+    private func totalBufferedDurationSeconds(for item: AVPlayerItem?) -> Double {
         guard let item else { return 0 }
-        var maxEnd: Double = 0
+        var total: Double = 0
+        for value in item.loadedTimeRanges {
+            let range = value.timeRangeValue
+            let duration = range.duration.seconds
+            if duration.isFinite && duration > 0 {
+                total += duration
+            }
+        }
+        return total
+    }
+    private func bufferedAheadSeconds(for item: AVPlayerItem?, at position: Double) -> Double {
+        guard let item, position.isFinite else { return 0 }
+        var maxAhead: Double = 0
         for value in item.loadedTimeRanges {
             let range = value.timeRangeValue
             let start = range.start.seconds
             let duration = range.duration.seconds
-            if start.isFinite && duration.isFinite {
-                maxEnd = max(maxEnd, start + duration)
+            guard start.isFinite, duration.isFinite, duration > 0 else { continue }
+            let end = start + duration
+            // Allow 0.5s tolerance for keyframe/packet boundary alignment around the playhead.
+            if start <= position + 0.5 && end > position {
+                maxAhead = max(maxAhead, end - position)
             }
         }
-        return maxEnd
+        return maxAhead
     }
     private func accessLogTransferStats(for item: AVPlayerItem?) -> (bytes: Int64, requests: Int) {
         guard let events = item?.accessLog()?.events, !events.isEmpty else { return (0, 0) }
@@ -730,17 +756,38 @@ class AudioPro: RCTEventEmitter {
         }
         return (totalBytes, totalRequests)
     }
+    private func describeItemStatus(_ item: AVPlayerItem?) -> String {
+        guard let item else { return "nil" }
+        switch item.status {
+        case .unknown: return "unknown"
+        case .readyToPlay: return "readyToPlay"
+        case .failed: return "failed"
+        @unknown default: return "other"
+        }
+    }
+    private func describeTimeControlStatus(_ player: AVPlayer?) -> String {
+        guard let player else { return "nil" }
+        switch player.timeControlStatus {
+        case .paused: return "paused"
+        case .waitingToPlayAtSpecifiedRate: return "waiting"
+        case .playing: return "playing"
+        @unknown default: return "other"
+        }
+    }
     private func logStreamStartSummary(outcome: String, stage: String? = nil, reason: String? = nil) {
         guard !loggedStreamStartOutcome, loadStartedAt > 0 else { return }
         loggedStreamStartOutcome = true
         let elapsedMs = Int(round((ProcessInfo.processInfo.systemUptime - loadStartedAt) * 1000))
         let item = player?.currentItem
-        let bufferedEndMs = Int(round(bufferedEndSeconds(for: item) * 1000))
+        let currentPos = player?.currentTime().seconds ?? 0
+        let totalBufferedMs = Int(round(totalBufferedDurationSeconds(for: item) * 1000))
+        let bufferedAheadMs = Int(round(bufferedAheadSeconds(for: item, at: currentPos) * 1000))
         let transfer = accessLogTransferStats(for: item)
         let trackId = (currentTrack?["id"] as? String) ?? "unknown"
         let readyStr = nativeReadyMs.map(String.init) ?? "nil"
         let seekStr = seekMs.map(String.init) ?? "nil"
         let playingStr = playingMs.map(String.init) ?? "nil"
+        let moveStr = firstMovementMs.map(String.init) ?? "nil"
         var parts = [
             "outcome=\(outcome)",
             "track=\(trackId)",
@@ -748,34 +795,51 @@ class AudioPro: RCTEventEmitter {
             "nativeReadyMs=\(readyStr)",
             "seekMs=\(seekStr)",
             "playingMs=\(playingStr)",
-            "bufferedEndMs=\(bufferedEndMs)",
+            "firstMovementMs=\(moveStr)",
+            "itemStatus=\(describeItemStatus(item))",
+            "tc=\(describeTimeControlStatus(player))",
+            "bufferedAheadMs=\(bufferedAheadMs)",
+            "totalBufferedMs=\(totalBufferedMs)",
             "bytes=\(transfer.bytes)",
             "requests=\(transfer.requests)"
         ]
         if let stage { parts.append("stage=\(stage)") }
         if let reason { parts.append("reason=\(reason)") }
+        if let errEvent = item?.errorLog()?.events.last {
+            parts.append("errCode=\(errEvent.errorStatusCode)")
+            if let comment = errEvent.errorComment { parts.append("errComment=\(comment)") }
+        }
         os_log("[AudioPro][stream-start] %{public}@", log: streamStartOSLog, type: .default, parts.joined(separator: " "))
     }
     private func checkInitialPrepareTimeout(now: TimeInterval) {
         guard initialSeekPending, !isInErrorState, !persistenceFailed, loadStartedAt > 0 else { return }
         let item = player?.currentItem
-        let bufferedEnd = bufferedEndSeconds(for: item)
+        let totalBuffered = totalBufferedDurationSeconds(for: item)
         let transfer = accessLogTransferStats(for: item)
-        if bufferedEnd > lastPrepareBufferedEnd + 0.05 ||
+        if totalBuffered > lastPrepareBufferedSeconds + 0.05 ||
             transfer.bytes > lastPrepareBytesTransferred ||
             transfer.requests > lastPrepareMediaRequests {
-            lastPrepareBufferedEnd = max(lastPrepareBufferedEnd, bufferedEnd)
+            lastPrepareBufferedSeconds = max(lastPrepareBufferedSeconds, totalBuffered)
             lastPrepareBytesTransferred = max(lastPrepareBytesTransferred, transfer.bytes)
             lastPrepareMediaRequests = max(lastPrepareMediaRequests, transfer.requests)
             lastPrepareProgressAt = now
         }
         let totalElapsed = now - loadStartedAt
         let idleElapsed = now - lastPrepareProgressAt
-        if totalElapsed >= prepareMaxTimeoutSeconds || idleElapsed >= prepareIdleTimeoutSeconds {
-            let reason = totalElapsed >= prepareMaxTimeoutSeconds ? "prepare-max-timeout" : "prepare-idle-timeout"
+        // For progressive HTTP files (M4B/MP3 direct-play), AVFoundation leaves both
+        // loadedTimeRanges and accessLog() empty until item.status transitions from
+        // .unknown to .readyToPlay (while downloading headers / tail moov atom).
+        // Do not apply the shorter idle kill-switch during .unknown; let AVFoundation
+        // either fail natively or finish within prepareMaxTimeoutSeconds (60s).
+        let itemIsReady = item?.status == .readyToPlay
+        let idleExceeded = itemIsReady && idleElapsed >= prepareIdleTimeoutSeconds
+        let maxExceeded = totalElapsed >= prepareMaxTimeoutSeconds
+        if maxExceeded || idleExceeded {
+            let reason = maxExceeded ? "prepare-max-timeout" : "prepare-idle-timeout"
             let stage = nativeReadyMs == nil ? "readyToPlay" : "initialSeek"
             logStreamStartSummary(outcome: "failed", stage: stage, reason: reason)
             shouldBePlaying = false
+            awaitingBufferRecovery = false
             player?.pause()
             transportReason = "initial-seek-timeout"
             sendStateEvent(state: STATE_ERROR, track: currentTrack)
@@ -784,12 +848,42 @@ class AudioPro: RCTEventEmitter {
             initialSeekPending = false
         }
     }
+    private func handleBufferProgressUpdate(for item: AVPlayerItem) {
+        guard player?.currentItem === item, !isInErrorState, !persistenceFailed else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let totalBuffered = totalBufferedDurationSeconds(for: item)
+        if totalBuffered > lastTotalBufferedSeconds + 0.05 {
+            lastTotalBufferedSeconds = totalBuffered
+            lastBufferProgressAt = now
+        }
+        if initialSeekPending && totalBuffered > lastPrepareBufferedSeconds + 0.05 {
+            lastPrepareBufferedSeconds = totalBuffered
+            lastPrepareProgressAt = now
+        }
+        guard awaitingBufferRecovery,
+              shouldBePlaying,
+              requestedPlayback.mayStart,
+              !interruptionActive,
+              !isPreparingLoad,
+              !initialSeekPending,
+              pendingSeekCommand == nil,
+              let player else { return }
+        let position = player.currentTime().seconds
+        let ahead = bufferedAheadSeconds(for: item, at: position)
+        let hasPlayableData = ahead >= 0.5 || item.isPlaybackLikelyToKeepUp
+        if hasPlayableData && player.timeControlStatus != .playing && now - lastBufferRecoveryAttemptAt >= 0.5 {
+            lastBufferRecoveryAttemptAt = now
+            player.playImmediately(atRate: currentPlaybackSpeed)
+            noMovementSince = now
+            lastBufferProgressAt = now
+        }
+    }
     private func startListeningCapture() {
         listeningTimer?.invalidate()
         let now = ProcessInfo.processInfo.systemUptime
         noMovementSince = now
         lastBufferProgressAt = now
-        lastBufferedEndSeconds = bufferedEndSeconds(for: player?.currentItem)
+        lastTotalBufferedSeconds = totalBufferedDurationSeconds(for: player?.currentItem)
         lastObservedPosition = player?.currentTime().seconds ?? 0
         listeningTimer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             guard let self else { return }
@@ -803,33 +897,62 @@ class AudioPro: RCTEventEmitter {
                 self.lastObservedPosition = position
                 self.noMovementSince = now
                 self.lastBufferProgressAt = now
-                if self.transportReason == "stalled" {
+                self.awaitingBufferRecovery = false
+                if !self.hasObservedMovementForLoad {
+                    self.hasObservedMovementForLoad = true
+                    if self.loadStartedAt > 0 {
+                        self.firstMovementMs = Int(round((now - self.loadStartedAt) * 1000))
+                        self.logStreamStartSummary(outcome: "playing")
+                    }
+                    if let artworkTask = self.deferredArtworkTask {
+                        self.deferredArtworkTask = nil
+                        artworkTask()
+                    }
+                }
+                if self.transportReason == "stalled" || self.transportReason == "buffering" {
                     self.publishTransport()
                 }
             } else if self.shouldBePlaying && self.requestedPlayback.mayStart && !self.isPreparingLoad && !self.interruptionActive {
                 let item = self.player?.currentItem
-                let bufferedEnd = self.bufferedEndSeconds(for: item)
-                if bufferedEnd > self.lastBufferedEndSeconds + 0.05 {
-                    self.lastBufferedEndSeconds = bufferedEnd
+                let totalBuffered = self.totalBufferedDurationSeconds(for: item)
+                if totalBuffered > self.lastTotalBufferedSeconds + 0.05 {
+                    self.lastTotalBufferedSeconds = totalBuffered
                     self.lastBufferProgressAt = now
                 }
-                // With automaticallyWaitsToMinimizeStalling = false, an underrun can pause
-                // AVPlayer until nudged once data refills. Resume smoothly instead of stalling.
-                if self.transportReason == "buffering",
-                   let player = self.player,
-                   player.timeControlStatus == .paused,
+                // With automaticallyWaitsToMinimizeStalling = false, an empty buffer at
+                // startup or mid-playback drops AVPlayer to rate 0 / .paused and does not
+                // auto-resume without an explicit playImmediately() once data arrives.
+                if let player = self.player,
+                   let item,
                    !self.persistenceFailed,
-                   (bufferedEnd > position + 2.0 || item?.isPlaybackLikelyToKeepUp == true) {
-                    player.playImmediately(atRate: self.currentPlaybackSpeed)
-                    self.noMovementSince = now
-                    self.lastBufferProgressAt = now
+                   player.timeControlStatus != .playing {
+                    let ahead = self.bufferedAheadSeconds(for: item, at: position)
+                    if (self.awaitingBufferRecovery || self.transportReason == "buffering") &&
+                        (ahead >= 0.5 || item.isPlaybackLikelyToKeepUp) &&
+                        now - self.lastBufferRecoveryAttemptAt >= 0.5 {
+                        self.lastBufferRecoveryAttemptAt = now
+                        player.playImmediately(atRate: self.currentPlaybackSpeed)
+                        self.noMovementSince = now
+                        self.lastBufferProgressAt = now
+                    }
                 }
-                let isActivelyBuffering = self.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate || self.transportReason == "buffering"
-                let stallThreshold: TimeInterval = isActivelyBuffering ? 15 : 5
-                let idleReference = isActivelyBuffering ? self.lastBufferProgressAt : self.noMovementSince
-                if now - self.noMovementSince >= 5 && now - idleReference >= stallThreshold {
-                    self.transportReason = "stalled"
-                    self.sendStateEvent(state: self.STATE_LOADING, track: self.currentTrack)
+                // Before the first audible movement of a new load, waitForNativeMovement
+                // supervises the initial start budget (20s idle / 30s max). Avoid firing
+                // the 5s mid-playback "stalled" recovery loop during initial buffering.
+                if self.hasObservedMovementForLoad {
+                    let bufferGrowing = now - self.lastBufferProgressAt < 5
+                    let isActivelyBuffering =
+                        self.awaitingBufferRecovery ||
+                        self.player?.timeControlStatus == .waitingToPlayAtSpecifiedRate ||
+                        self.transportReason == "buffering" ||
+                        item?.isPlaybackBufferEmpty == true ||
+                        bufferGrowing
+                    let stallThreshold: TimeInterval = isActivelyBuffering ? 15 : 5
+                    let idleReference = isActivelyBuffering ? self.lastBufferProgressAt : self.noMovementSince
+                    if now - self.noMovementSince >= 5 && now - idleReference >= stallThreshold {
+                        self.transportReason = "stalled"
+                        self.sendStateEvent(state: self.STATE_LOADING, track: self.currentTrack)
+                    }
                 }
             }
             if self.player?.timeControlStatus == .playing { self.captureListeningPosition(reason: "periodic") }
@@ -1021,7 +1144,11 @@ class AudioPro: RCTEventEmitter {
 	/// - Does not destroy the media session
 	private func prepareForNewPlayback() {
         deferredArtworkTask = nil
+        awaitingBufferRecovery = false
+        hasObservedMovementForLoad = false
         timeControlObservation = nil
+        loadedTimeRangesObservation = nil
+        likelyToKeepUpObservation = nil
         itemNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
         itemNotificationTokens.removeAll()
         // Pause the player if it's playing
@@ -1122,13 +1249,17 @@ class AudioPro: RCTEventEmitter {
         let loadStartNow = ProcessInfo.processInfo.systemUptime
         loadStartedAt = loadStartNow
         lastPrepareProgressAt = loadStartNow
-        lastPrepareBufferedEnd = 0
+        lastPrepareBufferedSeconds = 0
         lastPrepareBytesTransferred = 0
         lastPrepareMediaRequests = 0
+        awaitingBufferRecovery = false
+        hasObservedMovementForLoad = false
+        lastBufferRecoveryAttemptAt = 0
         nativeReadyMs = nil
         seekStartedAt = nil
         seekMs = nil
         playingMs = nil
+        firstMovementMs = nil
         loggedStreamStartOutcome = false
 		// Reset error state when playing a new track
 		isInErrorState = false
@@ -1265,7 +1396,8 @@ class AudioPro: RCTEventEmitter {
 		// On remote streams, pair fast-start (automaticallyWaitsToMinimizeStalling = false)
 		// with a 30s forward buffer target so playback starts as soon as initial frames arrive
 		// while steady-state buffering builds a healthy cushion on slow links.
-		if !url.isFileURL {
+		isCurrentTrackRemote = !url.isFileURL
+		if isCurrentTrackRemote {
 			item.preferredForwardBufferDuration = remotePreferredForwardBufferSeconds
 		}
 
@@ -1550,6 +1682,7 @@ class AudioPro: RCTEventEmitter {
         runOnMain { [weak self] in
             guard let self else { return }
             self.requestedPlayback.startAllowed = false
+            self.awaitingBufferRecovery = false
             self.player?.pause()
             self.transportReason = "user-pause"
             self.captureListeningPosition(reason: "pause")
@@ -1585,7 +1718,7 @@ class AudioPro: RCTEventEmitter {
             let now = ProcessInfo.processInfo.systemUptime
             self.noMovementSince = now
             self.lastBufferProgressAt = now
-            self.lastBufferedEndSeconds = self.bufferedEndSeconds(for: self.player?.currentItem)
+            self.lastTotalBufferedSeconds = self.totalBufferedDurationSeconds(for: self.player?.currentItem)
             guard self.activateAudioSessionForPlayback() else { return }
 
             // Restore committed evidence if the item lost its time during a system interruption.
@@ -1596,15 +1729,12 @@ class AudioPro: RCTEventEmitter {
                 self.performSeek(to: saved, intentional: false)
                 return
             }
-            self.player?.play()
-
-			// play() resets the rate to the player's default (1.0); re-apply the
-			// configured speed so native-initiated resumes (remote commands,
-			// CarPlay) don't drop back to 1x. JS-initiated resumes re-apply speed
-			// themselves, for which this is a harmless no-op.
-			if self.currentPlaybackSpeed != 1.0 {
-				self.player?.rate = self.currentPlaybackSpeed
-			}
+            if let player = self.player {
+                let currentPos = player.currentTime().seconds
+                let ahead = self.bufferedAheadSeconds(for: player.currentItem, at: currentPos)
+                self.awaitingBufferRecovery = self.isCurrentTrackRemote && ahead < 0.5 && player.currentItem?.isPlaybackLikelyToKeepUp != true
+                player.playImmediately(atRate: self.currentPlaybackSpeed)
+            }
 
             // Requested play is not proof that native transport started.
             self.publishTransport()
@@ -1628,6 +1758,7 @@ class AudioPro: RCTEventEmitter {
         publishRequestedPlayback()
 
         pendingStartTimeMs = nil
+        awaitingBufferRecovery = false
 
         player?.pause()
         captureListeningPosition(reason: "stop")
@@ -1704,7 +1835,11 @@ class AudioPro: RCTEventEmitter {
 
         listeningTimer?.invalidate(); listeningTimer = nil
         deferredArtworkTask = nil
+        awaitingBufferRecovery = false
+        hasObservedMovementForLoad = false
         timeControlObservation = nil
+        loadedTimeRangesObservation = nil
+        likelyToKeepUpObservation = nil
         itemNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
         itemNotificationTokens.removeAll()
         // Reset pending start time
@@ -1786,14 +1921,17 @@ class AudioPro: RCTEventEmitter {
                 guard self.loadSerial == serial, self.pendingSeekCommand == command else { return }
                 if let next { self.listeningLease = next }
                 item.cancelPendingSeeks()
-                player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: .zero, toleranceAfter: .zero) { completed in
+                let seekTolerance = self.isCurrentTrackRemote
+                    ? CMTime(seconds: 0.5, preferredTimescale: 1000)
+                    : .zero
+                player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: seekTolerance, toleranceAfter: seekTolerance) { completed in
                     self.runOnMain {
                         guard self.player === player, self.loadSerial == serial, self.pendingSeekCommand == command else { return }
                         guard completed, player.currentTime().seconds.isFinite, abs(player.currentTime().seconds - target) <= 2.0 else {
                             if self.initialSeekPending {
                                 self.logStreamStartSummary(outcome: "failed", stage: "initialSeek", reason: completed ? "seek-drift" : "seek-cancelled")
                             }
-                            self.player?.pause(); self.shouldBePlaying = false
+                            self.player?.pause(); self.shouldBePlaying = false; self.awaitingBufferRecovery = false
                             self.transportReason = "seek-failed"; self.sendStateEvent(state: self.STATE_ERROR, track: self.currentTrack)
                             self.emitPlaybackError("Audio seek did not complete; saved listening position retained"); return
                         }
@@ -1811,10 +1949,13 @@ class AudioPro: RCTEventEmitter {
                             self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: player.currentTime().seconds * 1000)
                             if self.requestedPlayback.mayStart && !self.interruptionActive && !self.persistenceFailed {
                                 guard self.activateAudioSessionForPlayback() else { return }
+                                let currentPos = player.currentTime().seconds
+                                let ahead = self.bufferedAheadSeconds(for: player.currentItem, at: currentPos)
+                                self.awaitingBufferRecovery = self.isCurrentTrackRemote && ahead < 0.5 && player.currentItem?.isPlaybackLikelyToKeepUp != true
                                 player.playImmediately(atRate: self.currentPlaybackSpeed)
                                 self.noMovementSince = now
                                 self.lastBufferProgressAt = now
-                                self.lastBufferedEndSeconds = self.bufferedEndSeconds(for: player.currentItem)
+                                self.lastTotalBufferedSeconds = self.totalBufferedDurationSeconds(for: player.currentItem)
                             }
                             self.publishTransport()
                         }
@@ -1850,10 +1991,13 @@ class AudioPro: RCTEventEmitter {
                 self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: player.currentTime().seconds * 1000)
                 if self.requestedPlayback.mayStart && !self.interruptionActive && !self.persistenceFailed {
                     guard self.activateAudioSessionForPlayback() else { return }
+                    let currentPos = player.currentTime().seconds
+                    let ahead = self.bufferedAheadSeconds(for: player.currentItem, at: currentPos)
+                    self.awaitingBufferRecovery = self.isCurrentTrackRemote && ahead < 0.5 && player.currentItem?.isPlaybackLikelyToKeepUp != true
                     player.playImmediately(atRate: self.currentPlaybackSpeed)
                     self.noMovementSince = now
                     self.lastBufferProgressAt = now
-                    self.lastBufferedEndSeconds = self.bufferedEndSeconds(for: player.currentItem)
+                    self.lastTotalBufferedSeconds = self.totalBufferedDurationSeconds(for: player.currentItem)
                 }
                 self.publishTransport()
             }
@@ -1868,11 +2012,27 @@ class AudioPro: RCTEventEmitter {
                 self.publishTransport()
             }
         }
+        loadedTimeRangesObservation = item.observe(\.loadedTimeRanges, options: [.new]) { [weak self, weak item] _, _ in
+            self?.runOnMain { [weak self, weak item] in
+                guard let self, let item else { return }
+                self.handleBufferProgressUpdate(for: item)
+            }
+        }
+        likelyToKeepUpObservation = item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self, weak item] _, _ in
+            self?.runOnMain { [weak self, weak item] in
+                guard let self, let item else { return }
+                self.handleBufferProgressUpdate(for: item)
+            }
+        }
         let center = NotificationCenter.default
         itemNotificationTokens.append(center.addObserver(forName: .AVPlayerItemPlaybackStalled, object: item, queue: .main) { [weak self] _ in
             guard let self, self.player?.currentItem === item else { return }
             // Treat transient AVFoundation rebuffering as "buffering", not a fatal "stalled"
-            // teardown. The listeningTimer escalates to "stalled" if no buffer growth occurs.
+            // teardown. Arm buffer recovery so loadedTimeRanges / isPlaybackLikelyToKeepUp KVO
+            // resumes playback immediately when data arrives under automaticallyWaitsToMinimizeStalling = false.
+            if self.shouldBePlaying && self.requestedPlayback.mayStart && !self.interruptionActive {
+                self.awaitingBufferRecovery = true
+            }
             self.transportReason = "buffering"; self.captureListeningPosition(reason: "buffering")
             self.sendStateEvent(state: self.STATE_LOADING, track: self.currentTrack)
         })
@@ -1883,18 +2043,42 @@ class AudioPro: RCTEventEmitter {
     }
     private func publishTransport() {
         guard !initialSeekPending, !isInErrorState, !persistenceFailed, let player else { return }
-        let state = interruptionActive ? STATE_PAUSED : player.timeControlStatus == .playing ? STATE_PLAYING : player.timeControlStatus == .waitingToPlayAtSpecifiedRate ? STATE_LOADING : STATE_PAUSED
+        // With automaticallyWaitsToMinimizeStalling = false, an empty buffer on a remote stream
+        // drops AVPlayer to timeControlStatus == .paused (rate 0) even while playback is still
+        // requested. Keep reporting LOADING ("buffering") and arm buffer recovery instead of
+        // falsely reporting PAUSED and stranding playback.
+        let droppedForEmptyBuffer =
+            !interruptionActive &&
+            shouldBePlaying &&
+            requestedPlayback.mayStart &&
+            player.timeControlStatus == .paused &&
+            isCurrentTrackRemote
+        if droppedForEmptyBuffer {
+            awaitingBufferRecovery = true
+        }
+        let state: String
+        if interruptionActive {
+            state = STATE_PAUSED
+        } else if player.timeControlStatus == .playing {
+            state = STATE_PLAYING
+        } else if player.timeControlStatus == .waitingToPlayAtSpecifiedRate || droppedForEmptyBuffer || (awaitingBufferRecovery && shouldBePlaying && requestedPlayback.mayStart) {
+            state = STATE_LOADING
+        } else {
+            state = STATE_PAUSED
+        }
         transportReason = interruptionActive ? "interruption" : state == STATE_LOADING ? "buffering" : state == STATE_PLAYING ? "transport-playing" : "transport-paused"
         if state == STATE_PLAYING && playingMs == nil && loadStartedAt > 0 {
             playingMs = Int(round((ProcessInfo.processInfo.systemUptime - loadStartedAt) * 1000))
-            logStreamStartSummary(outcome: "playing")
+            if !isCurrentTrackRemote {
+                logStreamStartSummary(outcome: "playing")
+            }
         }
         let diagnostic = snapshot()
         listeningWriter.async { [weak self] in self?.listeningLedger?.trace("transport", diagnostic) }
         sendStateEvent(state: state, track: currentTrack)
         updateNowPlayingInfo(rate: state == STATE_PLAYING ? player.rate : 0, playbackState: state == STATE_PLAYING ? .playing : .paused)
         if state == STATE_PLAYING { startProgressTimer() } else { stopTimer() }
-        if (state == STATE_PLAYING || (state == STATE_PAUSED && !requestedPlayback.playing)),
+        if ((state == STATE_PLAYING && (!isCurrentTrackRemote || hasObservedMovementForLoad)) || (state == STATE_PAUSED && !requestedPlayback.playing)),
            let artworkTask = deferredArtworkTask {
             deferredArtworkTask = nil
             artworkTask()
@@ -2020,6 +2204,7 @@ class AudioPro: RCTEventEmitter {
         isInErrorState = false
 		lastEmittedState = ""
 		shouldBePlaying = false
+        awaitingBufferRecovery = false
 
         player?.pause()
         stopTimer()
@@ -2069,7 +2254,8 @@ class AudioPro: RCTEventEmitter {
                     applyInitialSeek()
 				case .failed:
 					if let error = item.error {
-						onError("Player item failed: \(error.localizedDescription)")
+						let nsError = error as NSError
+						onError("Player item failed (\(nsError.domain) \(nsError.code)): \(error.localizedDescription)")
 					} else {
 						onError("Player item failed with unknown error")
 					}
