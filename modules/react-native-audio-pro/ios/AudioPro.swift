@@ -1399,6 +1399,15 @@ class AudioPro: RCTEventEmitter {
 		isCurrentTrackRemote = !url.isFileURL
 		if isCurrentTrackRemote {
 			item.preferredForwardBufferDuration = remotePreferredForwardBufferSeconds
+			let trackId = (track["id"] as? String) ?? "unknown"
+			os_log(
+				"[AudioPro][stream-start] stage=load-start track=%{public}@ startTimeMs=%d autoPlay=%{public}@",
+				log: streamStartOSLog,
+				type: .default,
+				trackId,
+				Int(round(pendingStartTimeMs ?? 0)),
+				autoPlay ? "true" : "false"
+			)
 		}
 
 		// Add observer to the new item
@@ -1453,6 +1462,16 @@ class AudioPro: RCTEventEmitter {
             lastPrepareProgressAt = now
             if nativeReadyMs == nil && loadStartedAt > 0 {
                 nativeReadyMs = Int(round((now - loadStartedAt) * 1000))
+            }
+            if isCurrentTrackRemote {
+                let trackId = (currentTrack?["id"] as? String) ?? "unknown"
+                os_log(
+                    "[AudioPro][stream-start] stage=readyToPlay track=%{public}@ nativeReadyMs=%d",
+                    log: streamStartOSLog,
+                    type: .default,
+                    trackId,
+                    nativeReadyMs ?? -1
+                )
             }
             applyInitialSeek()
         }
@@ -2246,6 +2265,16 @@ class AudioPro: RCTEventEmitter {
 					lastPrepareProgressAt = readyNow
 					if nativeReadyMs == nil && loadStartedAt > 0 {
 						nativeReadyMs = Int(round((readyNow - loadStartedAt) * 1000))
+					}
+					if isCurrentTrackRemote {
+						let trackId = (currentTrack?["id"] as? String) ?? "unknown"
+						os_log(
+							"[AudioPro][stream-start] stage=readyToPlay track=%{public}@ nativeReadyMs=%d",
+							log: streamStartOSLog,
+							type: .default,
+							trackId,
+							nativeReadyMs ?? -1
+						)
 					}
 					// Non-blocking now that the item is ready (see the load path for why the
 					// asset's duration is never read synchronously).

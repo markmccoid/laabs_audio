@@ -14,6 +14,7 @@ import {
 } from "../api/me-api";
 import { playlistsApi, type PlaylistSummary } from "../api/playlists-api";
 import { authStore, type AuthState } from "../auth/auth-store";
+import { waitUntilPlaybackNotPreparing } from "../player/playback-preparation-yield";
 import { deleteLocalBookTranscript } from "../data/sqlite/shadow-db-transcripts";
 import { patchAssistantCatalogDownloaded } from "../data/sqlite/assistant-catalog-writes";
 import { queryClient } from "../query/query-client";
@@ -1909,6 +1910,7 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
 
           const resolvedLibraryItemIds: string[] = [];
           for (const queuedProgress of queuedEntries) {
+            await waitUntilPlaybackNotPreparing();
             try {
               let knownCurrentTimeSeconds = Math.max(
                 0,

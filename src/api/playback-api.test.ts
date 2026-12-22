@@ -1,6 +1,28 @@
 import { PLAY_INFO_REQUEST_TIMEOUT_MS, PLAY_INFO_RETRY_DELAY_MS } from "../player/playback-start-attempt";
 import { AbsApiError, AbsAuthRequiredError, AbsOfflineError, AbsServerUnavailableError, absClient } from "./abs-client";
-import { directPlayMimeTypes, playbackApi } from "./playback-api";
+import { buildPlaybackDeviceInfo, directPlayMimeTypes, playbackApi } from "./playback-api";
+
+jest.mock("react-native-mmkv", () => {
+  const store = new Map<string, string>();
+  return {
+    createMMKV: () => ({
+      getString: (key: string) => store.get(key),
+      set: (key: string, value: string) => store.set(key, value),
+      remove: (key: string) => store.delete(key),
+    }),
+  };
+});
+
+jest.mock("expo-constants", () => ({
+  __esModule: true,
+  default: { expoConfig: { version: "2.3.4" } },
+}));
+
+jest.mock("expo-device", () => ({
+  manufacturer: "Apple",
+  modelName: "iPhone 18 Pro",
+  deviceName: "Test iPhone",
+}));
 
 jest.mock("./abs-client", () => {
   const actual = jest.requireActual("./abs-client");
@@ -100,5 +122,38 @@ describe("playbackApi play-info timeout and retry", () => {
       playbackApi.getPlayInfo("book-1", { signal: controller.signal }),
     ).rejects.toBeInstanceOf(AbsServerUnavailableError);
     expect(absClient.post).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends Audiobookshelf deviceInfo, mediaPlayer, and optional forceTranscode/forceDirectPlay flags", async () => {
+    const session = { id: "session-hls", playMethod: 3 };
+    jest.mocked(absClient.post).mockResolvedValueOnce(session as any);
+
+    const firstDeviceInfo = buildPlaybackDeviceInfo();
+    const secondDeviceInfo = buildPlaybackDeviceInfo();
+    expect(firstDeviceInfo.deviceId).toBe(secondDeviceInfo.deviceId);
+    expect(firstDeviceInfo).toMatchObject({
+      clientName: "LAABS Audio",
+      clientVersion: "2.3.4",
+      manufacturer: "Apple",
+      model: "iPhone 18 Pro",
+    });
+
+    await playbackApi.getPlayInfo("book-1", { forceTranscode: true });
+    expect(absClient.post).toHaveBeenCalledWith(
+      "/api/items/book-1/play",
+      expect.objectContaining({
+        mediaPlayer: expect.any(String),
+        forceDirectPlay: false,
+        forceTranscode: true,
+        deviceInfo: expect.objectContaining({
+          deviceId: firstDeviceInfo.deviceId,
+          clientName: "LAABS Audio",
+          clientVersion: "2.3.4",
+          manufacturer: "Apple",
+          model: "iPhone 18 Pro",
+        }),
+      }),
+      expect.objectContaining({ timeoutMs: PLAY_INFO_REQUEST_TIMEOUT_MS }),
+    );
   });
 });

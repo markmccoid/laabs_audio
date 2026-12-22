@@ -1,10 +1,59 @@
+import Constants from "expo-constants";
+import * as Device from "expo-device";
 import { Platform } from "react-native";
 import {
   PLAY_INFO_REQUEST_TIMEOUT_MS,
   PLAY_INFO_RETRY_DELAY_MS,
 } from "../player/playback-start-attempt";
+import { mmkvStorage } from "../store/mmkv-storage";
 import type { AudiobookSession } from "../types/absTypes";
 import { AbsApiError, AbsServerUnavailableError, absClient } from "./abs-client";
+
+const DEVICE_ID_STORAGE_KEY = "laabs-device-id";
+const CLIENT_NAME = "LAABS Audio";
+let cachedDeviceId: string | null = null;
+
+const getOrCreateDeviceId = (): string => {
+  if (cachedDeviceId) return cachedDeviceId;
+  try {
+    const stored = mmkvStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (typeof stored === "string" && stored.trim().length > 0) {
+      cachedDeviceId = stored.trim();
+      return cachedDeviceId;
+    }
+  } catch {
+    // Ignore storage read failures (e.g. mocked test environments) and fall back to memory.
+  }
+  const generated = `laabs-${Platform.OS}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  cachedDeviceId = generated;
+  try {
+    mmkvStorage.setItem(DEVICE_ID_STORAGE_KEY, generated);
+  } catch {
+    // Best-effort persistence.
+  }
+  return generated;
+};
+
+export const buildPlaybackDeviceInfo = () => {
+  const clientVersion =
+    (typeof Constants?.expoConfig?.version === "string" && Constants.expoConfig.version.trim()) ||
+    "1.0.0";
+  const manufacturer =
+    (typeof Device?.manufacturer === "string" && Device.manufacturer.trim()) ||
+    (Platform.OS === "ios" ? "Apple" : Platform.OS);
+  const model =
+    (typeof Device?.modelName === "string" && Device.modelName.trim()) ||
+    (typeof Device?.deviceName === "string" && Device.deviceName.trim()) ||
+    Platform.OS;
+
+  return {
+    deviceId: getOrCreateDeviceId(),
+    clientName: CLIENT_NAME,
+    clientVersion,
+    manufacturer,
+    model,
+  };
+};
 
 /**
  * MIME types (as Audiobookshelf labels audio files) the native player can direct-play.
@@ -22,10 +71,20 @@ export const directPlayMimeTypes = (os: string = Platform.OS): string[] => {
   return common;
 };
 
-type PlayInfoRequestOptions = {
+export type PlayInfoRequestOptions = {
   signal?: AbortSignal;
   onRetry?: (attempt: number, error: unknown) => void;
+  forceDirectPlay?: boolean;
+  forceTranscode?: boolean;
 };
+
+const buildPlayInfoBody = (options?: PlayInfoRequestOptions): Record<string, unknown> => ({
+  deviceInfo: buildPlaybackDeviceInfo(),
+  mediaPlayer: Platform.OS,
+  supportedMimeTypes: directPlayMimeTypes(),
+  forceDirectPlay: Boolean(options?.forceDirectPlay),
+  forceTranscode: Boolean(options?.forceTranscode),
+});
 
 const isRetryablePlayInfoError = (error: unknown, signal?: AbortSignal): boolean => {
   if (signal?.aborted) return false;
@@ -85,16 +144,7 @@ export const playbackApi = {
   getPlayInfo(itemId: string, options?: PlayInfoRequestOptions) {
     return postPlayInfoWithRetry(
       `/api/items/${itemId}/play`,
-      {
-        deviceInfo: {
-          id: "react-native-player",
-          name: "laabs audio",
-          version: "1.0.0",
-        },
-        supportedMimeTypes: directPlayMimeTypes(),
-        forceDirectPlay: false,
-        forceTranscode: false,
-      },
+      buildPlayInfoBody(options),
       options,
     );
   },
@@ -102,16 +152,7 @@ export const playbackApi = {
   getEpisodePlayInfo(itemId: string, episodeId: string, options?: PlayInfoRequestOptions) {
     return postPlayInfoWithRetry(
       `/api/items/${itemId}/play/${episodeId}`,
-      {
-        deviceInfo: {
-          id: "react-native-player",
-          name: "laabs audio",
-          version: "1.0.0",
-        },
-        supportedMimeTypes: directPlayMimeTypes(),
-        forceDirectPlay: false,
-        forceTranscode: false,
-      },
+      buildPlayInfoBody(options),
       options,
     );
   },

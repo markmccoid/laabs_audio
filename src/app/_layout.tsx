@@ -49,6 +49,7 @@ import {
 } from "../navigation/authenticated-route-state";
 import { resolveListeningOwnerKey } from "../auth/listening-owner";
 import { playerService } from "../player/player-service";
+import { waitUntilPlaybackNotPreparing } from "../player/playback-preparation-yield";
 import { playbackStore, usePlaybackStore } from "../player/playback-store";
 import { configureRevenueCat } from "../purchases/revenuecat";
 import { settingsStore } from "../store/settings-store";
@@ -699,7 +700,10 @@ export default function RootLayout() {
             tracePrefetch(
               "user server state",
               queryKeys.userServerState(activeLibraryUserKey),
-              () => fetchReconciledUserServerState(queryClient, activeLibraryUserKey),
+              async () => {
+                await waitUntilPlaybackNotPreparing();
+                return fetchReconciledUserServerState(queryClient, activeLibraryUserKey);
+              },
             ),
           );
         }
