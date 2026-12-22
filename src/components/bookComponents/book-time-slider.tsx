@@ -1,10 +1,11 @@
 import { normalizeUserProgressByLibraryItemId } from "@/api/me-api";
 import { useGetUserServerState } from "@/hooks/abs-data-hooks";
+import type { PlayerColors } from "@/components/main-player/main-player-colors";
 import Scrubber from "@/components/sliders/scrubber";
 import { playerService, usePlaybackStore } from "@/player";
 import { useDisplayedListeningPositionRecord } from "@/progress/displayed-listening-position";
 import { useSettingsStore } from "@/store/settings-store";
-import { useThemeColors } from "@/theme/use-app-theme";
+import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import type { Chapter } from "@/types/absTypes";
 import { formatSeconds } from "@/utils/formatUtils";
 import { router } from "expo-router";
@@ -21,6 +22,7 @@ type Props = {
   libraryItemId?: string;
   fallbackDurationMs?: number;
   chapters?: Chapter[];
+  playerColors: PlayerColors;
 };
 
 const clamp = (value: number, min: number, max: number) =>
@@ -51,9 +53,11 @@ const BookTimeSlider = ({
   libraryItemId,
   fallbackDurationMs = 0,
   chapters = [],
+  playerColors,
 }: Props) => {
   const { data: userServerState } = useGetUserServerState();
   const themeColors = useThemeColors();
+  const isDarkTheme = useIsDarkTheme();
   const currentLibraryItemId = usePlaybackStore((state) => state.libraryItemId);
   const durationMs = usePlaybackStore((state) => state.durationMs);
   const queueLength = usePlaybackStore((state) => state.queue.length);
@@ -152,6 +156,15 @@ const BookTimeSlider = ({
     displayedBookPositionMs,
   ]);
 
+  const chapterWindows: ChapterWindow[] =
+    isViewedBookLoaded && chapterIndex.length
+      ? chapterIndex
+      : fallbackChapterWindows;
+  const activeChapterNumber =
+    chapterWindows.findIndex(
+      (chapter) => chapter.startMs === activeChapterWindow?.startMs,
+    ) + 1;
+
   const chapterStartMs = activeChapterWindow?.startMs ?? 0;
   const rawChapterEndMs = activeChapterWindow?.endMs ?? resolvedBookDurationMs;
   const chapterEndMs = Math.max(chapterStartMs, rawChapterEndMs);
@@ -234,7 +247,7 @@ const BookTimeSlider = ({
     color: interpolateColor(
       scrubActiveProgress.value,
       [0, 1],
-      [themeColors.textMuted, themeColors.text],
+      [playerColors.textMuted, playerColors.text],
     ),
     transform: [{ scale: 1 + 0.12 * scrubActiveProgress.value }],
   }));
@@ -253,15 +266,6 @@ const BookTimeSlider = ({
         width: "100%",
         // Keep the scrub bubble above the controls below when it follows the finger down.
         zIndex: 10,
-        borderRadius: 20,
-        borderCurve: "continuous",
-        backgroundColor: themeColors.surface,
-        borderWidth: 1,
-        borderColor: themeColors.border,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
-        gap: 6,
-        boxShadow: "0 10px 20px rgba(15, 23, 42, 0.08)",
       }}
     >
       <Scrubber
@@ -270,7 +274,8 @@ const BookTimeSlider = ({
         disabled={!canSeek}
         step={1000}
         activeColor={themeColors.accent}
-        inactiveColor={themeColors.border}
+        // The dark theme's border color is as dark as the player background.
+        inactiveColor={isDarkTheme ? playerColors.controlStrong : themeColors.border}
         disabledColor={themeColors.textMuted}
         activeProgress={scrubActiveProgress}
         bubbleLabel={chapterElapsedLabel}
@@ -294,31 +299,6 @@ const BookTimeSlider = ({
         }}
         onScrubCancel={() => setIsSliding(false)}
       />
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Open chapter list"
-        onPress={handleOpenChapterViewer}
-        disabled={!libraryItemId}
-        className="flex-row gap-1 items-center"
-        style={({ pressed }) => ({
-          borderRadius: 10,
-          borderCurve: "continuous",
-          paddingVertical: 4,
-          paddingHorizontal: 2,
-          opacity: !libraryItemId ? 0.5 : pressed ? 0.7 : 1,
-        })}
-      >
-        <SymbolView name="list.bullet" tintColor={themeColors.text} size={30} />
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          selectable
-          className="flex-1"
-          style={{ fontSize: 13, color: themeColors.text, fontWeight: "600" }}
-        >
-          {activeChapterTitle}
-        </Text>
-      </Pressable>
       <View
         style={{
           flexDirection: "row",
@@ -348,7 +328,7 @@ const BookTimeSlider = ({
               style={{
                 fontSize: 12,
                 lineHeight: 16,
-                color: themeColors.text,
+                color: playerColors.text,
                 fontWeight: "700",
                 fontVariant: ["tabular-nums"],
               }}
@@ -362,7 +342,7 @@ const BookTimeSlider = ({
             style={{
               fontSize: 12,
               lineHeight: 16,
-              color: themeColors.text,
+              color: playerColors.text,
               fontWeight: "600",
               fontVariant: ["tabular-nums"],
             }}
@@ -384,6 +364,41 @@ const BookTimeSlider = ({
           {chapterEndLabel}
         </Animated.Text>
       </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Open chapter list"
+        onPress={handleOpenChapterViewer}
+        disabled={!libraryItemId}
+        className="flex-row gap-2 items-center"
+        style={({ pressed }) => ({
+          borderRadius: 10,
+          borderCurve: "continuous",
+          minHeight: 40,
+          opacity: !libraryItemId ? 0.5 : pressed ? 0.7 : 1,
+        })}
+      >
+        <SymbolView name="list.bullet" tintColor={playerColors.text} size={24} />
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          selectable
+          className="flex-1"
+          style={{ fontSize: 15, color: playerColors.text, fontWeight: "600" }}
+        >
+          {activeChapterTitle}
+        </Text>
+        {activeChapterNumber > 0 ? (
+          <Text
+            style={{
+              fontSize: 13,
+              color: playerColors.textMuted,
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {activeChapterNumber} of {chapterWindows.length}
+          </Text>
+        ) : null}
+      </Pressable>
     </View>
   );
 };

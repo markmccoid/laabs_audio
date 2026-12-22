@@ -1,37 +1,30 @@
 import { getPlaybackErrorPresentation } from "@/player/playback-error-presentation";
-import { useCoverImageSource } from "@/components/images/cover-image";
-import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
-import { CoverPaletteBackground } from "@/cover-palette/cover-palette-background";
+import { buildBackgroundPalette } from "@/cover-palette/palette";
 import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import { useGetItemDetails } from "@/hooks/abs-data-hooks";
-import { usePlayerDisplayMedia, useSleepTimerActions, useSleepTimerStatus, usePlaybackStore } from "@/player";
+import {
+  usePlayerDisplayMedia,
+  useSleepTimerActions,
+  useSleepTimerStatus,
+  usePlaybackStore,
+} from "@/player";
 import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/device-books-store";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { useThemeColors } from "@/theme/use-app-theme";
-import { BlurView } from "expo-blur";
-import { Image } from "expo-image";
-import { LinearGradient } from "expo-linear-gradient";
-import { Link, Stack, router, useRoute } from "expo-router";
+import { Link, Stack, router, usePathname, useRoute } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { SymbolView } from "expo-symbols";
 import { useMemo, useState } from "react";
-import {
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-  useColorScheme,
-  useWindowDimensions,
-} from "react-native";
+import { Pressable, Text, View, useWindowDimensions } from "react-native";
+import Animated, { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useUniwind } from "uniwind";
 import BookControls from "../bookComponents/book-controls";
 import BookImage from "../bookComponents/book-image";
 import BookTimeSlider from "../bookComponents/book-time-slider";
 import { EpisodeControls } from "../podcast/episode-controls";
-import MainPlayerActionsBar, {
-  EpisodeMainPlayerActionsBar,
-} from "./main-player-actions-bar";
-import MainPlayerAmbientControl from "./main-player-ambient-control";
+import MainPlayerActionsBar, { EpisodeMainPlayerActionsBar } from "./main-player-actions-bar";
+import MainPlayerAmbientControl, { useAmbientControlState } from "./main-player-ambient-control";
+import { resolvePlayerColors } from "./main-player-colors";
 
 // expo-router marks a screen pushed from a Link.AppleZoom source with this param.
 const ZOOM_SOURCE_PARAM = "__internal_expo_router_zoom_transition_source_id";
@@ -50,14 +43,34 @@ const ZOOM_PRESENTED_OPTIONS = {
   animationMatchesGesture: false,
 } as const;
 
+const AUTHOR_ROW_HEIGHT = 32;
+const GRABBER_STRIP_HEIGHT = 14;
+const ESTIMATED_CONTROLS_HEIGHT = 340;
+const ESTIMATED_AMBIENT_HEIGHT = 60;
+
+// The status bar style is app-wide. It stays light on the player and behind the sheets
+// opened from it, and goes back to the theme's own when a full screen (Read Along) covers it.
+const PLAYER_VISIBLE_PATHS = new Set([
+  "/main-player",
+  "/chapter-viewer",
+  "/player-rate",
+  "/player-bookmarks",
+  "/player-sleep-timer",
+  "/player-ambient",
+  "/book-bookmarks",
+  "/book-bookmark-detail",
+  "/book-addbookmark",
+  "/episode-bookmarks",
+]);
+
 const MainPlayerScreen = () => {
   const route = useRoute();
   const openedWithZoom = Boolean(
     (route.params as Record<string, unknown> | undefined)?.[ZOOM_SOURCE_PARAM],
   );
   const themeColors = useThemeColors();
-  const { theme } = useUniwind();
-  const colorScheme = useColorScheme();
+  const reduceMotion = useReducedMotion();
+  const pathname = usePathname();
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const playerDisplayMedia = usePlayerDisplayMedia();
@@ -89,222 +102,251 @@ const MainPlayerScreen = () => {
     .join(", ");
   const resolvedAuthorName = metadata?.authorName ?? authorFromList ?? bookData?.author ?? "";
   const authorName = playerDisplayMedia.isEpisodePlayback
-    ? (storeSecondaryTitle?.trim() || "Podcast")
+    ? storeSecondaryTitle?.trim() || "Podcast"
     : resolvedAuthorName.trim().length > 0
       ? resolvedAuthorName
       : "Unknown author";
   const title = playerDisplayMedia.isEpisodePlayback
-    ? (storeTitle?.trim() || "Episode")
+    ? storeTitle?.trim() || "Episode"
     : (bookData?.title ?? storeTitle ?? "No book selected");
   const coverURL = bookData?.coverUri;
-  const backgroundImage = useCoverImageSource({
-    libraryItemId: currentLibraryItemId,
-    coverUri: coverURL,
-    localCoverUri,
-    variant: "full",
-  });
-  const backgroundSource = currentLibraryItemId ? backgroundImage.source : DEFAULT_BOOK_COVER;
-  const isPlaying = usePlaybackStore((state) => state.playbackState === "playing");
   const coverPalette = useCoverPalette({
     libraryItemId: currentLibraryItemId,
     coverUri: coverURL,
     localCoverUri,
   });
-  // Same fallback rule as the book detail screen: the blurred cover stays until a
-  // palette exists, and underneath if the palette arrives after the player opened.
-  const [paletteReadyOnMount] = useState(() => coverPalette != null);
-  const showBlurredCoverBackground = !coverPalette || !paletteReadyOnMount;
-  const chapters = playerDisplayMedia.isEpisodePlayback
-    ? []
-    : (bookData?.media?.chapters ?? []);
+  // Until the cover's color is known (or if it can't be read) use an accent-tinted neutral.
+  const playerColors = useMemo(
+    () =>
+      resolvePlayerColors(
+        (coverPalette ?? buildBackgroundPalette([], "dark", themeColors.accent)).deep,
+      ),
+    [coverPalette, themeColors.accent],
+  );
+  const chapters = playerDisplayMedia.isEpisodePlayback ? [] : (bookData?.media?.chapters ?? []);
   const fallbackDurationMs = playerDisplayMedia.isEpisodePlayback
     ? 0
-    : Math.max(
-        0,
-        Math.round((bookData?.media?.duration ?? bookData?.duration ?? 0) * 1000),
-      );
-  const isDarkTheme = useMemo(() => {
-    if (theme === "dark") return true;
-    if (theme === "light") return false;
-    return colorScheme === "dark";
-  }, [colorScheme, theme]);
+    : Math.max(0, Math.round((bookData?.media?.duration ?? bookData?.duration ?? 0) * 1000));
 
-  const artworkSize = useMemo(() => {
-    const usableHeight = height - insets.top - insets.bottom;
-    const maxByHeight = Math.floor(usableHeight * 0.32);
-    return Math.min(width - 72, Math.max(170, Math.min(300, maxByHeight)));
-  }, [height, insets.bottom, insets.top, width]);
+  // Shown in place of the author so a passing status never resizes the cover.
+  const statusText = playerDisplayMedia.isPlaybackStartAttempt
+    ? "Starting playback..."
+    : isLoading
+      ? "Loading details..."
+      : !hasLoadedMedia && !errorPresentation
+        ? "Start playback from Home to load a book."
+        : null;
 
-  const gradientColors = useMemo(
-    () =>
-      isDarkTheme
-        ? ([
-            "rgba(6, 10, 11, 0.18)",
-            "rgba(6, 10, 11, 0.52)",
-            "rgba(6, 10, 11, 0.82)",
-          ] as const)
-        : ([
-            "rgba(248, 250, 252, 0.14)",
-            "rgba(248, 250, 252, 0.62)",
-            "rgba(248, 250, 252, 0.86)",
-          ] as const),
-    [isDarkTheme],
-  );
+  // The grabber sits just above the cover: inside the safe area where there is room under
+  // the Dynamic Island or notch, otherwise in a strip of its own.
+  const topPadding = insets.top >= 44 ? insets.top : insets.top + GRABBER_STRIP_HEIGHT;
+  const bottomPadding = Math.max(10, insets.bottom);
+
+  // The artwork area gets whatever the controls leave, so the cover shrinks when the
+  // ambient track or an error appears. With enough room it spans the full width.
+  // Before the first layout pass an estimate of the controls' height stands in.
+  const { hasTrack: hasAmbientTrack } = useAmbientControlState(loadedActionLibraryItemId);
+  const [measuredArtworkHeight, setMeasuredArtworkHeight] = useState(0);
+  const artworkHeight =
+    measuredArtworkHeight > 0
+      ? measuredArtworkHeight
+      : height -
+        topPadding -
+        bottomPadding -
+        ESTIMATED_CONTROLS_HEIGHT -
+        (hasAmbientTrack ? ESTIMATED_AMBIENT_HEIGHT : 0);
+  const isEdgeToEdge = artworkHeight >= width - 1;
+  const artworkSize = isEdgeToEdge
+    ? width
+    : Math.max(120, Math.min(width - 48, Math.floor(artworkHeight)));
+
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    <Animated.View
+      style={{
+        flex: 1,
+        backgroundColor: playerColors.background,
+        transitionProperty: "backgroundColor",
+        transitionDuration: reduceMotion ? 0 : 450,
+      }}
+    >
       {openedWithZoom ? <Stack.Screen options={ZOOM_PRESENTED_OPTIONS} /> : null}
-      {showBlurredCoverBackground ? (
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-          <Image
-            source={backgroundSource}
-            style={StyleSheet.absoluteFill}
-            contentFit="cover"
-            transition={300}
-          />
-          <BlurView
-            tint={isDarkTheme ? "dark" : "light"}
-            intensity={100}
-            experimentalBlurMethod="dimezisBlurView"
-            style={StyleSheet.absoluteFill}
-          />
-          <LinearGradient
-            colors={gradientColors}
-            locations={[0, 0.5, 1]}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-        </View>
-      ) : null}
-      {/* Drifts only while audio plays; the native view also pauses off-screen. */}
-      <CoverPaletteBackground
-        palette={coverPalette}
-        baseColor={themeColors.bg}
-        variant="mesh"
-        animated={isPlaying}
-      />
-      <View
-        style={{
-          flex: 1,
-          paddingHorizontal: 20,
-          paddingTop: 16,
-          paddingBottom: Math.max(14, insets.bottom + 8),
-          gap: 12,
-        }}
-      >
+      {PLAYER_VISIBLE_PATHS.has(pathname) ? <StatusBar style="light" animated /> : null}
+      <View style={{ flex: 1, paddingTop: topPadding, paddingBottom: bottomPadding }}>
         <View
-          style={{ flex: 1, minHeight: 0, justifyContent: "center", alignItems: "center", gap: 10 }}
+          onLayout={(event) => setMeasuredArtworkHeight(event.nativeEvent.layout.height)}
+          style={{
+            // Takes all free height up to a full-width square; the rest spaces the controls.
+            flexGrow: 1000,
+            flexShrink: 1,
+            flexBasis: 0,
+            maxHeight: width,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
         >
           <BookImage
             libraryItemId={currentLibraryItemId}
             coverURL={coverURL}
             localCoverUri={localCoverUri}
             maxSize={artworkSize}
+            edgeToEdge={isEdgeToEdge}
+            borderColor={playerColors.controlStrong}
           />
-          <View style={{ paddingHorizontal: 10, alignItems: "center", gap: 4 }}>
-            <Text
-              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-              numberOfLines={2}
-              selectable
-              style={{
-                fontSize: 20,
-                fontWeight: "700",
-                color: themeColors.text,
-                textAlign: "center",
-              }}
-            >
-              {title}
-            </Text>
-            <Text
-              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-              numberOfLines={1}
-              selectable
-              style={{ fontSize: 15, color: themeColors.textMuted, textAlign: "center" }}
-            >
-              by {authorName}
-            </Text>
-            <MainPlayerAmbientControl libraryItemId={loadedActionLibraryItemId} />
-            {sleepTimerStatus.isActive ? (
-              <Link href="/player-sleep-timer">
-                <Link.Trigger>
-                  <View className="py-[10] self-start border-hairline border-accent mt-[6] px-[10] rounded-full bg-surface flex-row items-center gap-[6]">
-                    <SymbolView name="powersleep" size={15} tintColor={themeColors.accent} />
-                    <Text
-                      maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-                      style={{
-                        height: "100%",
-                        fontSize: 13,
-                        fontWeight: "700",
-                        color: themeColors.text,
-                        fontVariant: ["tabular-nums"],
-                      }}
-                    >
-                      {sleepTimerStatus.title}
-                    </Text>
-                  </View>
-                </Link.Trigger>
-
-                <Link.Menu>
-                  <Link.MenuAction icon="stop.circle" onPress={() => sleepTimeActions.stopTimer()}>
-                    Stop Timer
-                  </Link.MenuAction>
-                  <Link.MenuAction
-                    icon="gauge.with.dots.needle.bottom.50percent.badge.plus"
-                    onPress={() => sleepTimeActions.adjustMinutesBy(5)}
-                  >
-                    5
-                  </Link.MenuAction>
-                  <Link.MenuAction
-                    icon="gauge.with.dots.needle.bottom.50percent.badge.plus"
-                    onPress={() => sleepTimeActions.adjustMinutesBy(10)}
-                  >
-                    10
-                  </Link.MenuAction>
-                  <Link.MenuAction
-                    icon="gauge.with.dots.needle.bottom.50percent.badge.plus"
-                    onPress={() => sleepTimeActions.adjustMinutesBy(15)}
-                  >
-                    15
-                  </Link.MenuAction>
-                </Link.Menu>
-              </Link>
-            ) : null}
-            {isLoading ? (
-              <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
-                Loading details...
-              </Text>
-            ) : null}
-            {playerDisplayMedia.isPlaybackStartAttempt ? (
-              <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
-                Starting playback...
-              </Text>
-            ) : !hasLoadedMedia && !errorPresentation ? (
-              <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
-                Start playback from Home to load a book.
-              </Text>
-            ) : null}
-          </View>
         </View>
 
-        <View style={{ gap: 10 }}>
+        <View
+          style={{
+            flexGrow: 1,
+            flexShrink: 0,
+            justifyContent: "space-between",
+            gap: 12,
+            paddingTop: 14,
+            paddingHorizontal: 24,
+          }}
+        >
+          <View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+              <Text
+                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                selectable
+                style={{ flex: 1, fontSize: 24, fontWeight: "700", color: playerColors.text }}
+              >
+                {title}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close player"
+                hitSlop={10}
+                onPress={() => router.back()}
+                style={({ pressed }) => ({
+                  width: 36,
+                  height: 36,
+                  borderRadius: 18,
+                  borderCurve: "continuous",
+                  backgroundColor: playerColors.control,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <SymbolView name="chevron.down" size={17} tintColor={playerColors.text} />
+              </Pressable>
+            </View>
+            <View
+              style={{
+                minHeight: AUTHOR_ROW_HEIGHT,
+                marginTop: 4,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 12,
+              }}
+            >
+              <Text
+                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+                numberOfLines={1}
+                ellipsizeMode="tail"
+                selectable
+                style={{ flex: 1, fontSize: 16, color: playerColors.textMuted }}
+              >
+                {statusText ?? authorName}
+              </Text>
+              {sleepTimerStatus.isActive ? (
+                // The View keeps Link's menu element out of this row's gaps; asChild keeps the
+                // pill out of Link's default Text, which clips it to the line height.
+                <View>
+                  <Link href="/player-sleep-timer" asChild>
+                    <Link.Trigger>
+                      <Pressable
+                        accessibilityRole="button"
+                        hitSlop={6}
+                        style={{
+                          height: AUTHOR_ROW_HEIGHT,
+                          borderRadius: 999,
+                          borderCurve: "continuous",
+                          paddingHorizontal: 10,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          gap: 6,
+                          backgroundColor: playerColors.controlStrong,
+                        }}
+                      >
+                        <SymbolView name="powersleep" size={15} tintColor={playerColors.text} />
+                        <Text
+                          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+                          style={{
+                            fontSize: 13,
+                            fontWeight: "700",
+                            color: playerColors.text,
+                            fontVariant: ["tabular-nums"],
+                          }}
+                        >
+                          {sleepTimerStatus.title}
+                        </Text>
+                      </Pressable>
+                    </Link.Trigger>
+
+                    <Link.Menu>
+                      <Link.MenuAction
+                        icon="stop.circle"
+                        onPress={() => sleepTimeActions.stopTimer()}
+                      >
+                        Stop Timer
+                      </Link.MenuAction>
+                      <Link.MenuAction
+                        icon="gauge.with.dots.needle.bottom.50percent.badge.plus"
+                        onPress={() => sleepTimeActions.adjustMinutesBy(5)}
+                      >
+                        5
+                      </Link.MenuAction>
+                      <Link.MenuAction
+                        icon="gauge.with.dots.needle.bottom.50percent.badge.plus"
+                        onPress={() => sleepTimeActions.adjustMinutesBy(10)}
+                      >
+                        10
+                      </Link.MenuAction>
+                      <Link.MenuAction
+                        icon="gauge.with.dots.needle.bottom.50percent.badge.plus"
+                        onPress={() => sleepTimeActions.adjustMinutesBy(15)}
+                      >
+                        15
+                      </Link.MenuAction>
+                    </Link.Menu>
+                  </Link>
+                </View>
+              ) : null}
+            </View>
+          </View>
+          {hasAmbientTrack ? (
+            <MainPlayerAmbientControl
+              libraryItemId={loadedActionLibraryItemId}
+              playerColors={playerColors}
+            />
+          ) : null}
           {errorPresentation ? (
             <View
               accessibilityLiveRegion="polite"
-              style={{ padding: 12, borderRadius: 14, backgroundColor: themeColors.surface,
-                borderWidth: 1, borderColor: themeColors.border, gap: 4 }}
+              style={{
+                padding: 12,
+                borderRadius: 14,
+                backgroundColor: themeColors.surface,
+                borderWidth: 1,
+                borderColor: themeColors.border,
+                gap: 4,
+              }}
             >
               <Text style={{ color: themeColors.text, fontWeight: "700" }}>
                 {errorPresentation.title}
               </Text>
-              <Text style={{ color: themeColors.textMuted }}>
-                {errorPresentation.description}
-              </Text>
+              <Text style={{ color: themeColors.textMuted }}>{errorPresentation.description}</Text>
             </View>
           ) : null}
           <BookTimeSlider
             libraryItemId={currentLibraryItemId}
             fallbackDurationMs={fallbackDurationMs}
             chapters={chapters}
+            playerColors={playerColors}
           />
           {playerDisplayMedia.isEpisodePlayback && playerDisplayMedia.displayEpisodeId ? (
             <EpisodeControls
@@ -315,73 +357,43 @@ const MainPlayerScreen = () => {
               episodeTitle={title}
               podcastTitle={authorName}
               variant="full"
+              playerColors={playerColors}
             />
           ) : (
-            <BookControls libraryItemId={currentLibraryItemId} />
+            <BookControls libraryItemId={currentLibraryItemId} playerColors={playerColors} />
+          )}
+          {playerDisplayMedia.isEpisodePlayback ? (
+            <EpisodeMainPlayerActionsBar
+              libraryItemId={loadedActionLibraryItemId}
+              episodeId={playerDisplayMedia.displayEpisodeId}
+              episodeTitle={title}
+              podcastTitle={authorName}
+              durationSeconds={storeDurationMs / 1000}
+              playerColors={playerColors}
+            />
+          ) : (
+            <MainPlayerActionsBar
+              libraryItemId={loadedActionLibraryItemId}
+              playerColors={playerColors}
+            />
           )}
         </View>
-
-        {playerDisplayMedia.isEpisodePlayback ? (
-          <EpisodeMainPlayerActionsBar
-            libraryItemId={loadedActionLibraryItemId}
-            episodeId={playerDisplayMedia.displayEpisodeId}
-            episodeTitle={title}
-            podcastTitle={authorName}
-            durationSeconds={storeDurationMs / 1000}
-          />
-        ) : (
-          <MainPlayerActionsBar libraryItemId={loadedActionLibraryItemId} />
-        )}
       </View>
-      {/* Dismissal affordances. The route is a `card` with only a swipe-down gesture, so
-          the grabber teaches that gesture (matching every player sheet, which sets
-          `sheetGrabberVisible`) and the chevron gives a tap target to users who never
-          try the drag. Absolutely positioned so the artwork and controls never shift. */}
+      {/* Teaches the swipe-down dismissal, matching every player sheet's grabber. */}
       <View
-        pointerEvents="box-none"
+        pointerEvents="none"
         style={{
           position: "absolute",
-          top: insets.top + 8,
-          left: 20,
-          right: 20,
-          height: 34,
-          alignItems: "center",
-          justifyContent: "center",
+          top: topPadding - 9,
+          alignSelf: "center",
+          width: 36,
+          height: 5,
+          borderRadius: 999,
+          backgroundColor: playerColors.text,
+          opacity: 0.45,
         }}
-      >
-        <View
-          style={{
-            width: 36,
-            height: 5,
-            borderRadius: 999,
-            backgroundColor: themeColors.textMuted,
-            opacity: 0.35,
-          }}
-        />
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Close player"
-          hitSlop={10}
-          onPress={() => router.back()}
-          style={({ pressed }) => ({
-            position: "absolute",
-            left: 0,
-            width: 34,
-            height: 34,
-            borderRadius: 17,
-            borderCurve: "continuous",
-            borderWidth: StyleSheet.hairlineWidth,
-            borderColor: themeColors.border,
-            backgroundColor: themeColors.surface,
-            alignItems: "center",
-            justifyContent: "center",
-            opacity: pressed ? 0.7 : 1,
-          })}
-        >
-          <SymbolView name="chevron.down" size={17} tintColor={themeColors.textMuted} />
-        </Pressable>
-      </View>
-    </View>
+      />
+    </Animated.View>
   );
 };
 

@@ -1,6 +1,7 @@
 import { useAuthStore } from "@/auth/auth-store";
 import { canUseAudiobookshelfServer } from "@/auth/server-connection";
 import type { EpisodeIdentity } from "@/podcast/episode-identity";
+import type { PlayerColors } from "@/components/main-player/main-player-colors";
 import { playerService, usePlaybackStore } from "@/player";
 import { usePlaybackControls } from "@/player/use-playback-controls";
 import { requestPlaybackToggleForIdentity } from "@/player/request-playback-toggle";
@@ -19,6 +20,8 @@ type Props = {
   episodeTitle?: string | null;
   podcastTitle?: string | null;
   variant?: "play-only" | "full";
+  /** Set on the main player: drops the card and draws straight on its background. */
+  playerColors?: PlayerColors;
 };
 
 const resolveSeekBackwardIcon = (seconds: number): SFSymbol => {
@@ -60,11 +63,13 @@ const SeekButton = ({
   icon,
   onPress,
   disabled,
+  playerColors,
 }: {
   accessibilityLabel: string;
   icon: SFSymbol;
   onPress: () => void;
   disabled: boolean;
+  playerColors?: PlayerColors;
 }) => {
   const themeColors = useThemeColors();
   return (
@@ -81,13 +86,13 @@ const SeekButton = ({
         alignItems: "center",
         justifyContent: "center",
         opacity: disabled ? 0.4 : pressed ? 0.7 : 1,
-        backgroundColor: pressed ? themeColors.bg : "transparent",
+        backgroundColor: pressed ? (playerColors?.control ?? themeColors.bg) : "transparent",
       })}
     >
       <SymbolView
         name={icon}
         size={30}
-        tintColor={disabled ? themeColors.textMuted : themeColors.text}
+        tintColor={playerColors?.text ?? (disabled ? themeColors.textMuted : themeColors.text)}
       />
     </Pressable>
   );
@@ -98,6 +103,7 @@ export const EpisodeControls = ({
   episodeTitle,
   podcastTitle,
   variant = "play-only",
+  playerColors,
 }: Props) => {
   const themeColors = useThemeColors();
   const isOnline = useAuthStore((state) => state.isOnline);
@@ -149,13 +155,14 @@ export const EpisodeControls = ({
           borderCurve: "continuous",
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: canToggle ? themeColors.accent : themeColors.textMuted,
+          backgroundColor:
+            playerColors?.solid ?? (canToggle ? themeColors.accent : themeColors.textMuted),
           opacity: !canToggle ? 0.55 : pressed ? 0.85 : 1,
           transform: [{ scale: pressed ? 0.98 : 1 }],
           boxShadow: "0 14px 24px rgba(15, 23, 42, 0.25)",
         })}
       >
-        <SymbolView name={action === "pause" ? "pause.fill" : "play.fill"} size={34} tintColor="#f8fafc" />
+        <SymbolView name={action === "pause" ? "pause.fill" : "play.fill"} size={34} tintColor={playerColors?.onSolid ?? "#f8fafc"} />
       </Pressable>
     </View>
   );
@@ -166,14 +173,18 @@ export const EpisodeControls = ({
     <View
       style={{
         width: "100%",
-        borderRadius: 28,
-        borderCurve: "continuous",
-        backgroundColor: themeColors.surface,
-        paddingVertical: 16,
-        paddingHorizontal: 12,
-        boxShadow: "0 18px 30px rgba(15, 23, 42, 0.12)",
-        borderWidth: 1,
-        borderColor: themeColors.border,
+        ...(playerColors
+          ? null
+          : {
+              borderRadius: 28,
+              borderCurve: "continuous",
+              backgroundColor: themeColors.surface,
+              paddingVertical: 16,
+              paddingHorizontal: 12,
+              boxShadow: "0 18px 30px rgba(15, 23, 42, 0.12)",
+              borderWidth: 1,
+              borderColor: themeColors.border,
+            }),
       }}
     >
       <View
@@ -181,7 +192,7 @@ export const EpisodeControls = ({
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "center",
-          gap: 18,
+          gap: playerColors ? 32 : 18,
         }}
       >
         <SeekButton
@@ -191,6 +202,7 @@ export const EpisodeControls = ({
             void playerService.skipBy(seekBackwardSeconds, true);
           }}
           disabled={!canSeek}
+          playerColors={playerColors}
         />
         {playButton}
         <SeekButton
@@ -200,6 +212,7 @@ export const EpisodeControls = ({
             void playerService.skipBy(seekForwardSeconds);
           }}
           disabled={!canSeek}
+          playerColors={playerColors}
         />
       </View>
     </View>

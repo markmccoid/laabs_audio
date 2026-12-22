@@ -11,6 +11,9 @@ type Props = {
   localCoverUri?: string | null;
   leftAccessory?: ReactNode;
   maxSize?: number;
+  /** Let the cover reach both screen edges, with square corners and no border. */
+  edgeToEdge?: boolean;
+  borderColor?: string;
   progressPercent?: number;
   showFavoriteIndicator?: boolean;
   showProgressLine?: boolean;
@@ -26,6 +29,8 @@ const BookImage = ({
   localCoverUri,
   leftAccessory,
   maxSize = 360,
+  edgeToEdge = false,
+  borderColor = "black",
   progressPercent = 0,
   showFavoriteIndicator = false,
   showProgressLine = false,
@@ -34,7 +39,7 @@ const BookImage = ({
 }: Props) => {
   const themeColors = useThemeColors();
   const { width } = useWindowDimensions();
-  const imageSize = Math.min(maxSize, width - 48);
+  const imageSize = Math.min(maxSize, edgeToEdge ? width : width - 48);
   const resolvedProgressPercent = clamp(progressPercent, 0, 1);
   const palette = useCoverPalette({ libraryItemId, coverUri: coverURL, localCoverUri });
 
@@ -45,7 +50,7 @@ const BookImage = ({
           width: imageSize,
           height: imageSize,
           position: "relative",
-          margin: -2,
+          margin: edgeToEdge ? 0 : -2,
         }}
       >
         {/* Landing spot for the native zoom transition. It does nothing unless the
@@ -62,10 +67,9 @@ const BookImage = ({
             style={{
               width: imageSize,
               height: imageSize,
-              borderRadius: 10,
-              borderWidth: StyleSheet.hairlineWidth,
-              borderColor: "black",
-              // borderColor: themeColors.border,
+              borderRadius: edgeToEdge ? 0 : 10,
+              borderWidth: edgeToEdge ? 0 : StyleSheet.hairlineWidth,
+              borderColor,
               // The cover's own dominant color while the full-size image loads, so
               // the zoom lands on the right color instead of a grey square.
               backgroundColor: palette?.dominant ?? themeColors.surface,

@@ -6,24 +6,52 @@ import {
   selectAvailableAmbientTracks,
   useAmbientStore,
 } from "@/store/store-ambient";
-import { useThemeColors } from "@/theme/use-app-theme";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Pressable, Text, View } from "react-native";
+import type { PlayerColors } from "./main-player-colors";
 
 type MainPlayerAmbientControlProps = {
   libraryItemId?: string;
+  playerColors: PlayerColors;
 };
 
-const MainPlayerAmbientControl = ({ libraryItemId }: MainPlayerAmbientControlProps) => {
-  const themeColors = useThemeColors();
+const ROW_HEIGHT = 48;
+
+/**
+ * `isAvailable`: ambient can be used with this book, so the tools row offers it.
+ * `hasTrack`: a track is attached, so the playback row below the author shows too.
+ */
+export const useAmbientControlState = (libraryItemId?: string) => {
   const activeLibraryItemId = usePlaybackStore((state) => state.libraryItemId);
   const hasLoadedBook = usePlaybackStore((state) =>
     Boolean(libraryItemId && state.libraryItemId === libraryItemId && state.queue.length > 0),
   );
   const isEnabled = useAmbientStore((state) => state.isEnabled);
-  const availableTrackCount = useAmbientStore((state) => selectAvailableAmbientTracks(state).length);
+  const availableTrackCount = useAmbientStore(
+    (state) => selectAvailableAmbientTracks(state).length,
+  );
+  const hasAttachedTrack = useAmbientStore((state) =>
+    Boolean(selectAttachedAmbientTrackForBook(state, libraryItemId)),
+  );
+
+  const isAvailable =
+    Boolean(libraryItemId) &&
+    activeLibraryItemId === libraryItemId &&
+    hasLoadedBook &&
+    isEnabled &&
+    availableTrackCount > 0;
+
+  return { isAvailable, hasTrack: isAvailable && hasAttachedTrack };
+};
+
+/** Playback row for the attached ambient track. Choosing one starts from the tools row. */
+const MainPlayerAmbientControl = ({
+  libraryItemId,
+  playerColors,
+}: MainPlayerAmbientControlProps) => {
+  const { isAvailable } = useAmbientControlState(libraryItemId);
   const attachedTrack = useAmbientStore((state) =>
     selectAttachedAmbientTrackForBook(state, libraryItemId),
   );
@@ -31,50 +59,7 @@ const MainPlayerAmbientControl = ({ libraryItemId }: MainPlayerAmbientControlPro
   const ambientActiveLibraryItemId = useAmbientStore((state) => state.activeLibraryItemId);
   const ambientPlaybackState = useAmbientStore((state) => state.playbackState);
 
-  if (
-    !libraryItemId ||
-    activeLibraryItemId !== libraryItemId ||
-    !hasLoadedBook ||
-    !isEnabled ||
-    availableTrackCount === 0
-  ) {
-    return null;
-  }
-
-  if (!attachedTrack) {
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Add ambient track"
-        onPress={() => router.push("/player-ambient")}
-        style={({ pressed }) => ({
-          marginTop: 8,
-          minHeight: 40,
-          borderRadius: 999,
-          borderCurve: "continuous",
-          paddingHorizontal: 12,
-          paddingVertical: 6,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 8,
-          borderWidth: 1,
-          borderColor: themeColors.accent,
-          backgroundColor: themeColors.surface,
-          opacity: pressed ? 0.82 : 1,
-        })}
-      >
-        <SymbolView name="speaker.wave.2.fill" size={25} tintColor={themeColors.accent} />
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          selectable
-          style={{ color: themeColors.text, fontSize: 12, fontWeight: "700" }}
-        >
-          Add Ambient
-        </Text>
-      </Pressable>
-    );
-  }
+  if (!libraryItemId || !isAvailable || !attachedTrack) return null;
 
   const isActiveForCurrentBook =
     activeTrack?.id === attachedTrack.id && ambientActiveLibraryItemId === libraryItemId;
@@ -84,15 +69,12 @@ const MainPlayerAmbientControl = ({ libraryItemId }: MainPlayerAmbientControlPro
   return (
     <View
       style={{
-        marginTop: 8,
-        minHeight: 46,
-        borderRadius: 14,
+        minHeight: ROW_HEIGHT,
+        borderRadius: 999,
         borderCurve: "continuous",
-        borderWidth: 1,
-        borderColor: themeColors.border,
-        backgroundColor: themeColors.surface,
-        paddingHorizontal: 8,
-        paddingVertical: 6,
+        backgroundColor: playerColors.control,
+        paddingHorizontal: 4,
+        paddingVertical: 4,
         flexDirection: "row",
         alignItems: "center",
         gap: 8,
@@ -115,20 +97,20 @@ const MainPlayerAmbientControl = ({ libraryItemId }: MainPlayerAmbientControlPro
           ambientService.loadAttachedTrackForBook(libraryItemId);
         }}
         style={({ pressed }) => ({
-          width: 34,
-          height: 34,
-          borderRadius: 17,
+          width: 40,
+          height: 40,
+          borderRadius: 20,
           borderCurve: "continuous",
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: themeColors.accent,
+          backgroundColor: playerColors.controlStrong,
           opacity: pressed ? 0.8 : 1,
         })}
       >
         <SymbolView
           name={isPlaying ? "pause.fill" : "play.fill"}
           size={16}
-          tintColor={themeColors.accentForeground}
+          tintColor={playerColors.text}
         />
       </Pressable>
 
@@ -138,7 +120,7 @@ const MainPlayerAmbientControl = ({ libraryItemId }: MainPlayerAmbientControlPro
         onPress={() => router.push("/player-ambient")}
         style={({ pressed }) => ({
           flex: 1,
-          minHeight: 34,
+          minHeight: 40,
           borderRadius: 10,
           borderCurve: "continuous",
           justifyContent: "center",
@@ -150,7 +132,7 @@ const MainPlayerAmbientControl = ({ libraryItemId }: MainPlayerAmbientControlPro
           maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
           selectable
           numberOfLines={1}
-          style={{ color: themeColors.text, fontSize: 14, fontWeight: "600" }}
+          style={{ color: playerColors.text, fontSize: 15, fontWeight: "600" }}
         >
           {attachedTrack.fileName}
         </Text>
@@ -161,17 +143,16 @@ const MainPlayerAmbientControl = ({ libraryItemId }: MainPlayerAmbientControlPro
         accessibilityLabel={`Remove ambient track ${attachedTrack.fileName}`}
         onPress={() => ambientService.detachTrackFromBook(libraryItemId)}
         style={({ pressed }) => ({
-          width: 34,
-          height: 34,
-          borderRadius: 17,
+          width: 40,
+          height: 40,
+          borderRadius: 20,
           borderCurve: "continuous",
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: themeColors.bg,
           opacity: pressed ? 0.75 : 1,
         })}
       >
-        <SymbolView name="xmark" size={15} tintColor={themeColors.textMuted} />
+        <SymbolView name="xmark" size={15} tintColor={playerColors.text} />
       </Pressable>
     </View>
   );
