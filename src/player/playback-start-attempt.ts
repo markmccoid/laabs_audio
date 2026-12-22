@@ -19,6 +19,16 @@ export const PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS = 30_000;
 export const STREAMED_PLAYBACK_START_MAX_TIMEOUT_MS = 90_000;
 // Default single-stage timeout (e.g. resuming an already-loaded stream).
 export const STREAMED_PLAYBACK_START_TIMEOUT_MS = 20_000;
+// Automatic recovery of an interrupted stream: each attempt gets its own budget,
+// so a dead reused session cannot starve the fresh one that follows it.
+export const STREAM_RECOVERY_ATTEMPT_TIMEOUT_MS = 60_000;
+// Ends a recovery attempt whose own JS timer was suspended (checked on native heartbeats).
+export const STREAM_RECOVERY_BACKSTOP_MS = 65_000;
+// How long recovery holds a stalled stream while the device has no network. Bounded so
+// audio cannot start by itself long after the listener has moved on.
+export const STREAM_RECOVERY_OFFLINE_WAIT_MS = 10 * 60_000;
+// After the network returns, time for the existing player to resume before a rebuild.
+export const STREAM_RECOVERY_RESUME_GRACE_MS = 5_000;
 export const LOCAL_PLAYBACK_SESSION_ID = "local";
 
 export type LocalPlaybackFallbackTarget =

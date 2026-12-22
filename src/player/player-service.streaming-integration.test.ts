@@ -4,6 +4,7 @@ import { sessionsApi } from "../api/sessions-api";
 import { displayedListeningPositionStore } from "../progress/displayed-listening-position";
 import { playbackStore } from "./playback-store";
 import { playerService } from "./player-service";
+import { buildPlaybackQueue } from "./queue";
 import { PlaybackStorageFailureError } from "./playback-start-attempt";
 
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "listener" }));
@@ -410,6 +411,7 @@ describe("streamed playback from API metadata through retry", () => {
     service.streamRecoveryInFlight = false;
     service.recoveryFailedEpoch = -1;
     service.wantedPlayback = true;
+    playbackStore.getState().actions.setRequestedPlaybackState("playing");
   };
 
   it("stops automatic recovery on storage failure and preserves its distinct message", async () => {
@@ -620,6 +622,241 @@ describe("streamed playback from API metadata through retry", () => {
       playbackState: "playing",
       sessionId: "reusable-session",
       error: null,
+    });
+  });
+
+  describe("recovery, file boundaries and lost network", () => {
+    const FILE_MS = 3_600_000;
+    const twoFiles = (id: string) => ({ ...session(id), playMethod: 0, audioTracks: [
+      { index: 1, duration: 3600, startOffset: 0, contentUrl: `/session/${id}/1.mp3`, mimeType: "audio/mpeg" },
+      { index: 2, duration: 3600, startOffset: 3600, contentUrl: `/session/${id}/2.mp3`, mimeType: "audio/mpeg" },
+    ] });
+    const hls = (id: string) => ({ ...session(id), playMethod: 3, audioTracks: [
+      { index: 1, duration: 7200, startOffset: 0, contentUrl: `/session/${id}/output.m3u8`, mimeType: "application/vnd.apple.mpegurl" },
+    ] });
+    const remember = (value: any) => service.rememberActiveStreamSession(value, {
+      libraryItemId: "book", episodeId: null, ownerId: "listener", serverUrl: "https://example.com" });
+    const loadsAtRequestedPosition = () => engine.load.mockImplementation(async (file: any, options: any) => ({
+      positionMs: options.initialPositionMs, loadId: file.id, nativeState: "PLAYING" }));
+    const seedTwoFiles = (state: "playing" | "loading" | "paused" = "playing") => {
+      const { queue } = buildPlaybackQueue(twoFiles("stream-one") as any);
+      const actions = playbackStore.getState().actions;
+      actions.setSession({ libraryItemId: "book", bookTitle: "Book", sessionId: "stream-one", queue,
+        durationMs: 2 * FILE_MS, chapterIndex: [] });
+      actions.setCurrentTrack(0, FILE_MS);
+      actions.setPosition({ positionMs: FILE_MS - 500, trackPositionMs: FILE_MS - 500 });
+      actions.setPlaybackState(state);
+      actions.setRequestedPlaybackState(state === "paused" ? "paused" : "playing");
+      service.wantedPlayback = state !== "paused";
+      service.streamRecoveryInFlight = false;
+      service.recoveryFailedEpoch = -1;
+      service.transportStale = false;
+      service.trackEndTransitionInFlight = false;
+    };
+    beforeEach(() => {
+      jest.useFakeTimers();
+      authStore.setState({ isOnline: true, serverConnectionStatus: "reachable" });
+      jest.spyOn(authStore.getState().actions, "refreshSession").mockResolvedValue(null);
+      service.clearActiveStreamSession();
+      loadsAtRequestedPosition();
+    });
+    afterEach(() => {
+      authStore.setState({ isOnline: true });
+      service.cancelStreamRecovery();
+      service.activeStreamSession = null;
+      jest.useRealTimers();
+    });
+
+    it("tries a fresh session after the reused one really fails to load", async () => {
+      seedRecovery();
+      remember(hls("stream-one"));
+      jest.mocked(playbackApi.getPlayInfo).mockResolvedValue(hls("fresh") as any);
+      engine.load.mockRejectedValueOnce(new Error("Audio request failed"));
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(1_000);
+      const result = await outcome;
+      expect(engine.load).toHaveBeenCalledTimes(2);
+      expect(engine.load.mock.calls[0][0].source.uri).toContain("/session/stream-one/");
+      expect(engine.load.mock.calls[1][0].source.uri).toContain("/session/fresh/");
+      expect(engine.setRequestedPlaybackState).not.toHaveBeenCalledWith("paused", expect.anything());
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", sessionId: "fresh",
+        requestedPlaybackState: "playing", isPreparingPlayback: false, error: null });
+      expect(result).toBe("recovered");
+    });
+
+    it("tries a fresh session when the reused one loads but never moves", async () => {
+      seedRecovery();
+      remember(hls("stream-one"));
+      jest.mocked(playbackApi.getPlayInfo).mockResolvedValue(hls("fresh") as any);
+      const failMovement = async () => { throw new Error("Timed out waiting for native playback movement"); };
+      engine.waitForPlaying.mockImplementationOnce(failMovement).mockImplementationOnce(failMovement);
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(1_000);
+      const result = await outcome;
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", sessionId: "fresh", error: null });
+      expect(result).toBe("recovered");
+    });
+
+    it("gives up after two real failures, keeping the position", async () => {
+      seedRecovery();
+      engine.load.mockRejectedValue(new Error("Audio request failed"));
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(5_000);
+      const result = await outcome;
+      expect(engine.load).toHaveBeenCalledTimes(2);
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "error", requestedPlaybackState: "paused",
+        queue: [], positionMs: 180_000, isPreparingPlayback: false });
+      expect(result).toBe("failed");
+    });
+
+    it("lets a slow next file take longer than 20 seconds", async () => {
+      seedTwoFiles();
+      engine.load.mockImplementation((_file: any, options: any) => new Promise((resolve) => setTimeout(
+        () => resolve({ positionMs: options.initialPositionMs, loadId: "slow", nativeState: "PLAYING" }), 40_000)));
+      const ended = service.handleTrackEnded();
+      await jest.advanceTimersByTimeAsync(41_000);
+      await ended;
+      expect(engine.load).toHaveBeenCalledTimes(1);
+      expect(playbackStore.getState()).toMatchObject({ currentTrackIndex: 1, positionMs: FILE_MS,
+        playbackState: "playing", error: null });
+    });
+
+    it("cancels a stuck next file and continues it from a transcode", async () => {
+      seedTwoFiles();
+      remember(twoFiles("stream-one"));
+      jest.mocked(playbackApi.getPlayInfo).mockResolvedValue(hls("transcoded") as any);
+      engine.load.mockImplementationOnce(() => new Promise(() => undefined));
+      const ended = service.handleTrackEnded();
+      await jest.advanceTimersByTimeAsync(13_000);
+      await ended;
+      expect(engine.load.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(playbackApi.getPlayInfo).toHaveBeenCalledWith("book", expect.objectContaining({ forceTranscode: true }));
+      expect(engine.load.mock.calls[1][1].initialPositionMs).toBe(FILE_MS);
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", sessionId: "transcoded",
+        positionMs: FILE_MS, error: null });
+    });
+
+    it("keeps the position a cross-file seek asked for when its file must be rebuilt", async () => {
+      seedTwoFiles();
+      remember(twoFiles("stream-one"));
+      jest.mocked(playbackApi.getPlayInfo).mockResolvedValue(hls("transcoded") as any);
+      engine.load.mockRejectedValueOnce(new Error("Player item failed"));
+      const seeking = playerService.seekTo(FILE_MS + 60_000, { syncProgress: false });
+      await jest.advanceTimersByTimeAsync(1_000);
+      await seeking;
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", sessionId: "transcoded",
+        currentTrackIndex: 0, positionMs: FILE_MS + 60_000, trackPositionMs: FILE_MS + 60_000 });
+    });
+
+    it("unloads after a paused cross-file seek fails, so Play starts fresh", async () => {
+      seedTwoFiles("paused");
+      engine.load.mockRejectedValueOnce(new Error("Audio request failed"));
+      const seeking = expect(playerService.seekTo(FILE_MS + 60_000, { syncProgress: false })).rejects.toThrow();
+      await jest.advanceTimersByTimeAsync(3_000);
+      await seeking;
+      expect(engine.play).not.toHaveBeenCalled();
+      expect(playbackStore.getState()).toMatchObject({ queue: [], requestedPlaybackState: "paused", isPreparingPlayback: false });
+    });
+
+    it("keeps playing after a skip into another file while buffering", async () => {
+      seedTwoFiles("loading");
+      await playerService.seekTo(FILE_MS + 60_000, { syncProgress: false });
+      expect(engine.load.mock.calls[0][1]).toMatchObject({ autoPlay: true, initialPositionMs: 60_000 });
+      expect(playbackStore.getState()).toMatchObject({ currentTrackIndex: 1, playbackState: "playing" });
+    });
+
+    it("stays paused after a skip into another file while paused", async () => {
+      seedTwoFiles("paused");
+      await playerService.seekTo(FILE_MS + 60_000, { syncProgress: false });
+      expect(engine.load.mock.calls[0][1]).toMatchObject({ autoPlay: false });
+      expect(engine.play).not.toHaveBeenCalled();
+    });
+
+    it("reloads the current file when a seek interrupts the load of the next one", async () => {
+      seedTwoFiles();
+      engine.seek = jest.fn(async () => undefined);
+      engine.load.mockImplementationOnce(() => new Promise(() => undefined));
+      const ended = service.handleTrackEnded().catch((error: Error) => error.name);
+      await jest.advanceTimersByTimeAsync(1_000);
+      await playerService.seekTo(60_000, { syncProgress: false });
+      expect(await ended).toBe("PlaybackCancelledError");
+      expect(engine.seek).not.toHaveBeenCalled();
+      expect(engine.load).toHaveBeenCalledTimes(2);
+      expect(playbackStore.getState()).toMatchObject({ currentTrackIndex: 0, positionMs: 60_000, playbackState: "playing" });
+    });
+
+    it("holds the loaded player while offline and lets it resume in place", async () => {
+      seedRecovery();
+      authStore.setState({ isOnline: false });
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      expect(engine.unload).not.toHaveBeenCalled();
+      expect(engine.pause).not.toHaveBeenCalled();
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "loading", error: null });
+      expect(playbackStore.getState().queue).toHaveLength(1);
+      authStore.setState({ isOnline: true });
+      await jest.advanceTimersByTimeAsync(2_000);
+      playbackStore.getState().actions.setPlaybackState("playing");
+      const result = await outcome;
+      expect(engine.load).not.toHaveBeenCalled();
+      expect(playbackApi.getPlayInfo).not.toHaveBeenCalled();
+      expect(result).toBe("recovered");
+    });
+
+    it("rebuilds once online if the player does not resume by itself", async () => {
+      seedRecovery();
+      authStore.setState({ isOnline: false });
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(60_000);
+      authStore.setState({ isOnline: true });
+      await jest.advanceTimersByTimeAsync(4_000);
+      expect(engine.load).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(2_000);
+      const result = await outcome;
+      expect(engine.load).toHaveBeenCalledTimes(1);
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", positionMs: 180_000 });
+      expect(result).toBe("recovered");
+    });
+
+    it("does not start playing by itself after a long time offline", async () => {
+      seedRecovery();
+      authStore.setState({ isOnline: false });
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(10 * 60_000 + 1_000);
+      const result = await outcome;
+      authStore.setState({ isOnline: true });
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(engine.load).not.toHaveBeenCalled();
+      expect(playbackStore.getState()).toMatchObject({ requestedPlaybackState: "paused", positionMs: 180_000 });
+      expect(result).toBe("failed");
+    });
+
+    it("a pause while waiting for the network ends recovery quietly", async () => {
+      seedRecovery();
+      authStore.setState({ isOnline: false });
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(1_000);
+      await service.handleNativePlaybackRequest("paused");
+      const result = await outcome;
+      authStore.setState({ isOnline: true });
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(engine.load).not.toHaveBeenCalled();
+      expect(engine.unload).not.toHaveBeenCalled();
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "paused", error: null });
+      expect(playbackStore.getState().queue).toHaveLength(1);
+      expect(result).toBe("superseded");
+    });
+
+    it("releases the preparing state when a seek cancels a rebuild", async () => {
+      seedRecovery();
+      engine.load.mockImplementationOnce(() => new Promise(() => undefined));
+      const outcome = service.recoverStream();
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(playbackStore.getState().isPreparingPlayback).toBe(true);
+      service.cancelStreamRecovery();
+      const result = await outcome;
+      expect(playbackStore.getState().isPreparingPlayback).toBe(false);
+      expect(result).toBe("superseded");
     });
   });
 });
