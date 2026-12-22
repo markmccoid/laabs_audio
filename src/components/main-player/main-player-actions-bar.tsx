@@ -14,7 +14,7 @@ import type { PlayerColors } from "./main-player-colors";
 import { SymbolView } from "expo-symbols";
 import type { ComponentProps, ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
@@ -136,10 +136,13 @@ const ActionIconButton = ({
 
 // BookTimeSlider sits above this bar with zIndex 10 so its scrub bubble can follow the
 // finger down over the controls. While the rate gesture runs, the bar must win instead,
-// or the dragged hare icon and rate bubble slide under the progress/chapter card.
+// or the dragged rate bubble slides under the progress/chapter card.
 const ACTIONS_BAR_RAISED_Z_INDEX = 20;
-// Long enough for the icon and bubble springs to settle back after release.
+// Long enough for the bubble springs to settle back after release.
 const ACTIONS_BAR_LOWER_DELAY_MS = 450;
+
+// Furthest the rate bubble's center gets to the left screen edge when dragged there.
+const RATE_BUBBLE_EDGE_MARGIN = 64;
 
 const RaiseActionsBarContext = createContext<(raised: boolean) => void>(() => undefined);
 
@@ -154,13 +157,11 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
   const lastGestureFinalizeAtRef = useRef(0);
   const setActionsBarRaised = useContext(RaiseActionsBarContext);
   const {
+    bubbleOffsetX,
     bubbleOffsetY,
     bubbleProgress,
     displayRate,
-    dragOffsetX,
-    dragOffsetY,
     gesture,
-    iconPressed,
     targetLibraryItemId,
   } = usePlaybackRateGesture({
     libraryItemId,
@@ -174,17 +175,13 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
     },
   });
 
-  const iconAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: dragOffsetX.value },
-      { translateY: dragOffsetY.value },
-      { scale: interpolate(iconPressed.value, [0, 1], [1, 1.18]) },
-    ],
-  }));
-
+  // The rate label stays put; only the bubble follows the finger (up or left).
+  const { width: windowWidth } = useWindowDimensions();
+  const maxBubbleTravelX = windowWidth - 2 * RATE_BUBBLE_EDGE_MARGIN;
   const bubbleAnimatedStyle = useAnimatedStyle(() => ({
     opacity: bubbleProgress.value,
     transform: [
+      { translateX: Math.max(bubbleOffsetX.value, -maxBubbleTravelX) },
       { translateY: interpolate(bubbleProgress.value, [0, 1], [8, -26]) + bubbleOffsetY.value },
       { scale: interpolate(bubbleProgress.value, [0, 1], [0.82, 1]) },
     ],
@@ -209,12 +206,12 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
         style={[
           {
             position: "absolute",
-            top: -18,
-            minWidth: 66,
-            borderRadius: 12,
+            top: -32,
+            minWidth: 92,
+            borderRadius: 18,
             borderCurve: "continuous",
-            paddingHorizontal: 10,
-            paddingVertical: 4,
+            paddingHorizontal: 14,
+            paddingVertical: 7,
             backgroundColor: colors.solid,
             alignItems: "center",
             justifyContent: "center",
@@ -228,7 +225,7 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
           selectable
           style={{
             color: colors.onSolid,
-            fontSize: 14,
+            fontSize: 22,
             fontWeight: "700",
             fontVariant: ["tabular-nums"],
           }}
@@ -238,7 +235,7 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
       </Animated.View>
 
       <GestureDetector gesture={gesture}>
-        <Animated.View style={iconAnimatedStyle}>
+        <View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Rate"
@@ -274,7 +271,7 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
               </Text>
             </View>
           </Pressable>
-        </Animated.View>
+        </View>
       </GestureDetector>
     </View>
   );

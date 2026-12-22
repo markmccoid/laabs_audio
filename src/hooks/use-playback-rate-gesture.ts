@@ -69,6 +69,7 @@ export const usePlaybackRateGesture = ({
 
   const dragOffsetX = useSharedValue(0);
   const dragOffsetY = useSharedValue(0);
+  const bubbleOffsetX = useSharedValue(0);
   const bubbleOffsetY = useSharedValue(0);
   const bubbleProgress = useSharedValue(0);
   const iconPressed = useSharedValue(0);
@@ -120,6 +121,7 @@ export const usePlaybackRateGesture = ({
       lockedAxis.value = "none";
       dragOffsetX.value = 0;
       dragOffsetY.value = 0;
+      bubbleOffsetX.value = 0;
       bubbleOffsetY.value = 0;
       iconPressed.value = 1;
       bubbleProgress.value = withSpring(1, { damping: 16, stiffness: 180 });
@@ -151,7 +153,8 @@ export const usePlaybackRateGesture = ({
         if (lockedAxis.value === "y") {
           dragOffsetX.value = 0;
           dragOffsetY.value = event.translationY;
-          bubbleOffsetY.value = event.translationY;
+          bubbleOffsetX.value = 0;
+          bubbleOffsetY.value = Math.min(0, event.translationY);
           nextRate = normalizeRateWorklet(
             startRate.value + Math.max(0, -event.translationY / PIXELS_PER_STEP) * RATE_STEP,
             effectiveMinRate,
@@ -160,6 +163,7 @@ export const usePlaybackRateGesture = ({
         } else if (lockedAxis.value === "x") {
           dragOffsetX.value = event.translationX;
           dragOffsetY.value = 0;
+          bubbleOffsetX.value = Math.min(0, event.translationX);
           bubbleOffsetY.value = 0;
           nextRate = normalizeRateWorklet(
             startRate.value - Math.max(0, -event.translationX / PIXELS_PER_STEP) * RATE_STEP,
@@ -187,6 +191,7 @@ export const usePlaybackRateGesture = ({
       // ~0.8 damping ratio: one small settle instead of a wobble back into place.
       dragOffsetX.value = withSpring(0, RETURN_SPRING);
       dragOffsetY.value = withSpring(0, RETURN_SPRING);
+      bubbleOffsetX.value = withSpring(0, RETURN_SPRING);
       bubbleOffsetY.value = withSpring(0, RETURN_SPRING);
       runOnJS(notifyGestureFinalize)();
     });
@@ -195,6 +200,7 @@ export const usePlaybackRateGesture = ({
     displayRate,
     dragOffsetX,
     dragOffsetY,
+    bubbleOffsetX,
     bubbleOffsetY,
     bubbleProgress,
     iconPressed,
