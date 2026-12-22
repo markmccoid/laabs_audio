@@ -312,7 +312,10 @@ export const resolveSleepTimerStatus = (
   }
 
   if (activeTimer.mode === "minutes") {
-    const remainingMs = Math.max(0, (activeTimer.endsAtMs ?? nowMs) - nowMs);
+    // The caller's clock only ticks while a timer runs, so right after one starts (or is
+    // adjusted, which restarts it) `nowMs` can predate it and overstate the time left.
+    const currentMs = Math.max(nowMs, activeTimer.startedAtMs);
+    const remainingMs = Math.max(0, (activeTimer.endsAtMs ?? currentMs) - currentMs);
     const remainingMinutes = Math.max(1, Math.ceil(remainingMs / 60_000));
     return {
       isActive: true,

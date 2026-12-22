@@ -1,3 +1,4 @@
+import { getRelativeLuminance } from "@/theme/accent-color";
 import {
   buildBackgroundPalette,
   extractSwatches,
@@ -119,6 +120,27 @@ describe("buildBackgroundPalette", () => {
     expect(isNeutral).toBe(true);
     const accentHue = hueOf(ACCENT);
     expect(Math.abs(hueOf(colors[0]) - accentHue)).toBeLessThan(0.3);
+  });
+
+  it("takes the deep color from the main color, not a small detail", () => {
+    const greyWithBadge = extractSwatches([
+      ...fill(92, [92, 90, 91]),
+      ...fill(8, [250, 240, 150]),
+    ]);
+    expect(chromaOf(buildBackgroundPalette(greyWithBadge, "light", ACCENT).deep)).toBeLessThan(0.02);
+    expect(chromaOf(buildBackgroundPalette(redCover, "light", ACCENT).deep)).toBeGreaterThan(0.06);
+  });
+
+  it("gives white text at least 7:1 contrast on the deep color for any cover", () => {
+    const covers = [
+      [255, 255, 255], [0, 0, 0], [250, 210, 30], [30, 90, 200], [60, 220, 90], [205, 30, 45],
+    ].map((rgb) => extractSwatches(fill(10, rgb as [number, number, number])));
+    for (const cover of [...covers, []]) {
+      for (const mode of ["light", "dark"] as const) {
+        const { deep } = buildBackgroundPalette(cover, mode, ACCENT);
+        expect(1.05 / (getRelativeLuminance(deep) + 0.05)).toBeGreaterThan(7);
+      }
+    }
   });
 
   it("returns a neutral palette when there are no swatches", () => {

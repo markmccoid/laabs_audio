@@ -3,9 +3,19 @@ import { useBookPlaybackRate, useDeviceBooksActions } from "@/store/device-books
 import { useSettingsStore } from "@/store/settings-store";
 import { useCallback, useEffect, useState } from "react";
 import { Gesture } from "react-native-gesture-handler";
-import { runOnJS, useSharedValue, withSpring } from "react-native-reanimated";
+import { Easing, runOnJS, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 const RETURN_SPRING = { damping: 26, stiffness: 260 };
+// The bubble springs into place on press. Once the drag starts, the spring is cut short so
+// only the finger moves the bubble.
+const BUBBLE_POP_SPRING = { damping: 16, stiffness: 180 };
+const BUBBLE_POP_SETTLE = { duration: 90, easing: Easing.out(Easing.quad) };
+// Opacity and the release run on timings: a spring overshoots, which flickers the bubble
+// while it is held and flashes it back in after it has faded.
+const BUBBLE_FADE_IN = { duration: 200, easing: Easing.out(Easing.cubic) };
+// Fades out faster than it returns, so it is gone before it gets home.
+const BUBBLE_FADE_OUT = { duration: 300, easing: Easing.out(Easing.quad) };
+const BUBBLE_RETURN = { duration: 420, easing: Easing.out(Easing.cubic) };
 
 const DEFAULT_MIN_RATE = 0.25;
 const DEFAULT_MAX_RATE = 4.0;
@@ -69,8 +79,10 @@ export const usePlaybackRateGesture = ({
 
   const dragOffsetX = useSharedValue(0);
   const dragOffsetY = useSharedValue(0);
+  const bubbleOffsetX = useSharedValue(0);
   const bubbleOffsetY = useSharedValue(0);
   const bubbleProgress = useSharedValue(0);
+  const bubblePop = useSharedValue(0);
   const iconPressed = useSharedValue(0);
   const startRate = useSharedValue(currentRate);
   const pendingRate = useSharedValue(currentRate);
@@ -120,9 +132,11 @@ export const usePlaybackRateGesture = ({
       lockedAxis.value = "none";
       dragOffsetX.value = 0;
       dragOffsetY.value = 0;
+      bubbleOffsetX.value = 0;
       bubbleOffsetY.value = 0;
       iconPressed.value = 1;
-      bubbleProgress.value = withSpring(1, { damping: 16, stiffness: 180 });
+      bubbleProgress.value = withTiming(1, BUBBLE_FADE_IN);
+      bubblePop.value = withSpring(1, BUBBLE_POP_SPRING);
       runOnJS(notifyGestureStart)();
     })
     .onUpdate((event) => {
@@ -146,12 +160,14 @@ export const usePlaybackRateGesture = ({
           (absTranslationX >= AXIS_LOCK_THRESHOLD_PX || absTranslationY >= AXIS_LOCK_THRESHOLD_PX)
         ) {
           lockedAxis.value = absTranslationY >= absTranslationX ? "y" : "x";
+          bubblePop.value = withTiming(1, BUBBLE_POP_SETTLE);
         }
 
         if (lockedAxis.value === "y") {
           dragOffsetX.value = 0;
           dragOffsetY.value = event.translationY;
-          bubbleOffsetY.value = event.translationY;
+          bubbleOffsetX.value = 0;
+          bubbleOffsetY.value = Math.min(0, event.translationY);
           nextRate = normalizeRateWorklet(
             startRate.value + Math.max(0, -event.translationY / PIXELS_PER_STEP) * RATE_STEP,
             effectiveMinRate,
@@ -160,6 +176,7 @@ export const usePlaybackRateGesture = ({
         } else if (lockedAxis.value === "x") {
           dragOffsetX.value = event.translationX;
           dragOffsetY.value = 0;
+          bubbleOffsetX.value = Math.min(0, event.translationX);
           bubbleOffsetY.value = 0;
           nextRate = normalizeRateWorklet(
             startRate.value - Math.max(0, -event.translationX / PIXELS_PER_STEP) * RATE_STEP,
@@ -183,11 +200,13 @@ export const usePlaybackRateGesture = ({
     .onFinalize(() => {
       lockedAxis.value = "none";
       iconPressed.value = 0;
-      bubbleProgress.value = withSpring(0, { damping: 18, stiffness: 220 });
+      bubbleProgress.value = withTiming(0, BUBBLE_FADE_OUT);
+      bubblePop.value = withTiming(0, BUBBLE_FADE_OUT);
       // ~0.8 damping ratio: one small settle instead of a wobble back into place.
       dragOffsetX.value = withSpring(0, RETURN_SPRING);
       dragOffsetY.value = withSpring(0, RETURN_SPRING);
-      bubbleOffsetY.value = withSpring(0, RETURN_SPRING);
+      bubbleOffsetX.value = withTiming(0, BUBBLE_RETURN);
+      bubbleOffsetY.value = withTiming(0, BUBBLE_RETURN);
       runOnJS(notifyGestureFinalize)();
     });
 
@@ -195,7 +214,9 @@ export const usePlaybackRateGesture = ({
     displayRate,
     dragOffsetX,
     dragOffsetY,
+    bubbleOffsetX,
     bubbleOffsetY,
+    bubblePop,
     bubbleProgress,
     iconPressed,
     gesture,

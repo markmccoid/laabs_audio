@@ -6,22 +6,32 @@ import {
   useResolvedEpisodeListeningOwnerKey,
 } from "@/podcast/episode-bookmarks-store";
 import { useSleepTimerStatus } from "@/player";
-import {
-  selectLocalBookmarksForBook,
-  useDeviceBooksStore,
-} from "@/store/device-books-store";
-import { useThemeColors } from "@/theme/use-app-theme";
+import { selectLocalBookmarksForBook, useDeviceBooksStore } from "@/store/device-books-store";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { router } from "expo-router";
+import { useAmbientControlState } from "./main-player-ambient-control";
+import type { PlayerColors } from "./main-player-colors";
 import { SymbolView } from "expo-symbols";
 import type { ComponentProps, ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { interpolate, useAnimatedStyle } from "react-native-reanimated";
 
+const ACTION_ICON_CIRCLE = 40;
+const ACTION_ICON_SIZE = 26;
+
+const PlayerColorsContext = createContext<PlayerColors | null>(null);
+
+const usePlayerColors = () => {
+  const colors = useContext(PlayerColorsContext);
+  if (!colors) throw new Error("Player actions must be rendered inside PlayerActionsFrame");
+  return colors;
+};
+
 type MainPlayerActionsBarProps = {
   libraryItemId?: string;
+  playerColors: PlayerColors;
 };
 
 type EpisodeMainPlayerActionsBarProps = MainPlayerActionsBarProps & {
@@ -48,7 +58,7 @@ const ActionIconButton = ({
   badgeCount,
   isActive = false,
 }: ActionIconButtonProps) => {
-  const themeColors = useThemeColors();
+  const colors = usePlayerColors();
   const showBadge = typeof badgeCount === "number" && badgeCount > 0;
   const badgeLabel = badgeCount && badgeCount > 99 ? "99+" : String(badgeCount ?? 0);
 
@@ -65,26 +75,26 @@ const ActionIconButton = ({
         // fixed 70pt each overflows the frame at iPhone-SE width. Sharing the
         // row means the bar fits any width and any button count.
         flex: 1,
-        paddingVertical: 4,
+        paddingVertical: 2,
         opacity: disabled ? 0.45 : pressed ? 0.72 : 1,
       })}
     >
       <View style={{ position: "relative" }}>
         <View
           style={{
-            width: 42,
-            height: 42,
-            borderRadius: 21,
+            width: ACTION_ICON_CIRCLE,
+            height: ACTION_ICON_CIRCLE,
+            borderRadius: ACTION_ICON_CIRCLE / 2,
             borderCurve: "continuous",
             alignItems: "center",
             justifyContent: "center",
-            backgroundColor: isActive ? themeColors.accent : themeColors.bg,
+            backgroundColor: isActive ? colors.solid : "transparent",
           }}
         >
           <SymbolView
             name={icon}
-            size={35}
-            tintColor={isActive ? themeColors.accentForeground : themeColors.accent}
+            size={ACTION_ICON_SIZE}
+            tintColor={isActive ? colors.onSolid : colors.text}
           />
         </View>
         {showBadge ? (
@@ -98,21 +108,18 @@ const ActionIconButton = ({
               height: 18,
               borderRadius: 9,
               borderCurve: "continuous",
-              backgroundColor: themeColors.bg,
-              // backgroundColor: themeColors.accent,
+              backgroundColor: colors.solid,
               alignItems: "center",
               justifyContent: "center",
               borderWidth: 1,
-              borderColor: themeColors.accent,
-              // borderColor: themeColors.surface,
+              borderColor: colors.background,
             }}
           >
             <Text
               maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
               selectable
               style={{
-                // color: "#ffffff",
-                color: themeColors.accent,
+                color: colors.onSolid,
                 fontSize: 10,
                 fontWeight: "700",
                 fontVariant: ["tabular-nums"],
@@ -129,10 +136,13 @@ const ActionIconButton = ({
 
 // BookTimeSlider sits above this bar with zIndex 10 so its scrub bubble can follow the
 // finger down over the controls. While the rate gesture runs, the bar must win instead,
-// or the dragged hare icon and rate bubble slide under the progress/chapter card.
+// or the dragged rate bubble slides under the progress/chapter card.
 const ACTIONS_BAR_RAISED_Z_INDEX = 20;
-// Long enough for the icon and bubble springs to settle back after release.
+// Long enough for the bubble to fade and return after release.
 const ACTIONS_BAR_LOWER_DELAY_MS = 450;
+
+// Furthest the rate bubble's center gets to the left screen edge when dragged there.
+const RATE_BUBBLE_EDGE_MARGIN = 64;
 
 const RaiseActionsBarContext = createContext<(raised: boolean) => void>(() => undefined);
 
@@ -142,18 +152,17 @@ type RateActionButtonProps = {
 };
 
 const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => {
-  const themeColors = useThemeColors();
+  const colors = usePlayerColors();
   const lastGestureStartAtRef = useRef(0);
   const lastGestureFinalizeAtRef = useRef(0);
   const setActionsBarRaised = useContext(RaiseActionsBarContext);
   const {
+    bubbleOffsetX,
     bubbleOffsetY,
+    bubblePop,
     bubbleProgress,
     displayRate,
-    dragOffsetX,
-    dragOffsetY,
     gesture,
-    iconPressed,
     targetLibraryItemId,
   } = usePlaybackRateGesture({
     libraryItemId,
@@ -167,19 +176,15 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
     },
   });
 
-  const iconAnimatedStyle = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: dragOffsetX.value },
-      { translateY: dragOffsetY.value },
-      { scale: interpolate(iconPressed.value, [0, 1], [1, 1.18]) },
-    ],
-  }));
-
+  // The rate label stays put; only the bubble follows the finger (up or left).
+  const { width: windowWidth } = useWindowDimensions();
+  const maxBubbleTravelX = windowWidth - 2 * RATE_BUBBLE_EDGE_MARGIN;
   const bubbleAnimatedStyle = useAnimatedStyle(() => ({
     opacity: bubbleProgress.value,
     transform: [
-      { translateY: interpolate(bubbleProgress.value, [0, 1], [8, -26]) + bubbleOffsetY.value },
-      { scale: interpolate(bubbleProgress.value, [0, 1], [0.82, 1]) },
+      { translateX: Math.max(bubbleOffsetX.value, -maxBubbleTravelX) },
+      { translateY: interpolate(bubblePop.value, [0, 1], [8, -26]) + bubbleOffsetY.value },
+      { scale: interpolate(bubblePop.value, [0, 1], [0.82, 1]) },
     ],
   }));
 
@@ -196,19 +201,19 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
   };
 
   return (
-    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 4 }}>
+    <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 2 }}>
       <Animated.View
         pointerEvents="none"
         style={[
           {
             position: "absolute",
-            top: -18,
-            minWidth: 66,
-            borderRadius: 12,
+            top: -32,
+            minWidth: 92,
+            borderRadius: 18,
             borderCurve: "continuous",
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-            backgroundColor: themeColors.accent,
+            paddingHorizontal: 14,
+            paddingVertical: 7,
+            backgroundColor: colors.solid,
             alignItems: "center",
             justifyContent: "center",
             boxShadow: "0 10px 18px rgba(15, 23, 42, 0.18)",
@@ -220,8 +225,8 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
           maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
           selectable
           style={{
-            color: themeColors.accentForeground,
-            fontSize: 14,
+            color: colors.onSolid,
+            fontSize: 22,
             fontWeight: "700",
             fontVariant: ["tabular-nums"],
           }}
@@ -231,52 +236,55 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
       </Animated.View>
 
       <GestureDetector gesture={gesture}>
-        <Animated.View style={iconAnimatedStyle}>
+        <View>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Rate"
+            accessibilityValue={{ text: `${displayRate.toFixed(2)}x` }}
             accessibilityHint="Tap to open playback rate controls. Long press and drag up to increase or left to decrease."
             disabled={!targetLibraryItemId}
             onPress={handlePress}
             style={({ pressed }) => ({
               alignItems: "center",
               justifyContent: "center",
-              // The 42pt icon plus Apple's minimum tap target — the cell around
-              // it is now flex-sized, so this can no longer widen the row.
-              minWidth: 44,
               opacity: !targetLibraryItemId ? 0.45 : pressed ? 0.72 : 1,
             })}
           >
             <View
               style={{
-                width: 42,
-                height: 42,
-                borderRadius: 21,
-                borderCurve: "continuous",
+                minWidth: 52,
+                height: ACTION_ICON_CIRCLE,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: themeColors.bg,
               }}
             >
-              <SymbolView name="hare.fill" size={35} tintColor={themeColors.accent} />
+              <Text
+                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+                numberOfLines={1}
+                style={{
+                  color: colors.text,
+                  fontSize: 16,
+                  fontWeight: "700",
+                  fontVariant: ["tabular-nums"],
+                }}
+              >
+                {displayRate.toFixed(2)}x
+              </Text>
             </View>
           </Pressable>
-        </Animated.View>
+        </View>
       </GestureDetector>
-
-      <Text
-        className="text-text-muted"
-        maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-        style={{ marginTop: -1, fontSize: 12, fontVariant: ["tabular-nums"] }}
-      >
-        {displayRate.toFixed(2)}x
-      </Text>
     </View>
   );
 };
 
-const PlayerActionsFrame = ({ children }: { children: ReactNode }) => {
-  const themeColors = useThemeColors();
+const PlayerActionsFrame = ({
+  children,
+  colors,
+}: {
+  children: ReactNode;
+  colors: PlayerColors;
+}) => {
   const [isRaised, setIsRaised] = useState(false);
   const lowerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -303,25 +311,21 @@ const PlayerActionsFrame = ({ children }: { children: ReactNode }) => {
   );
 
   return (
-    <RaiseActionsBarContext.Provider value={setRaised}>
-      <View
-        style={{
-          zIndex: isRaised ? ACTIONS_BAR_RAISED_Z_INDEX : 0,
-          paddingVertical: 8,
-          paddingHorizontal: 12,
-          borderRadius: 18,
-          borderCurve: "continuous",
-          backgroundColor: themeColors.surface,
-          borderWidth: 1,
-          borderColor: themeColors.border,
-          boxShadow: "0 10px 18px rgba(15, 23, 42, 0.08)",
-        }}
-      >
-        <View style={{ flexDirection: "row", justifyContent: "space-around", alignItems: "center" }}>
-          {children}
+    <PlayerColorsContext.Provider value={colors}>
+      <RaiseActionsBarContext.Provider value={setRaised}>
+        <View
+          style={{
+            zIndex: isRaised ? ACTIONS_BAR_RAISED_Z_INDEX : 0,
+          }}
+        >
+          <View
+            style={{ flexDirection: "row", justifyContent: "space-around", alignItems: "center" }}
+          >
+            {children}
+          </View>
         </View>
-      </View>
-    </RaiseActionsBarContext.Provider>
+      </RaiseActionsBarContext.Provider>
+    </PlayerColorsContext.Provider>
   );
 };
 
@@ -339,12 +343,26 @@ const SleepTimerAction = () => {
   );
 };
 
+const AmbientAction = ({ libraryItemId }: { libraryItemId?: string }) => {
+  const { isAvailable, hasTrack } = useAmbientControlState(libraryItemId);
+  if (!isAvailable) return null;
+  return (
+    <ActionIconButton
+      icon="speaker.wave.2.fill"
+      label={hasTrack ? "Change ambient track" : "Add ambient track"}
+      onPress={() => router.push("/player-ambient")}
+      isActive={hasTrack}
+    />
+  );
+};
+
 export const EpisodeMainPlayerActionsBar = ({
   libraryItemId,
   episodeId,
   episodeTitle,
   podcastTitle,
   durationSeconds = 0,
+  playerColors,
 }: EpisodeMainPlayerActionsBarProps) => {
   const identity = {
     libraryItemId: libraryItemId ?? "",
@@ -361,8 +379,9 @@ export const EpisodeMainPlayerActionsBar = ({
   const disabled = !libraryItemId || !episodeId;
 
   return (
-    <PlayerActionsFrame>
+    <PlayerActionsFrame colors={playerColors}>
       <SleepTimerAction />
+      <AmbientAction libraryItemId={libraryItemId} />
       <ActionIconButton
         icon="bookmark.fill"
         label={
@@ -394,7 +413,7 @@ export const EpisodeMainPlayerActionsBar = ({
   );
 };
 
-const MainPlayerActionsBar = ({ libraryItemId }: MainPlayerActionsBarProps) => {
+const MainPlayerActionsBar = ({ libraryItemId, playerColors }: MainPlayerActionsBarProps) => {
   useGetUserServerState();
   const resolvedUserKey = useResolvedListeningOwnerKey(libraryItemId);
   const bookmarkCount = useDeviceBooksStore((state) => {
@@ -433,13 +452,12 @@ const MainPlayerActionsBar = ({ libraryItemId }: MainPlayerActionsBarProps) => {
   };
 
   return (
-    <PlayerActionsFrame>
+    <PlayerActionsFrame colors={playerColors}>
       <SleepTimerAction />
+      <AmbientAction libraryItemId={libraryItemId} />
       <ActionIconButton
         icon="bookmark.fill"
-        label={
-          bookmarkCount > 0 ? `Open bookmarks, ${bookmarkCount} available` : "Open bookmarks"
-        }
+        label={bookmarkCount > 0 ? `Open bookmarks, ${bookmarkCount} available` : "Open bookmarks"}
         onPress={openBookmarks}
         disabled={!libraryItemId}
         badgeCount={bookmarkCount}

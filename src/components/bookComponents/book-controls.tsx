@@ -1,3 +1,4 @@
+import type { PlayerColors } from "@/components/main-player/main-player-colors";
 import { playbackStore, playerService, usePlaybackStore } from "@/player";
 import { usePlaybackControls } from "@/player/use-playback-controls";
 import { isPlaybackControlTarget, resolvePlaybackControls } from "@/player/playback-controls-policy";
@@ -22,6 +23,8 @@ type Props = {
    * actually started playback. The caller owns the user setting behind it.
    */
   openMainPlayerOnStart?: boolean;
+  /** Set on the main player: drops the card and draws straight on its background. */
+  playerColors?: PlayerColors;
 };
 
 type ControlButtonProps = {
@@ -103,6 +106,7 @@ const BookControls = ({
   libraryItemId,
   variant = "full",
   openMainPlayerOnStart = false,
+  playerColors,
 }: Props) => {
   const themeColors = useThemeColors();
   const isOnline = useAuthStore((state) => state.isOnline);
@@ -143,7 +147,11 @@ const BookControls = ({
   const previousChapterIcon: SFSymbol = "backward.end.fill";
   const nextChapterIcon: SFSymbol = "forward.end.fill";
 
-  const baseTintColor = canControl || canToggle ? themeColors.text : themeColors.textMuted;
+  const baseTintColor =
+    canControl || canToggle
+      ? (playerColors?.text ?? themeColors.text)
+      : (playerColors?.textMuted ?? themeColors.textMuted);
+  const pressedBackgroundColor = playerColors?.control ?? themeColors.bg;
 
   // Only after playback actually started — a failed start keeps the user on the book.
   const openMainPlayerAfterStart = () => {
@@ -217,22 +225,26 @@ const BookControls = ({
   return (
     <View style={{ width: "100%", gap: 12 }}>
       <View
-        style={{
-          borderRadius: 28,
-          borderCurve: "continuous",
-          backgroundColor: themeColors.surface,
-          paddingVertical: 16,
-          paddingHorizontal: 12,
-          boxShadow: "0 18px 30px rgba(15, 23, 42, 0.12)",
-          borderWidth: 1,
-          borderColor: themeColors.border,
-        }}
+        style={
+          playerColors
+            ? undefined
+            : {
+                borderRadius: 28,
+                borderCurve: "continuous",
+                backgroundColor: themeColors.surface,
+                paddingVertical: 16,
+                paddingHorizontal: 12,
+                boxShadow: "0 18px 30px rgba(15, 23, 42, 0.12)",
+                borderWidth: 1,
+                borderColor: themeColors.border,
+              }
+        }
       >
         <View
           style={{
             flexDirection: "row",
             alignItems: "center",
-            justifyContent: "center",
+            justifyContent: playerColors ? "space-between" : "center",
             gap: 10,
           }}
         >
@@ -243,7 +255,7 @@ const BookControls = ({
             disabled={!canUseChapterControls}
             iconSize={24}
             tintColor={baseTintColor}
-            pressedBackgroundColor={themeColors.bg}
+            pressedBackgroundColor={pressedBackgroundColor}
           />
           <ControlButton
             accessibilityLabel={`Skip back ${seekBackwardSeconds} seconds`}
@@ -252,7 +264,7 @@ const BookControls = ({
             disabled={!canControl}
             iconSize={28}
             tintColor={baseTintColor}
-            pressedBackgroundColor={themeColors.bg}
+            pressedBackgroundColor={pressedBackgroundColor}
           />
           <Pressable
             accessibilityRole="button"
@@ -266,13 +278,14 @@ const BookControls = ({
               borderCurve: "continuous",
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: canToggle ? themeColors.accent : themeColors.textMuted,
+              backgroundColor:
+                playerColors?.solid ?? (canToggle ? themeColors.accent : themeColors.textMuted),
               opacity: !canToggle ? 0.55 : pressed ? 0.85 : 1,
               transform: [{ scale: pressed ? 0.98 : 1 }],
               boxShadow: "0 14px 24px rgba(15, 23, 42, 0.25)",
             })}
           >
-            <SymbolView name={action === "pause" ? "pause.fill" : "play.fill"} size={34} tintColor="#f8fafc" />
+            <SymbolView name={action === "pause" ? "pause.fill" : "play.fill"} size={34} tintColor={playerColors?.onSolid ?? "#f8fafc"} />
           </Pressable>
           <ControlButton
             accessibilityLabel={`Skip forward ${seekForwardSeconds} seconds`}
@@ -281,7 +294,7 @@ const BookControls = ({
             disabled={!canControl}
             iconSize={28}
             tintColor={baseTintColor}
-            pressedBackgroundColor={themeColors.bg}
+            pressedBackgroundColor={pressedBackgroundColor}
           />
           <ControlButton
             accessibilityLabel="Next chapter"
@@ -290,7 +303,7 @@ const BookControls = ({
             disabled={!canUseChapterControls}
             iconSize={24}
             tintColor={baseTintColor}
-            pressedBackgroundColor={themeColors.bg}
+            pressedBackgroundColor={pressedBackgroundColor}
           />
         </View>
       </View>

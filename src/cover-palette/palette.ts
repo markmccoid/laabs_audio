@@ -9,6 +9,8 @@ export type ThemeMode = "light" | "dark";
 export type CoverBackgroundPalette = {
   /** Background colors, most prominent first: [primary, secondary, accent, depth]. */
   colors: [string, string, string, string];
+  /** One solid, deep color from the cover's main hue. White text stays readable on it in both themes. */
+  deep: string;
   /** The cover's own dominant color, untamed — for placeholders behind the image. */
   dominant: string;
   /** True when the cover had no usable color and the fallback hue was used. */
@@ -210,6 +212,8 @@ const SLOTS: Record<ThemeMode, [Slot, Slot, Slot, Slot]> = {
   ],
 };
 
+const DEEP_SLOT: Slot = { lightness: 0.31, maxChroma: 0.075 };
+
 /** Hue distance in radians, 0..π. */
 const hueGap = (x: number, y: number) => {
   const d = Math.abs(x - y) % (2 * Math.PI);
@@ -242,7 +246,8 @@ export const buildBackgroundPalette = (
     const colors = slots.map((slot, i) =>
       oklchToHex(slot.lightness, NEUTRAL_CHROMA * (i === 3 ? 0.5 : 1), fallbackHue),
     ) as CoverBackgroundPalette["colors"];
-    return { colors, dominant, isNeutral: true };
+    const deep = oklchToHex(DEEP_SLOT.lightness, NEUTRAL_CHROMA, fallbackHue);
+    return { colors, deep, dominant, isNeutral: true };
   }
 
   // A second hue only joins when it is a real part of the cover; a small yellow
@@ -270,7 +275,16 @@ export const buildBackgroundPalette = (
     return oklchToHex(slot.lightness, Math.min(chroma, slot.maxChroma), hue);
   }) as CoverBackgroundPalette["colors"];
 
-  return { colors, dominant, isNeutral: false };
+  // A solid color has to read as the cover's main color, so a small detail (a yellow
+  // badge on a grey cover) does not get to set it.
+  const deepSource = primary.weight >= MIN_SECONDARY_WEIGHT ? primary : swatches[0];
+  const deep = oklchToHex(
+    DEEP_SLOT.lightness,
+    Math.min(chromaOf(deepSource), DEEP_SLOT.maxChroma),
+    hueOf(deepSource),
+  );
+
+  return { colors, deep, dominant, isNeutral: false };
 };
 
 // ---------------------------------------------------------------------------
