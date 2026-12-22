@@ -3,9 +3,13 @@ import { useBookPlaybackRate, useDeviceBooksActions } from "@/store/device-books
 import { useSettingsStore } from "@/store/settings-store";
 import { useCallback, useEffect, useState } from "react";
 import { Gesture } from "react-native-gesture-handler";
-import { runOnJS, useSharedValue, withSpring } from "react-native-reanimated";
+import { Easing, runOnJS, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 const RETURN_SPRING = { damping: 26, stiffness: 260 };
+// The bubble leaves on timings, not springs: a spring overshoots 0 and rebounds, which
+// flashes the bubble back in after it has faded. It is gone before it gets home.
+const BUBBLE_FADE_OUT = { duration: 300, easing: Easing.out(Easing.quad) };
+const BUBBLE_RETURN = { duration: 420, easing: Easing.out(Easing.cubic) };
 
 const DEFAULT_MIN_RATE = 0.25;
 const DEFAULT_MAX_RATE = 4.0;
@@ -187,12 +191,12 @@ export const usePlaybackRateGesture = ({
     .onFinalize(() => {
       lockedAxis.value = "none";
       iconPressed.value = 0;
-      bubbleProgress.value = withSpring(0, { damping: 18, stiffness: 220 });
+      bubbleProgress.value = withTiming(0, BUBBLE_FADE_OUT);
       // ~0.8 damping ratio: one small settle instead of a wobble back into place.
       dragOffsetX.value = withSpring(0, RETURN_SPRING);
       dragOffsetY.value = withSpring(0, RETURN_SPRING);
-      bubbleOffsetX.value = withSpring(0, RETURN_SPRING);
-      bubbleOffsetY.value = withSpring(0, RETURN_SPRING);
+      bubbleOffsetX.value = withTiming(0, BUBBLE_RETURN);
+      bubbleOffsetY.value = withTiming(0, BUBBLE_RETURN);
       runOnJS(notifyGestureFinalize)();
     });
 

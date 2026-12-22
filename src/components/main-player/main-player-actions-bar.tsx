@@ -138,7 +138,7 @@ const ActionIconButton = ({
 // finger down over the controls. While the rate gesture runs, the bar must win instead,
 // or the dragged rate bubble slides under the progress/chapter card.
 const ACTIONS_BAR_RAISED_Z_INDEX = 20;
-// Long enough for the bubble springs to settle back after release.
+// Long enough for the bubble to fade and return after release.
 const ACTIONS_BAR_LOWER_DELAY_MS = 450;
 
 // Furthest the rate bubble's center gets to the left screen edge when dragged there.
