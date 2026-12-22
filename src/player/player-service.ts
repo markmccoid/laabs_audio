@@ -4983,7 +4983,7 @@ class PlayerService {
 
     let rebuilt = false;
     try {
-      if (targetIndex !== state.currentTrackIndex || this.transportStale || (options?.commandId && nativeListeningPosition.capability() === "native")) {
+      const reload = async () => {
         const result = await this.loadTrack(targetIndex, {
           initialPositionMs: trackPositionMs,
           autoPlay: isPlaying,
@@ -4991,8 +4991,23 @@ class PlayerService {
           positionCommandId: options?.commandId,
         });
         rebuilt = result === "recovered";
+      };
+      if (targetIndex !== state.currentTrackIndex || this.transportStale) {
+        await reload();
       } else {
-        await this.engine.seek(trackPositionMs, { reason: options?.progressSyncReason ?? "seek" });
+        const requestRevision = this.playbackRequestRevision;
+        try {
+          await this.engine.seek(trackPositionMs, { reason: options?.progressSyncReason ?? "seek" });
+        } catch (error) {
+          // Auto Rewind runs before Play. If the loaded audio can no longer seek (a stream
+          // paused for a long time), reload it rather than failing the Play. A Pause since then
+          // leaves nothing to reload for.
+          if (options?.progressSyncReason !== "auto_rewind" || actionEpoch !== this.playbackActionEpoch ||
+              requestRevision !== this.playbackRequestRevision ||
+              error instanceof PlaybackCancelledError || error instanceof PlaybackStorageFailureError) throw error;
+          this.playbackTrace("autoRewind:seek-failed → reload");
+          await reload();
+        }
       }
     } catch (error) {
       displayedListeningPositionStore

@@ -1,8 +1,10 @@
 import { useAuthStore } from "@/auth/auth-store";
+import { useCoverRetry } from "@/components/images/use-cover-retry";
 import { useSettingsStore } from "@/store/settings-store";
 import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
+  forgetFailedCoverPalette,
   getCachedSwatches,
   requestCoverPalette,
   resolveCoverPaletteRequest,
@@ -41,6 +43,12 @@ export const useCoverPalette = (
   useEffect(() => {
     if (enabled && swatches === undefined) requestCoverPalette(request, true);
   }, [enabled, request, swatches]);
+
+  // A cover that timed out has no colors yet either. Local files fail for good.
+  const isRemote = Boolean(request?.sources.every((uri) => /^https?:/i.test(uri)));
+  useCoverRetry(enabled && isRemote ? key : null, swatches === null, () => {
+    if (key) forgetFailedCoverPalette(key);
+  });
 
   return useMemo(
     () => (swatches ? buildBackgroundPalette(swatches, isDark ? "dark" : "light", accent) : null),

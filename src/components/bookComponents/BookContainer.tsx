@@ -438,6 +438,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
             <View pointerEvents="none" style={StyleSheet.absoluteFill}>
               <Image
                 source={backgroundSource}
+                onError={backgroundImage.onError}
                 style={StyleSheet.absoluteFill}
                 contentFit="cover"
                 transition={280}

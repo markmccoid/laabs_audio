@@ -5,6 +5,10 @@ jest.mock("../../auth/auth-store", () => ({
   useAuthStore: jest.fn(),
 }));
 
+jest.mock("@/player/playback-store", () => ({
+  playbackStore: { getState: jest.fn(), subscribe: jest.fn() },
+}));
+
 jest.mock("../../store/settings-store", () => ({
   useSettingsStore: jest.fn(),
 }));
