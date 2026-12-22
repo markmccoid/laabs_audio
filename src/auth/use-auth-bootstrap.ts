@@ -1,7 +1,8 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import NetInfo from "@react-native-community/netinfo";
 import { AppState } from "react-native";
-import { useAuthActions, useAuthStore } from "./auth-store";
+import { shouldRefreshSoon } from "../api/auth-fetch";
+import { authStore, useAuthActions, useAuthStore } from "./auth-store";
 import {
   selectHasOfflineContent,
   useDeviceBooksActions,
@@ -9,6 +10,7 @@ import {
 } from "../store/device-books-store";
 import { playerService } from "../player/player-service";
 import { playbackStore } from "../player/playback-store";
+import { waitUntilPlaybackNotPreparing } from "../player/playback-preparation-yield";
 import { recordProgressSyncIntent } from "../progress/progress-sync-intent-store";
 import { recordEpisodeProgressSyncIntent } from "../podcast/episode-progress-intent-store";
 import {
@@ -88,9 +90,36 @@ export const useAuthBootstrap = () => {
 
   useEffect(() => startBookmarkSidecarSync(), []);
 
+  const proactivelyRefreshIfExpiringSoon = useCallback(() => {
+    const auth = authStore.getState();
+    if (
+      auth.status !== "authenticated" ||
+      !auth.isOnline ||
+      !auth.refreshToken ||
+      playbackStore.getState().isPreparingPlayback
+    ) {
+      return;
+    }
+    if (shouldRefreshSoon()) {
+      void refreshSession({ force: true }).catch(() => undefined);
+    }
+  }, [refreshSession]);
+
+  useEffect(() => {
+    if (status !== "authenticated" || !isOnline || !refreshToken) return;
+    proactivelyRefreshIfExpiringSoon();
+    const interval = setInterval(() => {
+      if (AppState.currentState === "active") {
+        proactivelyRefreshIfExpiringSoon();
+      }
+    }, 60_000);
+    return () => clearInterval(interval);
+  }, [isOnline, proactivelyRefreshIfExpiringSoon, refreshToken, status]);
+
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
       if (nextState === "active") {
+        proactivelyRefreshIfExpiringSoon();
         void playerService.reconcileNativePlayback().catch((error) => {
           if (__DEV__) console.warn("[progress] native foreground reconciliation failed", error);
         });
@@ -111,21 +140,32 @@ export const useAuthBootstrap = () => {
     });
 
     return () => subscription.remove();
-  }, [activeLibraryId, resolvedUserKey]);
+  }, [activeLibraryId, proactivelyRefreshIfExpiringSoon, resolvedUserKey]);
 
   useEffect(() => {
     if (!isOnline) return;
     if (status !== "authenticated") return;
+    const abortController = new AbortController();
     const syncPending = async () => {
+      const yieldIfPreparing = () =>
+        waitUntilPlaybackNotPreparing({ signal: abortController.signal });
+      await yieldIfPreparing();
+      if (abortController.signal.aborted) return;
       await syncPendingProgress().catch(() => undefined);
+      await yieldIfPreparing();
+      if (abortController.signal.aborted) return;
       if (resolvedUserKey) {
         await syncPendingEpisodeProgressIntents({ userKey: resolvedUserKey }).catch(
           () => undefined,
         );
       }
+      await yieldIfPreparing();
+      if (abortController.signal.aborted) return;
       await syncPendingBookmarkDeletes().catch(() => undefined);
       await syncPendingBookmarks().catch(() => undefined);
       await syncPendingPlaylistOps().catch(() => undefined);
+      await yieldIfPreparing();
+      if (abortController.signal.aborted) return;
       await flushBookmarkSidecars().catch(() => undefined);
       await flushJournalSidecars().catch(() => undefined);
       if (
@@ -133,6 +173,8 @@ export const useAuthBootstrap = () => {
         activeLibraryUserKey &&
         activeLibraryId
       ) {
+        await yieldIfPreparing();
+        if (abortController.signal.aborted) return;
         await replayPendingPodcastPlaylistOperations({
           userKey: activeLibraryUserKey,
           libraryId: activeLibraryId,
@@ -140,6 +182,7 @@ export const useAuthBootstrap = () => {
       }
     };
     syncPending().catch(() => undefined);
+    return () => abortController.abort();
   }, [
     isOnline,
     status,

@@ -7,6 +7,10 @@ export const PLAY_INFO_STAGE_TIMEOUT_MS = 52_000;
 
 export const NATIVE_PREPARE_IDLE_TIMEOUT_MS = 20_000;
 export const NATIVE_PREPARE_MAX_TIMEOUT_MS = 60_000;
+// If a DirectPlay remote stream has not reached readyToPlay within this window
+// (for example, a large-moov M4B on a 2 Mbps link), switch to ABS HLS transcode
+// so playback can start from ~60 KB segments instead of waiting 50+ seconds.
+export const DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS = 12_000;
 
 export const PLAYBACK_MOVEMENT_IDLE_TIMEOUT_MS = 20_000;
 export const PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS = 30_000;

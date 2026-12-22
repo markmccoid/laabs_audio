@@ -1,5 +1,6 @@
 import { libraryItemsApi, type LibraryItemSummary } from "@/api/library-items-api";
 import { libraryActivationStore } from "@/auth/library-activation-store";
+import { waitUntilPlaybackNotPreparing } from "@/player/playback-preparation-yield";
 import {
   type Db,
   getDb,
@@ -233,16 +234,21 @@ export const refreshShadowLibraryCatalog = (options: CatalogRefreshOptions = {})
       const seenServerIds = new Set<string>();
 
       const fetchPage = (pageIndex: number) => {
-        const request = libraryItemsApi.getItemsPage({
-          libraryId: context.libraryId,
-          page: pageIndex,
-          limit: pageSize,
-          sortBy: "progress",
-          sortDesc: true,
-          // Minified items are the only shape that carries media.ebookFormat and
-          // media.numAudioFiles, both of which toSummary stores.
-          minified: true,
-        });
+        const request = (async () => {
+          // Yield while playback is preparing so 1–3 MB catalog pages never
+          // compete with initial audio bytes on a slow connection.
+          await waitUntilPlaybackNotPreparing();
+          return libraryItemsApi.getItemsPage({
+            libraryId: context.libraryId,
+            page: pageIndex,
+            limit: pageSize,
+            sortBy: "progress",
+            sortDesc: true,
+            // Minified items are the only shape that carries media.ebookFormat and
+            // media.numAudioFiles, both of which toSummary stores.
+            minified: true,
+          });
+        })();
         // If a page write fails, the prefetched request is never awaited.
         request.catch(() => undefined);
         return request;

@@ -482,4 +482,144 @@ describe("streamed playback from API metadata through retry", () => {
       jest.useRealTimers();
     }
   });
+
+  it("falls back to HLS (forceTranscode) when DirectPlay does not become ready within 12s", async () => {
+    jest.useFakeTimers();
+    try {
+      const directSession = {
+        ...session("direct-1"),
+        playMethod: 0,
+        currentTime: 180,
+        audioTracks: [
+          { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/direct-1/book.m4b", mimeType: "audio/mp4" },
+        ],
+      };
+      const hlsSession = {
+        ...session("hls-2"),
+        playMethod: 3,
+        currentTime: 180,
+        audioTracks: [
+          { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/hls-2/output.m3u8", mimeType: "application/vnd.apple.mpegurl" },
+        ],
+      };
+      jest.mocked(playbackApi.getPlayInfo)
+        .mockResolvedValueOnce(directSession as any)
+        .mockResolvedValueOnce(hlsSession as any);
+
+      engine.load
+        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockResolvedValueOnce({ positionMs: 180_000, loadId: "hls-confirmed", nativeState: "PLAYING" });
+
+      const request = playerService.requestStart("book");
+      await jest.advanceTimersByTimeAsync(12_000);
+      await request;
+
+      expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(2);
+      expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(
+        2,
+        "book",
+        expect.objectContaining({ forceTranscode: true }),
+      );
+      expect(engine.unload).toHaveBeenCalledTimes(1);
+      expect(sessionsApi.closeSession).toHaveBeenCalledWith("direct-1");
+      expect(playbackStore.getState()).toMatchObject({
+        playbackState: "playing",
+        sessionId: "hls-2",
+        error: null,
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("falls back to HLS (forceTranscode) when DirectPlay fails with a media/decode error", async () => {
+    const directSession = {
+      ...session("direct-err"),
+      playMethod: 0,
+      currentTime: 60,
+      audioTracks: [
+        { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/direct-err/book.m4b", mimeType: "audio/mp4" },
+      ],
+    };
+    const hlsSession = {
+      ...session("hls-recovered"),
+      playMethod: 3,
+      currentTime: 60,
+      audioTracks: [
+        { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/hls-recovered/output.m3u8", mimeType: "application/vnd.apple.mpegurl" },
+      ],
+    };
+    jest.mocked(playbackApi.getPlayInfo)
+      .mockResolvedValueOnce(directSession as any)
+      .mockResolvedValueOnce(hlsSession as any);
+
+    engine.load
+      .mockRejectedValueOnce(new Error("Player item failed (AVFoundationErrorDomain -11828): Cannot Open"))
+      .mockResolvedValueOnce({ positionMs: 60_000, loadId: "hls-ok", nativeState: "PLAYING" });
+
+    await playerService.requestStart("book");
+
+    expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(2);
+    expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(
+      2,
+      "book",
+      expect.objectContaining({ forceTranscode: true }),
+    );
+    expect(sessionsApi.closeSession).toHaveBeenCalledWith("direct-err");
+    expect(playbackStore.getState()).toMatchObject({
+      playbackState: "playing",
+      sessionId: "hls-recovered",
+      error: null,
+    });
+  });
+
+  it("uses streamed session.currentTime without firing a competing meApi.getProgress request", async () => {
+    const { meApi } = require("../api/me-api");
+    jest.spyOn(service, "startFreshServerProgressFetch").mockRestore();
+    const getProgressSpy = jest.spyOn(meApi, "getProgress").mockResolvedValue({
+      currentTime: 999,
+      duration: 7200,
+      isFinished: false,
+      lastUpdate: Date.now(),
+    });
+    jest.mocked(playbackApi.getPlayInfo).mockResolvedValueOnce({
+      ...session("stream-progress"),
+      playMethod: 0,
+      currentTime: 420,
+      updatedAt: Date.now(),
+    } as any);
+
+    await playerService.requestStart("book");
+
+    expect(getProgressSpy).not.toHaveBeenCalled();
+    expect(engine.load).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ initialPositionMs: 420_000 }),
+    );
+    expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", error: null });
+  });
+
+  it("reuses the active open stream session on transient recovery attempt 0 before opening a fresh one", async () => {
+    const openSession = {
+      ...session("reusable-session"),
+      playMethod: 3,
+      currentTime: 180,
+      audioTracks: [
+        { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/reusable-session/output.m3u8", mimeType: "application/vnd.apple.mpegurl" },
+      ],
+    };
+    jest.mocked(playbackApi.getPlayInfo).mockResolvedValueOnce(openSession as any);
+
+    await playerService.requestStart("book");
+    expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
+
+    await service.recoverStream();
+
+    expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
+    expect(playbackStore.getState()).toMatchObject({
+      playbackState: "playing",
+      sessionId: "reusable-session",
+      error: null,
+    });
+  });
 });
