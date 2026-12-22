@@ -143,6 +143,8 @@ const ACTIONS_BAR_LOWER_DELAY_MS = 450;
 
 // Furthest the rate bubble's center gets to the left screen edge when dragged there.
 const RATE_BUBBLE_EDGE_MARGIN = 64;
+// How far the bubble's layout box extends past each side of the rate button's cell.
+const RATE_BUBBLE_OVERHANG = 60;
 
 const RaiseActionsBarContext = createContext<(raised: boolean) => void>(() => undefined);
 
@@ -202,38 +204,49 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
 
   return (
     <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 2 }}>
-      <Animated.View
+      {/* Yoga caps an absolute child's width at its parent's, and this bar cell is narrower
+          than the bubble, so the label wrapped. Give the bubble a wider box to center in. */}
+      <View
         pointerEvents="none"
-        style={[
-          {
-            position: "absolute",
-            top: -32,
-            minWidth: 92,
-            borderRadius: 18,
-            borderCurve: "continuous",
-            paddingHorizontal: 14,
-            paddingVertical: 7,
-            backgroundColor: colors.solid,
-            alignItems: "center",
-            justifyContent: "center",
-            boxShadow: "0 10px 18px rgba(15, 23, 42, 0.18)",
-          },
-          bubbleAnimatedStyle,
-        ]}
+        style={{
+          position: "absolute",
+          top: -32,
+          left: -RATE_BUBBLE_OVERHANG,
+          right: -RATE_BUBBLE_OVERHANG,
+          alignItems: "center",
+        }}
       >
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          selectable
-          style={{
-            color: colors.onSolid,
-            fontSize: 22,
-            fontWeight: "700",
-            fontVariant: ["tabular-nums"],
-          }}
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            {
+              minWidth: 92,
+              borderRadius: 18,
+              borderCurve: "continuous",
+              paddingHorizontal: 10,
+              paddingVertical: 7,
+              backgroundColor: colors.solid,
+              alignItems: "center",
+              justifyContent: "center",
+              boxShadow: "0 10px 18px rgba(15, 23, 42, 0.18)",
+            },
+            bubbleAnimatedStyle,
+          ]}
         >
-          {displayRate.toFixed(2)}x
-        </Text>
-      </Animated.View>
+          <Text
+            maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+            numberOfLines={1}
+            style={{
+              color: colors.onSolid,
+              fontSize: 22,
+              fontWeight: "700",
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {displayRate.toFixed(2)}x
+          </Text>
+        </Animated.View>
+      </View>
 
       <GestureDetector gesture={gesture}>
         <View>
