@@ -25,7 +25,7 @@ const MAX_CONCURRENT = 2;
 
 const storage = createMMKV({ id: "cover-palette" });
 
-/** undefined = not known yet; null = extraction failed this session (do not retry). */
+/** undefined = not known yet; null = extraction failed (see forgetFailedCoverPalette). */
 const memory = new Map<string, Swatch[] | null>();
 const listeners = new Set<() => void>();
 const pending = new Set<string>();
@@ -149,6 +149,13 @@ export const requestCoverPalette = (request: ResolvedRequest | null, priority = 
   if (priority) queue.unshift(request);
   else queue.push(request);
   pump();
+};
+
+/** Clears a failed extraction so mounted covers ask for their colors again. */
+export const forgetFailedCoverPalette = (key: string) => {
+  if (memory.get(key) !== null) return;
+  memory.delete(key);
+  notify();
 };
 
 const currentAuth = () => {

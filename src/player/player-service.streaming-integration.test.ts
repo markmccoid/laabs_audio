@@ -2,6 +2,7 @@ import { authStore } from "../auth/auth-store";
 import { playbackApi } from "../api/playback-api";
 import { sessionsApi } from "../api/sessions-api";
 import { displayedListeningPositionStore } from "../progress/displayed-listening-position";
+import { nativeListeningPosition } from "../progress/native-listening-position";
 import { playbackStore } from "./playback-store";
 import { playerService } from "./player-service";
 import { buildPlaybackQueue } from "./queue";
@@ -845,6 +846,55 @@ describe("streamed playback from API metadata through retry", () => {
       expect(playbackStore.getState()).toMatchObject({ playbackState: "paused", error: null });
       expect(playbackStore.getState().queue).toHaveLength(1);
       expect(result).toBe("superseded");
+    });
+
+    describe("Auto Rewind before Play", () => {
+      beforeEach(() => {
+        seedTwoFiles("paused");
+        playbackStore.getState().actions.setPosition({ positionMs: 180_000, trackPositionMs: 180_000 });
+        // iOS and Android: the engine reports the native ledger.
+        jest.spyOn(nativeListeningPosition, "capability").mockReturnValue("native");
+        jest.spyOn(service, "captureNativePosition").mockResolvedValue(null);
+        jest.spyOn(service, "syncProgress").mockResolvedValue(undefined);
+        jest.spyOn(service, "consumeAutoRewindDecision").mockReturnValue({ status: "applied", interruptionMs: 5_000,
+          thresholdMinutes: 0, rewindSeconds: 1, fromPositionMs: 180_000, toPositionMs: 179_000,
+          chapterFloorMs: null, commandId: "rewind-1" });
+        engine.seek = jest.fn(async () => undefined);
+      });
+
+      it("rewinds within the loaded stream instead of reloading it", async () => {
+        await playerService.requestPlay();
+        expect(engine.load).not.toHaveBeenCalled();
+        expect(engine.seek).toHaveBeenCalledWith(179_000, { reason: "auto_rewind" });
+        expect(engine.play).toHaveBeenCalledTimes(1);
+        expect(engine.seek.mock.invocationCallOrder[0]).toBeLessThan(engine.play.mock.invocationCallOrder[0]);
+        expect(playbackApi.getPlayInfo).not.toHaveBeenCalled();
+        expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", positionMs: 179_000, error: null });
+      });
+
+      it("reloads the audio when the loaded stream can no longer seek", async () => {
+        engine.seek.mockRejectedValueOnce(new Error("Timed out waiting for seek to complete"));
+        await playerService.requestPlay();
+        expect(engine.load).toHaveBeenCalledTimes(1);
+        expect(engine.load.mock.calls[0][1]).toMatchObject({ initialPositionMs: 179_000,
+          positionIntent: "relocate", positionCommandId: "rewind-1" });
+        expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", positionMs: 179_000, error: null });
+      });
+
+      it("does not reload or play when Pause arrives during the rewind", async () => {
+        let fail!: () => void;
+        engine.seek.mockImplementationOnce(() => new Promise<void>((_, reject) => {
+          fail = () => reject(new Error("Timed out waiting for seek to complete"));
+        }));
+        const playing = track(playerService.requestPlay());
+        await until(() => Boolean(fail));
+        await playerService.requestPause();
+        fail();
+        await playing;
+        expect(engine.play).not.toHaveBeenCalled();
+        expect(engine.load).not.toHaveBeenCalled();
+        expect(playbackStore.getState()).toMatchObject({ requestedPlaybackState: "paused", error: null });
+      });
     });
 
     it("releases the preparing state when a seek cancels a rebuild", async () => {

@@ -5,6 +5,7 @@ import { useSettingsStore } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { ImportedCoverBadge } from "@/components/imported/imported-badge";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
+import { useCoverRetry } from "./use-cover-retry";
 import { Image, type ImageProps } from "expo-image";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -187,6 +188,11 @@ export const useCoverImageSource = ({
     }
     setMode("default");
   };
+
+  // The default cover stands in only until a failed server cover downloads.
+  useCoverRetry(candidates.tokenlessRemoteUri, mode === "default", () =>
+    setMode(getPreferredMode(useTokenWithCoverImages, hasTokenedRemote)),
+  );
 
   return { source, onError };
 };
