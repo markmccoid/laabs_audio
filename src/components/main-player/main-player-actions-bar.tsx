@@ -159,6 +159,7 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
   const {
     bubbleOffsetX,
     bubbleOffsetY,
+    bubblePop,
     bubbleProgress,
     displayRate,
     gesture,
@@ -182,8 +183,8 @@ const RateActionButton = ({ libraryItemId, onPress }: RateActionButtonProps) => 
     opacity: bubbleProgress.value,
     transform: [
       { translateX: Math.max(bubbleOffsetX.value, -maxBubbleTravelX) },
-      { translateY: interpolate(bubbleProgress.value, [0, 1], [8, -26]) + bubbleOffsetY.value },
-      { scale: interpolate(bubbleProgress.value, [0, 1], [0.82, 1]) },
+      { translateY: interpolate(bubblePop.value, [0, 1], [8, -26]) + bubbleOffsetY.value },
+      { scale: interpolate(bubblePop.value, [0, 1], [0.82, 1]) },
     ],
   }));
 

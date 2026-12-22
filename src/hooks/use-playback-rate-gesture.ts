@@ -6,8 +6,12 @@ import { Gesture } from "react-native-gesture-handler";
 import { Easing, runOnJS, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 const RETURN_SPRING = { damping: 26, stiffness: 260 };
-// The bubble runs on timings, not springs. A spring overshoots: it wobbles the bubble while
-// it is held or dragged, and flashes it back in after it has faded on release.
+// The bubble springs into place on press. Once the drag starts, the spring is cut short so
+// only the finger moves the bubble.
+const BUBBLE_POP_SPRING = { damping: 16, stiffness: 180 };
+const BUBBLE_POP_SETTLE = { duration: 90, easing: Easing.out(Easing.quad) };
+// Opacity and the release run on timings: a spring overshoots, which flickers the bubble
+// while it is held and flashes it back in after it has faded.
 const BUBBLE_FADE_IN = { duration: 200, easing: Easing.out(Easing.cubic) };
 // Fades out faster than it returns, so it is gone before it gets home.
 const BUBBLE_FADE_OUT = { duration: 300, easing: Easing.out(Easing.quad) };
@@ -78,6 +82,7 @@ export const usePlaybackRateGesture = ({
   const bubbleOffsetX = useSharedValue(0);
   const bubbleOffsetY = useSharedValue(0);
   const bubbleProgress = useSharedValue(0);
+  const bubblePop = useSharedValue(0);
   const iconPressed = useSharedValue(0);
   const startRate = useSharedValue(currentRate);
   const pendingRate = useSharedValue(currentRate);
@@ -131,6 +136,7 @@ export const usePlaybackRateGesture = ({
       bubbleOffsetY.value = 0;
       iconPressed.value = 1;
       bubbleProgress.value = withTiming(1, BUBBLE_FADE_IN);
+      bubblePop.value = withSpring(1, BUBBLE_POP_SPRING);
       runOnJS(notifyGestureStart)();
     })
     .onUpdate((event) => {
@@ -154,6 +160,7 @@ export const usePlaybackRateGesture = ({
           (absTranslationX >= AXIS_LOCK_THRESHOLD_PX || absTranslationY >= AXIS_LOCK_THRESHOLD_PX)
         ) {
           lockedAxis.value = absTranslationY >= absTranslationX ? "y" : "x";
+          bubblePop.value = withTiming(1, BUBBLE_POP_SETTLE);
         }
 
         if (lockedAxis.value === "y") {
@@ -194,6 +201,7 @@ export const usePlaybackRateGesture = ({
       lockedAxis.value = "none";
       iconPressed.value = 0;
       bubbleProgress.value = withTiming(0, BUBBLE_FADE_OUT);
+      bubblePop.value = withTiming(0, BUBBLE_FADE_OUT);
       // ~0.8 damping ratio: one small settle instead of a wobble back into place.
       dragOffsetX.value = withSpring(0, RETURN_SPRING);
       dragOffsetY.value = withSpring(0, RETURN_SPRING);
@@ -208,6 +216,7 @@ export const usePlaybackRateGesture = ({
     dragOffsetY,
     bubbleOffsetX,
     bubbleOffsetY,
+    bubblePop,
     bubbleProgress,
     iconPressed,
     gesture,
