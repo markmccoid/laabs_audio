@@ -6,8 +6,10 @@ import { Gesture } from "react-native-gesture-handler";
 import { Easing, runOnJS, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 
 const RETURN_SPRING = { damping: 26, stiffness: 260 };
-// The bubble leaves on timings, not springs: a spring overshoots 0 and rebounds, which
-// flashes the bubble back in after it has faded. It is gone before it gets home.
+// The bubble runs on timings, not springs. A spring overshoots: it wobbles the bubble while
+// it is held or dragged, and flashes it back in after it has faded on release.
+const BUBBLE_FADE_IN = { duration: 200, easing: Easing.out(Easing.cubic) };
+// Fades out faster than it returns, so it is gone before it gets home.
 const BUBBLE_FADE_OUT = { duration: 300, easing: Easing.out(Easing.quad) };
 const BUBBLE_RETURN = { duration: 420, easing: Easing.out(Easing.cubic) };
 
@@ -128,7 +130,7 @@ export const usePlaybackRateGesture = ({
       bubbleOffsetX.value = 0;
       bubbleOffsetY.value = 0;
       iconPressed.value = 1;
-      bubbleProgress.value = withSpring(1, { damping: 16, stiffness: 180 });
+      bubbleProgress.value = withTiming(1, BUBBLE_FADE_IN);
       runOnJS(notifyGestureStart)();
     })
     .onUpdate((event) => {
