@@ -4,6 +4,11 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `pending` - Stop a late seek from acting after a stalled start has timed out:
+  - Native iOS: when a book fails to start in time, its unfinished jump to the saved position is now cancelled and fully cleaned up. Before, if that jump finished after the error was shown, it could save a listening position and start playing on its own.
+  - The saved listening position is kept, and loading the book again works as usual. Error messages and timeout lengths are unchanged.
+  Tester focus: a new native iOS build is needed (`AudioPro.swift` changed). Start a streamed book from a saved position on a connection that stalls until the error appears, then restore the connection. Confirm nothing starts playing by itself and the saved position is unchanged, then tap Play and confirm the book resumes from that position and seeking works.
+
 - `2026-12-22` `pending` - Harden streamed starts and failed seeks (follow-up to PR #61):
   - A dropped connection or server error no longer marks a book as unable to DirectPlay for 30 days. Only real decode or format errors do, and replacing the file on the server now clears the mark. Marks saved by the previous version are discarded, but the book header sizes it learned are kept.
   - Starting a book with a small header no longer makes fast Wi-Fi look slow and sends the next large book to HLS. A small header that was clearly slow to download still counts, so later large books on a slow connection go straight to HLS.
