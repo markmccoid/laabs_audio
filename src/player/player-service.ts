@@ -136,6 +136,8 @@ import type { PlaybackStoreState } from "./playback-store";
 import { playbackStore } from "./playback-store";
 import { buildPlaybackQueue } from "./queue";
 import { ListeningTimeTracker } from "@/progress/listening-time-tracker";
+import { localListeningRecorder } from "@/listening-stats/local-listening-recorder";
+import { uploadLocalListening } from "@/listening-stats/local-listening-upload";
 import type { PitchCorrectionQuality, PlaybackQueueItem } from "./types";
 
 const SYNC_INTERVAL_MS = 5 * 60 * 1000;
@@ -5283,6 +5285,7 @@ class PlayerService {
     const completedState = playbackStore.getState();
     const finishedTimeListenedSeconds = this.listeningTime.snapshot().seconds;
     if (actionEpoch !== this.playbackActionEpoch) return;
+    localListeningRecorder.finish({ ownerId, libraryItemId: payload.libraryItemId, episodeId: state.episodeId });
     try {
       await this.engine.unload();
     } finally {
@@ -5331,7 +5334,7 @@ class PlayerService {
       this.lastSyncAt = syncResult?.syncedToServer ? this.lastSyncAt : 0;
       playbackStore.getState().actions.setLastSyncAt(syncResult?.syncedToServer ? this.lastSyncAt : null);
     }
-
+    if (state.sessionId === "local") void uploadLocalListening();
   }
 
   private async seekToImmediate(
@@ -6474,6 +6477,8 @@ class PlayerService {
         positionMs - this.lastTrackedPositionMs,
         latestState.rate,
       );
+      this.recordDownloadedListening(latestState, positionMs);
+      if (didTransitionToNonPlaying) localListeningRecorder.save();
     }
 
     this.lastTrackedPositionMs = positionMs;
@@ -6751,6 +6756,25 @@ class PlayerService {
     };
   }
 
+  /** Downloaded audio has no server session, so its listening time is recorded on the device. */
+  private recordDownloadedListening(state: PlaybackStoreState, positionMs: number) {
+    if (state.sessionId !== "local" || !state.libraryItemId) return;
+    if (isImportedAudiobookId(state.libraryItemId)) return;
+    const ownerId = state.ownerId ?? resolveListeningOwnerKey(state.libraryItemId);
+    if (!ownerId) return;
+    localListeningRecorder.recordAdvance({
+      ownerId,
+      libraryItemId: state.libraryItemId,
+      episodeId: state.episodeId,
+      title: this.resolveBookTitle(state) ?? "",
+      author: state.queue[state.currentTrackIndex]?.author ?? "",
+      durationMs: state.durationMs,
+      fromPositionMs: this.lastTrackedPositionMs,
+      toPositionMs: positionMs,
+      rate: state.rate,
+    });
+  }
+
   private async syncProgress(
     reason: ProgressSyncReason,
     options?: {
@@ -6838,6 +6862,7 @@ class PlayerService {
     });
     if (!syncResult) return;
     if (syncResult.timeListenedSettled) this.listeningTime.markDelivered(listeningTimeSnapshot);
+    if (state.sessionId === "local") void uploadLocalListening();
 
     progressLogStore.getState().actions.appendEntry({
       eventType: "progress_sync_point",

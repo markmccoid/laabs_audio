@@ -1,4 +1,13 @@
 export const queryKeys = {
+  // `libraryItemId` null means every audiobook. Both read SQLite tables the server feeds.
+  listeningSessions: (
+    userKey: string | null | undefined,
+    libraryItemId: string | null | undefined,
+  ) => ["user", userKey ?? null, "listeningSessions", libraryItemId ?? null] as const,
+  listeningSessionsSync: (
+    userKey: string | null | undefined,
+    libraryItemId: string | null | undefined,
+  ) => ["user", userKey ?? null, "listeningSessionsSync", libraryItemId ?? null] as const,
   libraries: (userKey: string | null | undefined) =>
     ["user", userKey ?? null, "libraries"] as const,
   libraryPlaylists: (

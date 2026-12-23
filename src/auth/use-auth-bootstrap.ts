@@ -18,6 +18,7 @@ import {
   resolveBackgroundProgressIntent,
   routeBackgroundProgressIntent,
 } from "../progress/background-progress-routing";
+import { uploadLocalListening } from "../listening-stats/local-listening-upload";
 import { syncPendingEpisodeProgressIntents } from "../podcast/episode-progress-sync-service";
 import {
   flushBookmarkSidecars,
@@ -171,6 +172,8 @@ export const useAuthBootstrap = () => {
           () => undefined,
         );
       }
+      // After progress: a downloaded session waits until its book's position has been sent.
+      await uploadLocalListening();
       await yieldIfPreparing();
       if (abortController.signal.aborted) return;
       await syncPendingBookmarkDeletes().catch(() => undefined);

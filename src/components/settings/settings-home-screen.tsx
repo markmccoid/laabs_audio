@@ -16,6 +16,7 @@ type SettingsRowProps = {
     | "/(tabs)/settings/authentication"
     | "/(tabs)/settings/bookshelves"
     | "/(tabs)/settings/companion"
+    | "/(tabs)/settings/listening-stats"
     | "/(tabs)/settings/progress-logs"
     | "/(tabs)/settings/siri-shortcuts"
     | "/(tabs)/settings/shadow-sqlite"
@@ -184,6 +185,12 @@ export const SettingsHomeScreen = () => {
                 icon="books.vertical"
               />
             ) : null}
+            <SettingsRow
+              href="/(tabs)/settings/listening-stats"
+              title="Listening Stats"
+              subtitle="Time listened, streaks, books, and habits"
+              icon="chart.bar"
+            />
             <SettingsRow
               href="/(tabs)/settings/playback"
               title="Playback"

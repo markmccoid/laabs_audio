@@ -94,7 +94,7 @@ describe("shadow DB schema fast path", () => {
 
     expect(didRunFullInit()).toBe(true);
     expect(readMetadata("schema_fingerprint")).toBe(core.getShadowSchemaFingerprint());
-    expect(readMetadata("schema_version")).toBe("10");
+    expect(readMetadata("schema_version")).toBe("11");
   });
 
   it("skips DDL, migrations, view rebuild and FTS probe when the fingerprint matches", async () => {

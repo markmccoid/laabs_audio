@@ -685,3 +685,24 @@ Fields:
 - `server_updated_at`: ABS `updatedAt` from the detail response.
 - `fetched_at`: Local fetch timestamp.
 - `detail_json`: Full app `ItemDetails` JSON.
+
+## `listening_sessions`
+
+Playback sessions behind the listening stats (schema v11). One row per user and session. Written by
+`src/listening-stats/listening-session-sync.ts` from the server, and by
+`local-listening-upload.ts` for downloaded listening. Always read `"current_time"` quoted: unquoted,
+SQLite returns the wall clock.
+
+| Column | Meaning |
+|---|---|
+| `user_id`, `session_id` | Primary key |
+| `origin` | `server`, or `local` for downloaded listening the server has not returned yet |
+| `library_id`, `library_item_id`, `episode_id` | `library_item_id` is null on some sessions from old servers |
+| `media_type` | `book` or `podcast`. Podcasts are stored but not shown |
+| `title`, `author`, `authors_json`, `narrators_json`, `genres_json` | Names when the session was recorded |
+| `duration`, `start_time`, `current_time` | Book seconds |
+| `time_listening` | Real seconds. Stats cap it at `updated_at - started_at` |
+| `started_at`, `updated_at` | Epoch milliseconds |
+| `play_method`, `device_name` | How and where it was played |
+
+The sync watermark is in `app_metadata` under `listening_sessions_sync:<user_id>`.

@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `pending` - Listening stats, and listening time for downloaded books:
+  - Listening to downloaded audiobooks and episodes is now recorded on the device and sent to Audiobookshelf. Before, only streamed listening counted. Past downloaded listening cannot be recovered.
+  - Book pages show a "Your listening" card after the description, genres and tags. It opens a sheet with position over time, speed, longest session and the session list.
+  - Settings > Listening Stats shows the last 7 days, month or year, streaks, books, a calendar, and time-of-day and weekday habits.
+  Tester focus: play a downloaded book for a few minutes, pause, and confirm the time appears once in Audiobookshelf's own listening sessions and in LAABS. Repeat offline, then reconnect. Mark a downloaded book finished and confirm it stays finished. Open Listening Stats for the first time on an account with a long history, then again offline.
+
 - `2026-12-22` `pending` - Fix native seek state leaks, chapter-boundary landing, and slow-stream seek timeouts:
   - Native iOS `AudioPro.swift` now always clears `pendingSeekCommand` (and `initialSeekPending`) on failed or drifted seeks and checkpoint/relocation errors so subsequent seeks and position captures are never stranded.
   - Native remote seeks now use `toleranceBefore: .zero` with `toleranceAfter: 0.5s` so jumping to a chapter boundary never lands in the previous chapter.
