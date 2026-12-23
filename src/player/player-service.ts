@@ -131,6 +131,12 @@ import {
   type InitialPlayDecision,
 } from "./stream-hls-policy";
 import {
+  buildHlsSegmentUrl,
+  resolveMissingStartSegment,
+  waitForHlsStartSegment,
+  type HlsStartSegmentOutcome,
+} from "./hls-start-segment";
+import {
   resolvePlaybackSourceTransition,
   type PlaybackSourceTransition,
   type PlaybackSourceTransitionTarget,
@@ -390,6 +396,8 @@ type StreamStartMetrics = {
   /** How long DirectPlay was given before switching to HLS. */
   directPlayAbandonedMs?: number;
   hlsSeekRetried?: boolean;
+  /** Set when the server had to transcode the starting segment first. */
+  hlsStartSegmentWait?: { outcome: HlsStartSegmentOutcome; waitedMs: number };
   directPlayFallbackTriggered?: boolean;
   hlsPlayInfoMs: number | null;
   logged: boolean;
@@ -494,6 +502,7 @@ class PlayerService {
           ? { directPlayAbandonedMs: metrics.directPlayAbandonedMs }
           : {}),
         ...(metrics.hlsSeekRetried ? { hlsSeekRetried: true } : {}),
+        ...(metrics.hlsStartSegmentWait ? { hlsStartSegmentWait: metrics.hlsStartSegmentWait } : {}),
         ...(metrics.initialHlsReason ? { initialHlsReason: metrics.initialHlsReason } : {}),
         hlsFallbackTriggered: metrics.hlsFallbackTriggered,
         ...(metrics.hlsFallbackReason ? { hlsFallbackReason: metrics.hlsFallbackReason } : {}),
@@ -680,6 +689,44 @@ class PlayerService {
       session,
       createdAtMs: Date.now(),
     };
+  }
+
+  /**
+   * Wait until the server has the segment an HLS load will start from. Null, without waiting, when
+   * the transcode already covers it. Never rejects: the load itself reports a broken stream.
+   */
+  private prepareHlsStartSegment(
+    track: PlaybackQueueItem,
+    trackPositionMs: number,
+    sessionId: string | null,
+    signal?: AbortSignal,
+  ) {
+    const record = this.activeStreamSession;
+    if (!isHlsMimeType(track.source.mimeType) || !record || record.sessionId !== sessionId) return null;
+    const serverStartSeconds = record.session.startTime ?? record.session.currentTime;
+    const segment = resolveMissingStartSegment(trackPositionMs, serverStartSeconds);
+    const url = segment === null ? null : buildHlsSegmentUrl(track.source.uri, segment);
+    const log = (outcome: string, details?: object) =>
+      console.log(
+        "[player-service][hls-start-segment]",
+        JSON.stringify({
+          outcome,
+          libraryItemId: track.libraryItemId,
+          appPositionMs: Math.round(trackPositionMs),
+          serverStartMs:
+            typeof serverStartSeconds === "number" ? Math.round(secondsToMs(serverStartSeconds)) : null,
+          missingSegment: segment,
+          ...details,
+        }),
+      );
+    if (!url) {
+      log(segment === null ? "covered" : "unknown-playlist");
+      return null;
+    }
+    return waitForHlsStartSegment({ url, signal }).then((result) => {
+      log(result.outcome, { waitedMs: result.waitedMs, requests: result.requests });
+      return result;
+    });
   }
 
   private clearActiveStreamSession(sessionId?: string | null) {
@@ -2540,6 +2587,16 @@ class PlayerService {
       const runHlsLoadWithSeekRetry = async (
         ...[track, positionMs, durationMs, readyTimeoutMs, autoPlay]: Parameters<typeof runEngineLoad>
       ) => {
+        const segmentWait = this.prepareHlsStartSegment(
+          track, positionMs, activeSessionId, this.playbackAttempt?.controller.signal,
+        );
+        if (segmentWait) {
+          const { outcome, waitedMs } = await this.awaitPlaybackStep(segmentWait, actionEpoch);
+          assertCurrent();
+          metrics.hlsStartSegmentWait = { outcome, waitedMs };
+          readyTimeoutMs = Math.max(15_000, readyTimeoutMs - waitedMs);
+          autoPlay = autoPlay && this.wantedPlayback;
+        }
         try {
           return await runEngineLoad(track, positionMs, durationMs, readyTimeoutMs, autoPlay);
         } catch (error) {
@@ -6453,12 +6510,19 @@ class PlayerService {
     const canTranscode = isStandaloneStream && canRecover() &&
       this.activeStreamSession?.sessionId === state.sessionId &&
       isDirectPlayEligibleForHlsFallback(this.activeStreamSession?.session, state.queue);
-    const readyTimeoutMs = options?.readyTimeoutMs ??
+    let readyTimeoutMs = options?.readyTimeoutMs ??
       (isStandaloneStream ? canTranscode ? DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS : NATIVE_PREPARE_MAX_TIMEOUT_MS : undefined);
     const loadAttempt = isStandaloneStream ? this.beginPlaybackAttempt() : null;
     const loadSignal = options?.signal ?? this.playbackAttempt?.controller.signal;
     this.transportStale = true;
     try {
+      const segmentWait = this.prepareHlsStartSegment(
+        track, options?.initialPositionMs ?? 0, state.sessionId, loadSignal,
+      );
+      if (segmentWait) {
+        const { waitedMs } = await this.awaitPlaybackStep(segmentWait, actionEpoch);
+        if (readyTimeoutMs !== undefined) readyTimeoutMs = Math.max(1, readyTimeoutMs - waitedMs);
+      }
       const applied = await this.awaitPlaybackStep(this.engine.load(track, {
         ...(loadSignal ? { signal: loadSignal } : {}),
         initialPositionMs: options?.initialPositionMs ?? 0,
