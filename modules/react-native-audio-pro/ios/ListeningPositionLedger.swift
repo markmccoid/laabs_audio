@@ -98,6 +98,20 @@ final class ListeningPositionLedger {
               let position = record["positionMs"] as? NSNumber, position.doubleValue.isFinite, position.doubleValue >= 0 else { throw ListeningLedgerError.storage("Corrupted listening position record") }
         return record
     }
+    /// A save within this distance of the last listening evidence did not move the position.
+    private static let evidenceToleranceMs = 1000.0
+    /// The save that last changed the Listening Position. Records from older builds have no marks,
+    /// so their latest save counts.
+    private func evidence(_ record: [String: Any]) -> (positionMs: Double, sequence: Int64) {
+        ((record["evidencePositionMs"] as? NSNumber ?? record["positionMs"] as? NSNumber)?.doubleValue ?? 0,
+         (record["evidenceSequence"] as? NSNumber ?? record["sequence"] as? NSNumber)?.int64Value ?? 0)
+    }
+    /// Teardown, reloads and repeated checkpoints save without listening. They must not make a
+    /// position the server already has look unsynced, or it would override newer server progress.
+    private func syncedThrough(_ record: [String: Any], nextSequence: Int64) -> Int64 {
+        let synced = (record["syncedThroughSequence"] as? NSNumber)?.int64Value ?? 0
+        return synced >= evidence(record).sequence ? nextSequence : synced
+    }
     func activate(_ scope: ListeningScope, makeActive: Bool = true) throws -> ListeningLease {
         let lease = try transaction { () throws -> ListeningLease in
             let old = try read(scope)
@@ -131,6 +145,33 @@ final class ListeningPositionLedger {
         var next = lease; next.revision = revision; active = next
         trace("relocation-request", ["positionRevision": revision, "targetMs": target]); return next
     }
+    /// A requested relocation never landed. Drop its command and carry the saved position into the
+    /// current revision: ordinary captures work again and still cannot move behind that position.
+    /// The revision is kept because listeners ignore anything older than one they have seen.
+    func abandonRelocation(_ lease: ListeningLease, commandId: String) throws -> [String: Any]? {
+        guard active?.generation == lease.generation, active?.revision == lease.revision else { throw ListeningLedgerError.stale }
+        let record = try transaction { () throws -> [String: Any]? in
+            guard try scalar("SELECT value FROM counters WHERE name='active_generation'") == lease.generation,
+                  try scalar("SELECT value FROM counters WHERE name='active_revision'") == lease.revision else { throw ListeningLedgerError.stale }
+            try execute("DELETE FROM commands WHERE scope=? AND command=? AND revision=? AND confirmed=0", [lease.scope.key, commandId, lease.revision])
+            guard var record = try read(lease.scope) else { return nil }
+            guard ((record["positionRevision"] as? NSNumber)?.int64Value ?? 0) < lease.revision else { return record }
+            record["positionRevision"] = lease.revision
+            record["playbackGeneration"] = lease.generation
+            let sequence = try allocate("sequence")
+            let kept = evidence(record)
+            record["syncedThroughSequence"] = syncedThrough(record, nextSequence: sequence)
+            record["evidencePositionMs"] = kept.positionMs
+            record["evidenceSequence"] = kept.sequence
+            record["sequence"] = sequence
+            record["reason"] = "relocation-abandoned"
+            record["committedAt"] = Date().timeIntervalSince1970 * 1000
+            let json = String(data: try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]), encoding: .utf8)!
+            try execute("UPDATE positions SET data=? WHERE scope=?", [json, lease.scope.key])
+            return record
+        }
+        trace("relocation-abandoned", ["positionRevision": lease.revision]); return record
+    }
     func commit(_ lease: ListeningLease, positionMs: Double, trackPositionMs: Double, offsetMs: Double, trackId: String, durationMs: Double, finished: Bool = false, reason: String, commandId: String? = nil,
                 capturedAt: Double? = nil, capturedMonotonic: TimeInterval? = nil, detached: Bool = false) throws -> [String: Any] {
         guard positionMs.isFinite, trackPositionMs.isFinite, offsetMs.isFinite, durationMs.isFinite,
@@ -151,13 +192,25 @@ final class ListeningPositionLedger {
             let pending = try scalar("SELECT count(*) FROM commands WHERE scope=? AND revision=? AND confirmed=0", [lease.scope.key, lease.revision])
             if pending > 0 && commandId == nil { throw ListeningLedgerError.stale }
             let now = Date().timeIntervalSince1970 * 1000
+            let sequence = try allocate("sequence")
+            // A first save made only by loading is not listening; seeks and explicit commands always are.
+            let changed: Bool
+            if commandId != nil { changed = true }
+            else if let old {
+                changed = oldRevision != lease.revision || (finished && old["isFinished"] as? Bool != true) ||
+                    abs(positionMs - evidence(old).positionMs) > Self.evidenceToleranceMs
+            } else { changed = reason != "initial-seek-complete" }
+            let kept = changed ? nil : old.map(evidence)
+            let synced = changed ? (old?["syncedThroughSequence"] as? NSNumber)?.int64Value ?? 0
+                : old.map { syncedThrough($0, nextSequence: sequence) } ?? sequence
             var record = lease.scope.fields
             record.merge(["schemaVersion": 1, "playbackGeneration": lease.generation, "positionRevision": lease.revision,
-                          "sequence": try allocate("sequence"), "positionMs": positionMs, "trackPositionMs": trackPositionMs,
+                          "sequence": sequence, "positionMs": positionMs, "trackPositionMs": trackPositionMs,
                           "trackStartOffsetMs": offsetMs, "trackIdentity": trackId, "durationMs": durationMs,
                           "isFinished": finished, "reason": reason, "capturedAt": capturedAt ?? now, "committedAt": now,
                           "projectedThroughSequence": old?["projectedThroughSequence"] ?? 0,
-                          "syncedThroughSequence": old?["syncedThroughSequence"] ?? 0]) { _, new in new }
+                          "evidencePositionMs": kept?.positionMs ?? positionMs, "evidenceSequence": kept?.sequence ?? sequence,
+                          "syncedThroughSequence": synced]) { _, new in new }
             let json = String(data: try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]), encoding: .utf8)!
             try execute("INSERT INTO positions(scope,data) VALUES(?,?) ON CONFLICT(scope) DO UPDATE SET data=excluded.data", [lease.scope.key, json])
             if let commandId { try execute("UPDATE commands SET confirmed=1 WHERE scope=? AND command=? AND revision=?", [lease.scope.key, commandId, lease.revision]) }
@@ -194,7 +247,9 @@ final class ListeningPositionLedger {
             guard var record = try read(scope), let latest = record["sequence"] as? NSNumber else { return nil }
             guard sequence <= latest.int64Value else { throw ListeningLedgerError.invalid }
             let field = kind == "projected" ? "projectedThroughSequence" : "syncedThroughSequence"
-            record[field] = max((record[field] as? NSNumber)?.int64Value ?? 0, sequence)
+            // Syncing the last real change also covers later saves that did not move.
+            let through = kind == "synced" && sequence >= evidence(record).sequence ? latest.int64Value : sequence
+            record[field] = max((record[field] as? NSNumber)?.int64Value ?? 0, through)
             let json = String(data: try JSONSerialization.data(withJSONObject: record), encoding: .utf8)!
             try execute("UPDATE positions SET data=? WHERE scope=?", [json, scope.key]); return record
         }

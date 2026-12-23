@@ -41,7 +41,7 @@ describe("Episode progress intent synchronization", () => {
       unmatched: 0,
       failed: 0,
     });
-    expect(updateEpisodeProgress).toHaveBeenCalledWith(intent());
+    expect(updateEpisodeProgress).toHaveBeenCalledWith(intent(), "user-1");
     expect(pending.size).toBe(0);
   });
 

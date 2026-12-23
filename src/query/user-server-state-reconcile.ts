@@ -136,8 +136,9 @@ export const fetchReconciledUserServerState = async (
   activeLibraryUserKey: string,
 ) => {
   const queryKey = queryKeys.userServerState(activeLibraryUserKey);
-  const previousState = queryClient.getQueryData<UserServerState>(queryKey);
   const incomingState = await meApi.getUserServerState();
+  // Read after the request: progress saved during it is newer than this response.
+  const previousState = queryClient.getQueryData<UserServerState>(queryKey);
   const queuedProgressByLibraryItemId =
     deviceBooksStore.getState().pendingProgressByUser[activeLibraryUserKey] ?? {};
   const playbackState = playbackStore.getState();

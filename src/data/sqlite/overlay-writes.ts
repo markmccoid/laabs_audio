@@ -26,6 +26,8 @@ import {
   yieldToNextFrame,
 } from "./shadow-shared";
 
+export { upsertShadowServerProgressProjection } from "./server-progress-projection";
+
 // All user-overlay writes: the periodic overlay refresh (server progress,
 // favorites, bookmarks, pending intents) plus the single-row projections that
 // keep the read model current after favorite/progress mutations.
@@ -456,48 +458,6 @@ export const setShadowFavoriteProjection = async (
     );
   }
   await patchAssistantCatalogFavorite(userId, libraryItemId, isFavorite);
-};
-
-export const upsertShadowServerProgressProjection = async (
-  userId: string,
-  progress: UserBookProgress,
-  options?: { markPlayed?: boolean },
-) => {
-  if (!userId || !progress.libraryItemId) return;
-  const db = await getDb();
-  await initializeShadowDatabaseInternal();
-  const observedAt = now();
-
-  await db.runAsync(
-    `INSERT OR REPLACE INTO user_server_progress (
-      user_id, library_item_id, progress_id, media_item_id, duration, progress_percent,
-      current_time, is_finished, hide_from_continue_listening, started_at, finished_at,
-      server_last_update, last_server_observed_at, not_observed_since, payload_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      userId,
-      progress.libraryItemId,
-      progress.progressId ?? null,
-      progress.mediaItemId ?? null,
-      progress.duration,
-      progress.progressPercent,
-      progress.currentTime,
-      boolToInt(progress.isFinished),
-      boolToInt(progress.hideFromContinueListening),
-      progress.startedAt,
-      progress.finishedAt ?? null,
-      progress.lastUpdate,
-      observedAt,
-      null,
-      JSON.stringify(progress),
-    ],
-  );
-  await patchAssistantCatalogProgress(userId, progress.libraryItemId, {
-    progressPercent: progress.progressPercent,
-    currentTimeSeconds: progress.currentTime,
-    isFinished: progress.isFinished,
-    lastPlayedAt: options?.markPlayed ? progress.lastUpdate : undefined,
-  });
 };
 
 const localBookmarkBindValues = (userId: string, bookmark: LocalBookmarkRecord): BindValues => [

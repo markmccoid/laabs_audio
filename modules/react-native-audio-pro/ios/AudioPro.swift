@@ -115,6 +115,8 @@ class AudioPro: RCTEventEmitter {
     private var isPreparingLoad = false
     private var initialSeekPending = false
     private var pendingSeekCommand: String?
+    /// Whether `pendingSeekCommand` moves the listening position on purpose. Only read while it is set.
+    private var pendingSeekIsIntentional = false
     private var interruptionActive = false
     // Options of the last prepared load, kept so a media-services reset can rebuild the dead AVPlayer in place.
     private var lastLoadOptions: NSDictionary?
@@ -858,7 +860,11 @@ class AudioPro: RCTEventEmitter {
             sendStateEvent(state: STATE_ERROR, track: currentTrack)
             emitPlaybackError("Audio did not become ready; saved listening position retained")
             isInErrorState = true
-            initialSeekPending = false
+            // The seek may still land later. It must find its command gone, so it can
+            // neither save a position nor start playback.
+            releaseFailedSeek()
+            // After the release: cancelling runs the seek's completion handler.
+            item?.cancelPendingSeeks()
         }
     }
     private func remainingSeconds(for item: AVPlayerItem?, at position: Double) -> Double? {
@@ -2021,8 +2027,16 @@ class AudioPro: RCTEventEmitter {
             let serial = self.loadSerial
             let lease = self.captureEnabled && intentional ? self.listeningLease : nil
             self.pendingSeekCommand = command
+            self.pendingSeekIsIntentional = intentional
             self.stopTimer()
             let execute: (ListeningLease?) -> Void = { next in
+                if let next, self.loadSerial == serial, self.pendingSeekCommand == nil {
+                    // The start timed out while this relocation was being written, so the timeout
+                    // could not abandon it. Left pending, it would block a retry of the same command.
+                    self.listeningLease = next
+                    self.abandonRelocation(next, commandId: command)
+                    return
+                }
                 guard self.loadSerial == serial, self.pendingSeekCommand == command else { return }
                 if let next { self.listeningLease = next }
                 item.cancelPendingSeeks()
@@ -2043,8 +2057,7 @@ class AudioPro: RCTEventEmitter {
                             if self.initialSeekPending {
                                 self.logStreamStartSummary(outcome: "failed", stage: "initialSeek", reason: completed ? "seek-drift" : "seek-cancelled")
                             }
-                            self.initialSeekPending = false
-                            self.pendingSeekCommand = nil
+                            self.releaseFailedSeek()
                             self.player?.pause(); self.shouldBePlaying = false; self.awaitingBufferRecovery = false
                             self.transportReason = "seek-failed"; self.sendStateEvent(state: self.STATE_ERROR, track: self.currentTrack)
                             self.emitPlaybackError("Audio seek did not complete; saved listening position retained"); return
@@ -2101,6 +2114,34 @@ class AudioPro: RCTEventEmitter {
             } else { execute(nil) }
         }
     }
+    /// Ends a seek that did not land, keeping the saved listening position.
+    private func releaseFailedSeek() {
+        // The item never reached its start position, so teardown must not save where it sits.
+        // Disable capture first: a pending initial seek is what blocks captures until here.
+        if initialSeekPending { captureEnabled = false }
+        if let command = pendingSeekCommand, pendingSeekIsIntentional, let lease = listeningLease {
+            abandonRelocation(lease, commandId: command)
+        }
+        initialSeekPending = false
+        pendingSeekCommand = nil
+    }
+    /// Later captures queue behind this on the same writer, so they always see the released command.
+    private func abandonRelocation(_ lease: ListeningLease, commandId: String) {
+        listeningWriter.async {
+            do {
+                let record = try self.ledgerOnWriter().abandonRelocation(lease, commandId: commandId)
+                DispatchQueue.main.async {
+                    guard let record, self.listeningLease?.generation == lease.generation,
+                          self.listeningLease?.revision == lease.revision else { return }
+                    self.listeningReceipt = record
+                }
+            } catch ListeningLedgerError.stale {
+                // A newer load or seek already owns the position.
+            } catch {
+                DispatchQueue.main.async { self.savingFailed(error, generation: lease.generation) }
+            }
+        }
+    }
     private func applyInitialSeek() {
         guard initialSeekPending, pendingSeekCommand == nil, let target = pendingStartTimeMs,
               let player, player.currentItem?.status == .readyToPlay else { return }
@@ -2109,7 +2150,8 @@ class AudioPro: RCTEventEmitter {
         if target <= 50 && loadPositionIntent != "relocate" {
             let serial = loadSerial
             captureListeningPosition(reason: "initial-seek-complete") { result in
-                guard self.loadSerial == serial else { return }
+                // The start may have timed out while this save was queued.
+                guard self.loadSerial == serial, self.initialSeekPending else { return }
                 if case .failure = result { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 if let seekStart = self.seekStartedAt {

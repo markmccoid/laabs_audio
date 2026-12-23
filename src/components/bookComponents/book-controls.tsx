@@ -1,5 +1,6 @@
 import type { PlayerColors } from "@/components/main-player/main-player-colors";
 import { playbackStore, playerService, usePlaybackStore } from "@/player";
+import { watchBookPlaybackStart } from "@/player/book-playback-start-watcher";
 import { usePlaybackControls } from "@/player/use-playback-controls";
 import { isPlaybackControlTarget, resolvePlaybackControls } from "@/player/playback-controls-policy";
 import { requestPlaybackToggleForIdentity } from "@/player/request-playback-toggle";
@@ -153,25 +154,23 @@ const BookControls = ({
       : (playerColors?.textMuted ?? themeColors.textMuted);
   const pressedBackgroundColor = playerColors?.control ?? themeColors.bg;
 
-  // Only after playback actually started — a failed start keeps the user on the book.
-  const openMainPlayerAfterStart = () => {
-    const state = playbackStore.getState();
-    if (!openMainPlayerOnStart || state.requestedPlaybackState !== "playing" || state.playbackState !== "playing" ||
-        state.libraryItemId !== libraryItemId || state.episodeId) return;
-    router.push("/main-player");
-  };
-
   const handleToggle = async () => {
     if (!libraryItemId) return;
     const state = playbackStore.getState();
     const isTarget = isPlaybackControlTarget(state, { libraryItemId });
     const tappedAction = resolvePlaybackControls({ hasIdentity: true, isTarget,
       requestedPlaybackState: state.requestedPlaybackState, isPlaying: isTarget && state.playbackState === "playing" }).action;
+    // Opens when the player reports playing, not on the tap: a start that never plays keeps the
+    // user on the book.
+    const stopWatchingStart = openMainPlayerOnStart && tappedAction === "play"
+      ? watchBookPlaybackStart(libraryItemId, () => router.push("/main-player"))
+      : null;
     try {
-      const result = await requestPlaybackToggleForIdentity({ libraryItemId }, canStart);
-      if (tappedAction === "play" && result && result.status !== "ignored") openMainPlayerAfterStart();
+      await requestPlaybackToggleForIdentity({ libraryItemId }, canStart);
     } catch (error) {
       showPlaybackError(error);
+    } finally {
+      stopWatchingStart?.();
     }
   };
 

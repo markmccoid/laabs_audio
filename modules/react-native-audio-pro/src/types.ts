@@ -101,6 +101,8 @@ export type ListeningPositionRecord = ListeningPositionScope & {
 	committedAt: number;
 	projectedThroughSequence: number;
 	syncedThroughSequence: number;
+	/** The save that last changed the position. Missing on records from older builds. */
+	evidenceSequence?: number;
 };
 
 export type ListeningPositionCommand = ListeningPositionScope & {

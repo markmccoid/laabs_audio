@@ -1,4 +1,5 @@
 import {
+  hasUnsyncedListening,
   isAtListeningEnd,
   isStaleListeningPositionEvent,
   nativeResumeOverridesServer,
@@ -19,13 +20,13 @@ describe("Listening Position ordering", () => {
     expect(isStaleListeningPositionEvent({ playbackGeneration: 5 }, { playbackGeneration: 4, positionSequence: 100 })).toBe(true);
   });
   it("resumes unsynced native evidence even behind old server progress", () => {
-    expect(resolveNativeResumePosition({ fallbackPositionMs: 2_700_000, nativePositionMs: 180_000, nativeSequence: 9, syncedThroughSequence: 8 })).toBe(180_000);
+    expect(resolveNativeResumePosition({ fallbackPositionMs: 2_700_000, nativeResume: { positionMs: 180_000, positionRevision: 4, sequence: 9, syncedThroughSequence: 8 } })).toBe(180_000);
   });
   it("lets explicit pending unread supersede an old native checkpoint", () => {
-    expect(resolveNativeResumePosition({ fallbackPositionMs: 2_700_000, nativePositionMs: 2_700_000, nativeSequence: 9, syncedThroughSequence: 8, pendingExplicitPositionMs: 0 })).toBe(0);
+    expect(resolveNativeResumePosition({ fallbackPositionMs: 2_700_000, nativeResume: { positionMs: 2_700_000, positionRevision: 4, sequence: 9, syncedThroughSequence: 8 }, pendingExplicitPositionMs: 0 })).toBe(0);
   });
   it("allows later server advancement after local progress is synced", () => {
-    expect(resolveNativeResumePosition({ fallbackPositionMs: 2_800_000, nativePositionMs: 2_700_000, nativeSequence: 9, syncedThroughSequence: 9 })).toBe(2_800_000);
+    expect(resolveNativeResumePosition({ fallbackPositionMs: 2_800_000, nativeResume: { positionMs: 2_700_000, positionRevision: 4, sequence: 9, syncedThroughSequence: 9 } })).toBe(2_800_000);
   });
 });
 
@@ -40,22 +41,37 @@ describe("isAtListeningEnd", () => {
   });
 });
 
+describe("hasUnsyncedListening", () => {
+  const record = { positionMs: 0, positionRevision: 0, sequence: 2, syncedThroughSequence: 0 };
+
+  it("ignores a book an older build loaded but never played", () => {
+    expect(hasUnsyncedListening(record)).toBe(false);
+    expect(resolveNativeResumePosition({ fallbackPositionMs: 142_000, nativeResume: record })).toBe(142_000);
+  });
+
+  it("keeps offline listening and deliberate moves back to the start", () => {
+    expect(hasUnsyncedListening({ ...record, positionMs: 30_000 })).toBe(true);
+    expect(hasUnsyncedListening({ ...record, positionRevision: 1 })).toBe(true);
+  });
+
+  it("is false once the latest save is synced", () => {
+    expect(hasUnsyncedListening({ ...record, positionMs: 30_000, syncedThroughSequence: 2 })).toBe(false);
+  });
+});
+
 describe("nativeResumeOverridesServer", () => {
-  const synced = { positionMs: 60_000, sequence: 4, syncedThroughSequence: 4 };
-  const unsynced = { positionMs: 60_000, sequence: 5, syncedThroughSequence: 4 };
+  const synced = { positionMs: 60_000, positionRevision: 2, sequence: 4, syncedThroughSequence: 4 };
+  const unsynced = { positionMs: 60_000, positionRevision: 2, sequence: 5, syncedThroughSequence: 4 };
 
   it("matches when resolveNativeResumePosition ignores the fallback", () => {
     for (const fallbackPositionMs of [0, 30_000, 900_000]) {
       expect(nativeResumeOverridesServer(unsynced)).toBe(true);
       expect(resolveNativeResumePosition({
-        fallbackPositionMs, nativePositionMs: unsynced.positionMs,
-        nativeSequence: unsynced.sequence, syncedThroughSequence: unsynced.syncedThroughSequence,
+        fallbackPositionMs, nativeResume: unsynced,
       })).toBe(unsynced.positionMs);
       expect(nativeResumeOverridesServer(synced, 0)).toBe(true);
       expect(resolveNativeResumePosition({
-        fallbackPositionMs, nativePositionMs: synced.positionMs,
-        nativeSequence: synced.sequence, syncedThroughSequence: synced.syncedThroughSequence,
-        pendingExplicitPositionMs: 0,
+        fallbackPositionMs, nativeResume: synced, pendingExplicitPositionMs: 0,
       })).toBe(0);
     }
   });

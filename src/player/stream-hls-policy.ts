@@ -22,7 +22,23 @@ import {
 } from "./playback-start-attempt";
 import type { PlaybackSource } from "./types";
 
-export type HlsFallbackReason = "slow_direct_play" | "direct_play_error";
+/**
+ * - `slow_direct_play`: remembered for the current network only.
+ * - `direct_play_error`: iOS cannot decode or parse the file; remembered until the file changes.
+ * - `direct_play_interrupted`: anything else (dropped connection, server error, failed seek).
+ *   Worth trying HLS now, but says nothing about the file, so it is never remembered.
+ */
+export type HlsFallbackReason =
+  | "slow_direct_play"
+  | "direct_play_error"
+  | "direct_play_interrupted";
+
+/**
+ * AVFoundation errors that describe the file itself: decodeFailed, invalidSourceMedia,
+ * fileFormatNotRecognized, fileFailedToParse, decoderNotFound, incompatibleAsset.
+ */
+const INCOMPATIBLE_MEDIA_ERROR_PATTERN =
+  /AVFoundationErrorDomain -(?:11821|11822|11828|11829|11833|11848)\b/;
 
 const AUTH_ERROR_PATTERN =
   /\b(?:auth(?:entication|orization)?|login|sign[- ]?in|unauthorized|forbidden|logged out)\b|missing auth context/i;
@@ -69,13 +85,23 @@ export const resolveHlsFallbackReason = (error: unknown): HlsFallbackReason | nu
   if (isStreamedPlaybackStartFailure(error)) {
     return "slow_direct_play";
   }
-  return "direct_play_error";
+  return error instanceof Error && INCOMPATIBLE_MEDIA_ERROR_PATTERN.test(error.message)
+    ? "direct_play_error"
+    : "direct_play_interrupted";
 };
+
+/** Whether DirectPlay is worth trying after an HLS stream we chose ourselves failed. */
+export const canTryDirectPlayAfterHlsFailure = (error: unknown): boolean =>
+  resolveHlsFallbackReason(error) !== null;
 
 export const MP4_PROBE_HEAD_BYTES = 4096;
 export const MP4_PROBE_JUMP_BYTES = 16;
 export const MP4_PROBE_MAX_JUMPS = 4;
-export const MP4_PROBE_TIMEOUT_MS = 1_500;
+/**
+ * The probe shares a slow link with the DirectPlay download and needs up to five round trips. It
+ * must still finish before `LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS` to bring that cutover forward.
+ */
+export const MP4_PROBE_TIMEOUT_MS = 4_000;
 
 /** Files whose `moov` atom is at least 2 MB take noticeable time on slow links. */
 export const LARGE_MOOV_BYTES = 2 * 1024 * 1024;
@@ -85,6 +111,15 @@ export const PREDICTED_DIRECT_PLAY_HLS_THRESHOLD_SECONDS = 5;
 export const LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS = 6_000;
 /** Staggered Option B hedge: pre-warm HLS session while DirectPlay keeps loading. */
 export const HLS_HEDGE_WARMUP_DELAY_MS = 2_500;
+/**
+ * Later warm-up when DirectPlay will probably win: native is already progressing, or the `moov` is
+ * small and a recent speed measurement says the connection is fast.
+ */
+export const HLS_HEDGE_LIKELY_FAST_DELAY_MS = 6_000;
+/** Budget for an HLS start the policy chose itself, leaving time to try DirectPlay instead. */
+export const POLICY_HLS_READY_TIMEOUT_MS = 40_000;
+/** After HLS fails for a playable, try DirectPlay first for this long. */
+export const HLS_FAILURE_TTL_MS = 10 * 60 * 1000;
 /** Extra grace if native already reached `readyToPlay` or transferred bytes when the timer fires. */
 export const DIRECT_PLAY_PROGRESS_GRACE_MS = 6_000;
 /** Only AVFoundation decode/open errors persist across networks (invalidated on file change). */
@@ -95,10 +130,40 @@ export const SLOW_NETWORK_LATCH_TTL_MS = 30 * 60 * 1000;
 export const THROUGHPUT_SAMPLE_MAX_AGE_MS = 15 * 60 * 1000;
 
 const MAX_STORED_RECORDS = 300;
-const STORAGE_KEY = "stream-hls-policy:v1";
+const STORAGE_KEY = "stream-hls-policy:v2";
+/**
+ * v1 could hold incompatibility verdicts caused by ordinary network errors, so only its `moov`
+ * sizes are carried over. Without them every known large-header book is unknown again.
+ */
+const LEGACY_STORAGE_KEY = "stream-hls-policy:v1";
 const MIN_THROUGHPUT_SAMPLE_BYTES = 64 * 1024;
+/**
+ * A startup is only a usable speed sample when it moved enough data. Below this, latency and
+ * player setup dominate the elapsed time and make a fast connection look slow.
+ */
+const MIN_STARTUP_SAMPLE_BYTES = 1024 * 1024;
+/**
+ * Smaller startups still count when the transfer itself was clearly slow. Otherwise a small book
+ * on a slow link teaches us nothing and the next large book waits for DirectPlay to time out.
+ */
+const MIN_SLOW_STARTUP_SAMPLE_BYTES = 256 * 1024;
+const SLOW_STARTUP_TRANSFER_MS = 1_500;
+/** Connection and player setup included in every startup time; not download time. */
+const STARTUP_OVERHEAD_MS = 500;
 const MIN_THROUGHPUT_SAMPLE_MS = 20;
 const THROUGHPUT_EWMA_ALPHA = 0.35;
+
+const startupTransferMs = (elapsedMs: number): number =>
+  Math.max(MIN_THROUGHPUT_SAMPLE_MS, elapsedMs / 4, elapsedMs - STARTUP_OVERHEAD_MS);
+
+const isUsableStartupSample = (
+  bytes: number | null | undefined,
+  elapsedMs: number | null | undefined,
+): boolean =>
+  Boolean(bytes && elapsedMs) &&
+  (bytes! >= MIN_STARTUP_SAMPLE_BYTES ||
+    (bytes! >= MIN_SLOW_STARTUP_SAMPLE_BYTES &&
+      startupTransferMs(elapsedMs!) >= SLOW_STARTUP_TRANSFER_MS));
 
 const RECOGNIZED_TOP_LEVEL_MP4_BOXES = new Set([
   "ftyp",
@@ -431,8 +496,26 @@ export const createStreamHlsPolicy = (deps?: {
   let recordsCache: Record<string, StoredPlayableHlsRecord> | null = null;
   let networkSignature: string | null = null;
   const serverThroughput = new Map<string, { bytesPerSec: number; updatedAtMs: number }>();
+  /** Servers where a large `moov` recently timed out and no speed has been measured since. */
+  const slowServers = new Map<string, number>();
   const slowOnCurrentNetwork = new Map<string, { fileKey: string | null; recordedAtMs: number }>();
+  const recentHlsFailures = new Map<string, number>();
   const inFlightProbes = new Map<string, Promise<Mp4MoovLayout | null>>();
+
+  const readStoredRecords = (
+    storage: PolicyStorage,
+    key: string,
+  ): Record<string, StoredPlayableHlsRecord> => {
+    try {
+      const parsed = JSON.parse(storage.get(key) || "{}") as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, StoredPlayableHlsRecord>;
+      }
+    } catch {
+      // Ignore corrupt cache and start clean.
+    }
+    return {};
+  };
 
   const loadRecords = (): Record<string, StoredPlayableHlsRecord> => {
     if (recordsCache) return recordsCache;
@@ -441,22 +524,24 @@ export const createStreamHlsPolicy = (deps?: {
       recordsCache = {};
       return recordsCache;
     }
-    try {
-      const raw = storage.get(STORAGE_KEY);
-      if (!raw) {
-        recordsCache = {};
-        return recordsCache;
+    const records = readStoredRecords(storage, STORAGE_KEY);
+    recordsCache = records;
+    const legacy = Object.entries(readStoredRecords(storage, LEGACY_STORAGE_KEY));
+    if (legacy.length) {
+      // Anything learned since the upgrade is newer, so it wins.
+      legacy.forEach(([key, record]) => {
+        if (!records[key] && record?.moovSizeBytes != null) {
+          records[key] = { ...record, incompatibleAtMs: null };
+        }
+      });
+      persistRecords();
+      try {
+        storage.set(LEGACY_STORAGE_KEY, "{}");
+      } catch {
+        // Best-effort: carrying the same sizes over again is harmless.
       }
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        recordsCache = parsed as Record<string, StoredPlayableHlsRecord>;
-        return recordsCache;
-      }
-    } catch {
-      // Ignore corrupt cache and start clean.
     }
-    recordsCache = {};
-    return recordsCache;
+    return records;
   };
 
   const persistRecords = () => {
@@ -500,6 +585,15 @@ export const createStreamHlsPolicy = (deps?: {
     return Math.round((moovSizeBytes / bytesPerSec) * 1000);
   };
 
+  const isLargeMoovOnSlowServer = (
+    serverUrl: string | null | undefined,
+    moovSizeBytes: number | null | undefined,
+  ): boolean => {
+    if (!moovSizeBytes || moovSizeBytes < LARGE_MOOV_BYTES) return false;
+    const recordedAtMs = slowServers.get(normalizePolicyServerUrl(serverUrl));
+    return recordedAtMs !== undefined && now() - recordedAtMs < SLOW_NETWORK_LATCH_TTL_MS;
+  };
+
   const upsertRecord = (
     playableKey: string,
     updater: (prev: StoredPlayableHlsRecord | undefined) => StoredPlayableHlsRecord,
@@ -520,6 +614,8 @@ export const createStreamHlsPolicy = (deps?: {
       if (networkSignature !== null && networkSignature !== nextSignature) {
         serverThroughput.clear();
         slowOnCurrentNetwork.clear();
+        slowServers.clear();
+        recentHlsFailures.clear();
       }
       networkSignature = nextSignature;
     },
@@ -527,6 +623,8 @@ export const createStreamHlsPolicy = (deps?: {
     resetNetworkMeasurements() {
       serverThroughput.clear();
       slowOnCurrentNetwork.clear();
+      slowServers.clear();
+      recentHlsFailures.clear();
     },
 
     recordThroughputSample(
@@ -553,6 +651,8 @@ export const createStreamHlsPolicy = (deps?: {
             sampleBytesPerSec * THROUGHPUT_EWMA_ALPHA
           : sampleBytesPerSec;
       serverThroughput.set(key, { bytesPerSec: nextBytesPerSec, updatedAtMs: timestamp });
+      // A real measurement says more than "slower than expected".
+      slowServers.delete(key);
     },
 
     getEstimatedBytesPerSec,
@@ -592,6 +692,31 @@ export const createStreamHlsPolicy = (deps?: {
       }
     },
 
+    /**
+     * Same check for a session that streams HLS, which never attempts the file directly:
+     * `fileKeys` are the item's current source files. Without this, a replaced file would stay
+     * on HLS until the incompatibility verdict expired.
+     */
+    reconcileCurrentFiles(
+      serverUrl: string | null | undefined,
+      libraryItemId: string,
+      episodeId: string | null | undefined,
+      fileKeys: string[],
+    ) {
+      const existing = loadRecords()[buildPlayableHlsKey(serverUrl, libraryItemId, episodeId)];
+      if (!fileKeys.length || !existing?.fileKey || fileKeys.includes(existing.fileKey)) return;
+      this.reconcileObservedFile(serverUrl, libraryItemId, episodeId, fileKeys[0]);
+    },
+
+    /** HLS we chose ourselves could not start, so the next start tries DirectPlay first. */
+    recordHlsFailure(
+      serverUrl: string | null | undefined,
+      libraryItemId: string,
+      episodeId?: string | null,
+    ) {
+      recentHlsFailures.set(buildPlayableHlsKey(serverUrl, libraryItemId, episodeId), now());
+    },
+
     decideInitialPlayStrategy(payload: {
       serverUrl: string | null | undefined;
       libraryItemId: string;
@@ -604,8 +729,12 @@ export const createStreamHlsPolicy = (deps?: {
       );
       const currentTime = now();
       const record = loadRecords()[playableKey];
+      const hlsFailedAtMs = recentHlsFailures.get(playableKey);
+      const hlsFailedRecently =
+        hlsFailedAtMs !== undefined && currentTime - hlsFailedAtMs < HLS_FAILURE_TTL_MS;
 
       if (
+        !hlsFailedRecently &&
         record?.incompatibleAtMs != null &&
         currentTime - record.incompatibleAtMs < DIRECT_PLAY_INCOMPATIBLE_TTL_MS
       ) {
@@ -617,7 +746,7 @@ export const createStreamHlsPolicy = (deps?: {
       }
 
       const slowEntry = slowOnCurrentNetwork.get(playableKey);
-      if (slowEntry) {
+      if (slowEntry && !hlsFailedRecently) {
         if (currentTime - slowEntry.recordedAtMs < SLOW_NETWORK_LATCH_TTL_MS) {
           return {
             preferHls: true,
@@ -631,6 +760,7 @@ export const createStreamHlsPolicy = (deps?: {
       const moovSizeBytes = record?.moovSizeBytes ?? null;
       const predictedMs = predictDirectPlayMs(payload.serverUrl, moovSizeBytes);
       if (
+        !hlsFailedRecently &&
         predictedMs !== null &&
         predictedMs > PREDICTED_DIRECT_PLAY_HLS_THRESHOLD_SECONDS * 1000
       ) {
@@ -640,6 +770,10 @@ export const createStreamHlsPolicy = (deps?: {
           moovSizeBytes,
           predictedDirectPlayMs: predictedMs,
         };
+      }
+
+      if (!hlsFailedRecently && isLargeMoovOnSlowServer(payload.serverUrl, moovSizeBytes)) {
+        return { preferHls: true, reason: "slow_on_current_network", moovSizeBytes };
       }
 
       const directPlayTimeoutMs =
@@ -730,8 +864,9 @@ export const createStreamHlsPolicy = (deps?: {
       }
       const predictedMs = predictDirectPlayMs(serverUrl, layout.moovSizeBytes);
       const switchNow =
-        predictedMs !== null &&
-        predictedMs > PREDICTED_DIRECT_PLAY_HLS_THRESHOLD_SECONDS * 1000;
+        isLargeMoovOnSlowServer(serverUrl, layout.moovSizeBytes) ||
+        (predictedMs !== null &&
+          predictedMs > PREDICTED_DIRECT_PLAY_HLS_THRESHOLD_SECONDS * 1000);
       const tightenedTimeoutMs =
         layout.moovSizeBytes >= LARGE_MOOV_BYTES
           ? LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS
@@ -766,27 +901,17 @@ export const createStreamHlsPolicy = (deps?: {
         }));
       }
 
-      if (
-        payload.bytesTransferred &&
-        payload.bytesTransferred >= MIN_THROUGHPUT_SAMPLE_BYTES &&
-        payload.loadElapsedMs &&
-        payload.loadElapsedMs >= MIN_THROUGHPUT_SAMPLE_MS
-      ) {
+      if (isUsableStartupSample(payload.bytesTransferred, payload.loadElapsedMs)) {
         this.recordThroughputSample(
           payload.serverUrl,
-          payload.bytesTransferred,
-          payload.loadElapsedMs,
+          payload.bytesTransferred!,
+          startupTransferMs(payload.loadElapsedMs!),
         );
-      } else if (
-        existing?.moovSizeBytes &&
-        existing.moovSizeBytes >= MIN_THROUGHPUT_SAMPLE_BYTES &&
-        payload.nativeReadyMs &&
-        payload.nativeReadyMs >= MIN_THROUGHPUT_SAMPLE_MS
-      ) {
+      } else if (isUsableStartupSample(existing?.moovSizeBytes, payload.nativeReadyMs)) {
         this.recordThroughputSample(
           payload.serverUrl,
-          existing.moovSizeBytes,
-          payload.nativeReadyMs,
+          existing!.moovSizeBytes!,
+          startupTransferMs(payload.nativeReadyMs!),
         );
       }
     },
@@ -796,7 +921,7 @@ export const createStreamHlsPolicy = (deps?: {
       libraryItemId: string;
       episodeId?: string | null;
       fileKey?: string | null;
-      reason: "slow_direct_play" | "direct_play_error";
+      reason: HlsFallbackReason;
       elapsedMs?: number;
     }) {
       const playableKey = buildPlayableHlsKey(
@@ -806,6 +931,7 @@ export const createStreamHlsPolicy = (deps?: {
       );
       const timestamp = now();
 
+      if (payload.reason === "direct_play_interrupted") return;
       if (payload.reason === "direct_play_error") {
         upsertRecord(playableKey, (prev) => ({
           fileKey: payload.fileKey ?? prev?.fileKey ?? null,
@@ -823,24 +949,25 @@ export const createStreamHlsPolicy = (deps?: {
         recordedAtMs: timestamp,
       });
 
-      const existing = loadRecords()[playableKey];
+      // A predicted switch gives up early and proves nothing new about the network.
+      const moovSizeBytes = loadRecords()[playableKey]?.moovSizeBytes;
+      const elapsedMs = payload.elapsedMs ?? 0;
       if (
-        existing?.moovSizeBytes &&
-        existing.moovSizeBytes >= MIN_THROUGHPUT_SAMPLE_BYTES &&
-        payload.elapsedMs &&
-        payload.elapsedMs >= 1_000
+        !moovSizeBytes ||
+        moovSizeBytes < LARGE_MOOV_BYTES ||
+        elapsedMs < LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS
       ) {
-        // DirectPlay still had not finished `moov` after `elapsedMs`, so observed throughput
-        // is strictly below `moovSizeBytes / elapsedMs`. Record a conservative upper bound.
-        const conservativeBytesPerSec = (existing.moovSizeBytes / (payload.elapsedMs * 1.5)) * 1000;
-        const serverKey = normalizePolicyServerUrl(payload.serverUrl);
-        const prev = serverThroughput.get(serverKey);
-        const bounded =
-          prev && timestamp - prev.updatedAtMs <= THROUGHPUT_SAMPLE_MAX_AGE_MS
-            ? Math.min(prev.bytesPerSec, conservativeBytesPerSec)
-            : conservativeBytesPerSec;
-        serverThroughput.set(serverKey, { bytesPerSec: bounded, updatedAtMs: timestamp });
+        return;
       }
+      // The header had not arrived, so this only gives an upper limit on the speed. Using the limit
+      // as an estimate made a 2 Mbps link look like 10 Mbps. Remember "slow" instead, and drop an
+      // earlier measurement that this start disproved.
+      const serverKey = normalizePolicyServerUrl(payload.serverUrl);
+      const estimated = serverThroughput.get(serverKey);
+      if (estimated && estimated.bytesPerSec > (moovSizeBytes / elapsedMs) * 1000) {
+        serverThroughput.delete(serverKey);
+      }
+      slowServers.set(serverKey, timestamp);
     },
 
     resetForTests() {
@@ -848,6 +975,8 @@ export const createStreamHlsPolicy = (deps?: {
       networkSignature = null;
       serverThroughput.clear();
       slowOnCurrentNetwork.clear();
+      slowServers.clear();
+      recentHlsFailures.clear();
       inFlightProbes.clear();
       const storage = resolveStorage();
       if (storage) {

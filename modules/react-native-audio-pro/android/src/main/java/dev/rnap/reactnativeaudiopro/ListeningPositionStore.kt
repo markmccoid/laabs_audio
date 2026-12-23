@@ -140,17 +140,26 @@ internal class ListeningPositionStore(context: Context, databaseName: String = "
         if (assignment.revision > previousRevision && previous != null && !confirmCommand) return@transaction null
         if (assignment.revision == previousRevision && previous != null && wholePosition < previous.getLong("positionMs")) return@transaction null
         // Pending seeks cannot become authoritative from a periodic/teardown capture.
+        var confirmedCommand = false
         if (assignment.initialCommandId != null) {
             val pending = db.rawQuery("SELECT status FROM commands WHERE scope=? AND command_id=?", arrayOf(assignment.scope.key, assignment.initialCommandId)).use {
                 it.moveToFirst() && it.getString(0) == "pending"
             }
             if (pending && !confirmCommand) return@transaction null
             if (pending) db.execSQL("UPDATE commands SET status='confirmed' WHERE scope=? AND command_id=?", arrayOf(assignment.scope.key, assignment.initialCommandId))
+            confirmedCommand = pending
+        }
+        // A first save made only by loading is not listening; seeks and explicit commands always are.
+        val changed = when {
+            confirmedCommand -> true
+            previous == null -> reason != "load-confirmed"
+            else -> assignment.revision != previousRevision || (isFinished && !previous.optBoolean("isFinished")) ||
+                kotlin.math.abs(wholePosition - evidencePositionMs(previous)) > EVIDENCE_TOLERANCE_MS
         }
         val record = record(db, assignment.scope, assignment.generation, assignment.revision,
             wholePosition, trackPositionMs, assignment.offsetMs, assignment.trackId,
             assignment.durationMs.takeIf { it > 0 } ?: (assignment.offsetMs + durationMs),
-            isFinished || (previous?.optBoolean("isFinished") == true && previousRevision == assignment.revision), reason, previous)
+            isFinished || (previous?.optBoolean("isFinished") == true && previousRevision == assignment.revision), reason, previous, changed)
         write(db, assignment.scope, record)
         record
     }
@@ -172,7 +181,7 @@ internal class ListeningPositionStore(context: Context, databaseName: String = "
             db.execSQL("UPDATE commands SET status='confirmed' WHERE scope=? AND command_id=?", arrayOf(scope.key, commandId))
         }
         val record = record(db, scope, generation, revision, positionMs, positionMs, 0, "",
-            durationMs, isFinished, reason, previous)
+            durationMs, isFinished, reason, previous, changed = true)
         write(db, scope, record)
         record
     }
@@ -183,28 +192,54 @@ internal class ListeningPositionStore(context: Context, databaseName: String = "
         // A through watermark acknowledges only the submitted sequence, never newer progress.
         if (sequence < 0 || sequence > record.getLong("sequence")) return@transaction record
         val key = if (kind == "projected") "projectedThroughSequence" else "syncedThroughSequence"
-        if (sequence <= record.getLong(key)) return@transaction record
-        record.put(key, sequence)
+        // Syncing the last real change also covers later saves that did not move.
+        val through = if (kind == "synced" && sequence >= evidenceSequence(record)) record.getLong("sequence") else sequence
+        if (through <= record.getLong(key)) return@transaction record
+        record.put(key, through)
         write(db, scope, record)
         record
     }
 
+    // The save that last changed the Listening Position. Records from older builds have no marks,
+    // so their latest save counts.
+    private fun evidencePositionMs(record: JSONObject): Long = record.optLong("evidencePositionMs", record.getLong("positionMs"))
+    private fun evidenceSequence(record: JSONObject): Long = record.optLong("evidenceSequence", record.getLong("sequence"))
+
+    /**
+     * Teardown, reloads and repeated checkpoints save without listening ([changed] is false). They must not
+     * make a position the server already has look unsynced, or it would override newer server progress.
+     */
     private fun record(db: SQLiteDatabase, scope: Scope, generation: Long, revision: Long,
         positionMs: Long, trackPositionMs: Long, offsetMs: Long, trackId: String, durationMs: Long,
-        finished: Boolean, reason: String, previous: JSONObject?): JSONObject {
+        finished: Boolean, reason: String, previous: JSONObject?, changed: Boolean): JSONObject {
         val now = System.currentTimeMillis()
+        val sequence = next(db, "sequence")
+        val kept = previous?.takeUnless { changed }
+        val previousSynced = previous?.optLong("syncedThroughSequence") ?: 0L
+        val synced = when {
+            changed -> previousSynced
+            previous == null || previousSynced >= evidenceSequence(previous) -> sequence
+            else -> previousSynced
+        }
         return JSONObject().put("schemaVersion", 1).put("ownerId", scope.ownerId)
             .put("libraryItemId", scope.libraryItemId).put("episodeId", scope.episodeId ?: JSONObject.NULL)
-            .put("playbackGeneration", generation).put("positionRevision", revision).put("sequence", next(db, "sequence"))
+            .put("playbackGeneration", generation).put("positionRevision", revision).put("sequence", sequence)
             .put("positionMs", positionMs).put("trackPositionMs", trackPositionMs).put("trackStartOffsetMs", offsetMs)
             .put("trackIdentity", trackId).put("durationMs", durationMs.coerceAtLeast(0)).put("isFinished", finished)
             .put("reason", reason).put("capturedAt", now).put("committedAt", now)
             .put("projectedThroughSequence", previous?.optLong("projectedThroughSequence") ?: 0)
-            .put("syncedThroughSequence", previous?.optLong("syncedThroughSequence") ?: 0)
+            .put("evidencePositionMs", kept?.let(::evidencePositionMs) ?: positionMs)
+            .put("evidenceSequence", kept?.let(::evidenceSequence) ?: sequence)
+            .put("syncedThroughSequence", synced)
     }
 
     private fun write(db: SQLiteDatabase, scope: Scope, record: JSONObject) {
         val values = ContentValues().apply { put("scope", scope.key); put("record", record.toString()) }
         check(db.insertWithOnConflict("positions", null, values, SQLiteDatabase.CONFLICT_REPLACE) != -1L) { "Listening position write failed" }
+    }
+
+    private companion object {
+        /** A save within this distance of the last listening evidence did not move the position. */
+        const val EVIDENCE_TOLERANCE_MS = 1_000L
     }
 }

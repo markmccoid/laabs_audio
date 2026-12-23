@@ -108,6 +108,8 @@ Auto Rewind is a real Listening Position change, but it is automatic rather than
 
 Implementation should create local progress evidence before any server sync attempt, using a distinct reason such as `auto_rewind` instead of treating it as a manual `seek`.
 
+Play waits for the seek and its native position save, but not for the server sync, which runs in the background.
+
 Consuming the Listening Interruption must happen after the Auto Rewind decision, not only after a non-zero seek. If a rule matches but chapter limiting leaves the target equal to the current position, the interruption is still over.
 
 ## Suggested Data Model

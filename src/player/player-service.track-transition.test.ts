@@ -9,6 +9,8 @@ let mockOwner: string | null = null;
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => mockOwner }));
 jest.mock("../data/sqlite/overlay-writes", () => ({
   upsertShadowPendingProgressIntent: jest.fn(async () => undefined),
+}));
+jest.mock("../data/sqlite/server-progress-projection", () => ({
   upsertShadowServerProgressProjection: jest.fn(async () => undefined),
 }));
 

@@ -4,11 +4,58 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
-- `2026-12-23` `pending` - Listening stats, and listening time for downloaded books:
+- `2026-12-23` `86b7143` - Listening stats, and listening time for downloaded books:
   - Listening to downloaded audiobooks and episodes is now recorded on the device and sent to Audiobookshelf. Before, only streamed listening counted. Past downloaded listening cannot be recovered.
   - Book pages show a "Your listening" card after the description, genres and tags. It opens a sheet with position over time, speed, longest session and the session list.
   - Settings > Listening Stats shows the last 7 days, month or year, streaks, books, a calendar, and time-of-day and weekday habits.
   Tester focus: play a downloaded book for a few minutes, pause, and confirm the time appears once in Audiobookshelf's own listening sessions and in LAABS. Repeat offline, then reconnect. Mark a downloaded book finished and confirm it stays finished. Open Listening Stats for the first time on an account with a long history, then again offline.
+
+- `2026-12-23` `pending` - Clear the "Audiobookshelf unavailable" banner by itself after reconnecting:
+  - Right after airplane mode is turned off, or when returning to the app, a request can fail before the network is usable. That one failure used to leave the banner up, and streamed books unavailable, until you pressed Play or Retry.
+  - Now, while the app is open and the server looks unavailable, the app checks it again on its own: at once when you return to the app or the network changes, otherwise after 1 second and then at longer gaps up to 30 seconds. The banner clears as soon as the server answers.
+  - The banner now waits 5 seconds before it appears, so a short failure does not show it. The "Device offline" banner still appears at once.
+  - Offline listening, bookmarks, and playlist changes that could not be sent because of that failure are sent again when the server answers.
+  Tester focus: no native build needed for this change. Turn on airplane mode, use the app, leave it, turn airplane mode off, and return: the banner should not stay, and offline listening should reach the server without pressing Play. Repeat using Control Center without leaving the app. Stop the server and confirm the banner appears after a few seconds, then start it and confirm the banner clears within about 30 seconds.
+
+- `2026-12-23` `pending` - Stop an old position on the device from replacing newer progress on the server:
+  - Loading or closing a book saves its position on the device. Those saves used to count as new listening even when nothing had moved, so a book you had only opened, or had already synced, could start from its old position and then save that over newer progress from another device.
+  - Now only real changes count: listening, seeking, finishing, or marking a book read or unread. Starting at the server's position counts as already synced.
+  - When the app reconnects and the server accepts your offline listening, that position now counts as synced, for books and podcast episodes. Before, it could still replace newer progress made later on another device.
+  - Opening the app online, or reconnecting, now also sends a position that was saved on the device but never queued: the last stretch when the app was closed while playing offline, and a seek made while paused offline. Before, those stayed on the device and could replace newer progress made later on another device.
+  - Loading a streamed book or episode again while its stream is still open now uses the current server position. Before, it could jump back to where that stream was first opened.
+  - Offline listening and seeking backward still win over the server, as before. If you listen offline on one device and then on another, the first device's offline position still wins when it is used again.
+  - A never-played book that an older iOS version left at the start is ignored. Other books an older version left marked as unsynced can still use the device's position once more.
+  Tester focus: a new native build is needed (`ListeningPositionLedger.swift` and `ListeningPositionStore.kt` changed). Play a book, pause it, open a different book, then listen further in the first book on another device; back in LAABS Audio, confirm it resumes from the newer position, both streamed and downloaded. Listen in airplane mode, restart the app, reconnect, and confirm the offline position is kept. Then listen further on another device and confirm LAABS Audio resumes from there; repeat with a podcast episode. Seek back to the start while offline and confirm the book stays there. Force-close the app while playing in airplane mode, reconnect, open the app without pressing Play, and confirm the server gets the last position; repeat with a seek made while paused.
+
+- `2026-12-23` `pending` - Show playback sooner and sync after Auto Rewind:
+  - With Auto Rewind on, resuming a loaded book now sends the rewound position to the Audiobookshelf server. Before, that sync could be skipped without any error, and the server caught up only at the next pause or regular sync. It runs in the background, so audio does not wait for the server. The app still rewinds and saves the new position on the device first.
+  - Streamed books show as playing, and the full player opens (if that setting is on), as soon as the player reports playing. Before, both waited until the position had visibly moved. The check that audio really started still runs, and seek and skip buttons stay locked until it passes.
+  - If audio is reported as playing but never moves, the error can now appear in the full player instead of on the book page. A start that fails earlier still keeps you on the book page.
+  - Pausing in the first moment of a start no longer counts as an interruption, so the next Play does not rewind.
+  Tester focus: no native build needed. Turn on Auto Rewind, pause a streamed book, then tap Play on a slow connection: audio should resume promptly from the rewound position, and the server should show that position shortly after. Start a streamed and a downloaded book from the book page and confirm the full player opens once, as audio starts. Tap Play then Pause quickly during a start and confirm it stays paused. Start a book with the server unreachable and confirm you stay on the book page with an error.
+
+- `2026-12-23` `pending` - Stop a late seek from acting after a stalled start has timed out:
+  - Native iOS: when a book fails to start in time, its unfinished jump to the saved position is now cancelled and fully cleaned up. Before, if that jump finished after the error was shown, it could save a listening position and start playing on its own.
+  - The saved listening position is kept, and loading the book again works as usual. Error messages and timeout lengths are unchanged.
+  Tester focus: a new native iOS build is needed (`AudioPro.swift` changed). Start a streamed book from a saved position on a connection that stalls until the error appears, then restore the connection. Confirm nothing starts playing by itself and the saved position is unchanged, then tap Play and confirm the book resumes from that position and seeking works.
+
+- `2026-12-23` `pending` - Wait for the starting audio before opening an HLS stream:
+  - When the app's position was more than about 30 seconds behind the position saved on the server, the server had not transcoded the audio at the app's position. The first seek landed several seconds too late, failed, and the stream had to be loaded again. LAABS Audio now asks the server for that piece of audio and waits up to 6 seconds for it before loading. If it does not arrive, the stream loads as before and the existing retry still applies.
+  - A new `[player-service][hls-start-segment]` log shows the app's and the server's positions for each HLS load, and `[player-service][stream-start]` includes `hlsStartSegmentWait` when there was a wait.
+  Tester focus: no native build needed. On a ~2 Mbps connection, leave a large M4B well ahead on the server (for example at 5 minutes), move the app back to about 21 seconds without syncing, and play it. Confirm it starts at the right place, with no `hls-seek-retry` trace. Pause during loading and confirm it stays paused.
+
+- `2026-12-22` `pending` - Harden streamed starts and failed seeks (follow-up to PR #61):
+  - A dropped connection or server error no longer marks a book as unable to DirectPlay for 30 days. Only real decode or format errors do, and replacing the file on the server now clears the mark. Marks saved by the previous version are discarded, but the book header sizes it learned are kept.
+  - Starting a book with a small header no longer makes fast Wi-Fi look slow and sends the next large book to HLS. A small header that was clearly slow to download still counts, so later large books on a slow connection go straight to HLS.
+  - After one large M4B times out on a slow connection, other large M4Bs on that network go straight to HLS instead of each waiting 6 seconds. Before, the timeout itself was saved as a speed several times too fast.
+  - If an HLS stream opens but fails to jump to the saved position, it is loaded once more before an error is shown.
+  - Fixed the check for server HLS sessions (`playMethod` 2, not 3), so an open HLS session can be reused and a replaced file is noticed.
+  - The check that finds a book's header size now gets 4 seconds instead of 1.5, so on a ~2 Mbps connection a large M4B can switch to HLS at 6 seconds instead of waiting the full 12.
+  - The `[player-service][stream-start]` log now includes `moovSizeBytes`, `estimatedKBps` and `directPlayAbandonedMs`.
+  - The HLS warm-up now runs beside the DirectPlay session instead of closing it on the server, so listening time is still reported. It also waits up to 6 seconds instead of 2.5 when DirectPlay is already progressing, or when the book has a small header and the connection recently measured fast, which avoids needless server transcodes. Slow or unmeasured connections keep the 2.5-second warm-up.
+  - When LAABS Audio chooses HLS itself and HLS fails, it now tries DirectPlay before showing an error.
+  - Native iOS: after a failed seek, Play keeps playing instead of pausing again about a second later, and the saved position is kept.
+  Tester focus: install a new native iOS build (`AudioPro.swift` and `ListeningPositionLedger.swift` changed). Drop the connection while a book is starting, reconnect, and confirm the next start uses DirectPlay. Start a small book and then a large M4B on fast Wi-Fi and confirm both use DirectPlay. Listen to a book that took more than 2.5 seconds to start and confirm its listening time appears in Audiobookshelf. With Auto Rewind off, make a seek fail while offline, reconnect, tap Play, and confirm it keeps playing and saving.
 
 - `2026-12-22` `pending` - Fix native seek state leaks, chapter-boundary landing, and slow-stream seek timeouts:
   - Native iOS `AudioPro.swift` now always clears `pendingSeekCommand` (and `initialSeekPending`) on failed or drifted seeks and checkpoint/relocation errors so subsequent seeks and position captures are never stranded.

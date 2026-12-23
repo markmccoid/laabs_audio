@@ -2,6 +2,8 @@ import { useCallback, useEffect } from "react";
 import NetInfo from "@react-native-community/netinfo";
 import { AppState } from "react-native";
 import { shouldRefreshSoon } from "../api/auth-fetch";
+import { canUseAudiobookshelfServer } from "./server-connection";
+import { startServerRecovery } from "./server-recovery";
 import { authStore, useAuthActions, useAuthStore } from "./auth-store";
 import {
   selectHasOfflineContent,
@@ -13,6 +15,7 @@ import { playbackStore } from "../player/playback-store";
 import { streamHlsPolicy } from "../player/stream-hls-policy";
 import { waitUntilPlaybackNotPreparing } from "../player/playback-preparation-yield";
 import { recordProgressSyncIntent } from "../progress/progress-sync-intent-store";
+import { queueUnsyncedListening } from "../progress/queue-unsynced-listening";
 import { recordEpisodeProgressSyncIntent } from "../podcast/episode-progress-intent-store";
 import {
   resolveBackgroundProgressIntent,
@@ -30,6 +33,7 @@ import { replayPendingPodcastPlaylistOperations } from "../podcast/podcast-playl
 export const useAuthBootstrap = () => {
   const status = useAuthStore((state) => state.status);
   const isOnline = useAuthStore((state) => state.isOnline);
+  const canUseServer = useAuthStore(canUseAudiobookshelfServer);
   const refreshToken = useAuthStore((state) => state.refreshToken);
   const activeLibraryUserKey = useAuthStore((state) => state.activeLibraryUserKey);
   const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
@@ -74,6 +78,7 @@ export const useAuthBootstrap = () => {
   }, [hasOfflineContent, setHasOfflineContent]);
 
   useEffect(() => {
+    const serverRecovery = startServerRecovery();
     const unsubscribe = NetInfo.addEventListener((state) => {
       const online = state.isConnected ?? true;
       setOnlineStatus(online);
@@ -88,9 +93,13 @@ export const useAuthBootstrap = () => {
         ssid: details?.ssid ?? null,
         bssid: details?.bssid ?? null,
       });
+      serverRecovery.checkNow();
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      serverRecovery.stop();
+    };
   }, [setOnlineStatus]);
 
   useEffect(() => {
@@ -156,13 +165,16 @@ export const useAuthBootstrap = () => {
   }, [activeLibraryId, proactivelyRefreshIfExpiringSoon, resolvedUserKey]);
 
   useEffect(() => {
-    if (!isOnline) return;
+    // Runs again once the server answers after a failed reconnect; the first run sent nothing.
+    if (!isOnline || !canUseServer) return;
     if (status !== "authenticated") return;
     const abortController = new AbortController();
     const syncPending = async () => {
       const yieldIfPreparing = () =>
         waitUntilPlaybackNotPreparing({ signal: abortController.signal });
       await yieldIfPreparing();
+      if (abortController.signal.aborted) return;
+      if (resolvedUserKey) await queueUnsyncedListening(resolvedUserKey);
       if (abortController.signal.aborted) return;
       await syncPendingProgress().catch(() => undefined);
       await yieldIfPreparing();
@@ -200,6 +212,7 @@ export const useAuthBootstrap = () => {
     return () => abortController.abort();
   }, [
     isOnline,
+    canUseServer,
     status,
     syncPendingBookmarkDeletes,
     syncPendingBookmarks,

@@ -22,6 +22,7 @@ const native = (
   overrides: Partial<NonNullable<LocalProgressInput["native"]>> = {},
 ): NonNullable<LocalProgressInput["native"]> => ({
   positionMs: 900_000,
+  positionRevision: 4,
   durationMs: 3_600_000,
   isFinished: false,
   sequence: 10,
@@ -64,6 +65,22 @@ describe("resolveLocalBookProgress", () => {
       native: native({ positionMs: 300_000 }),
     });
     expect(progress?.currentTime).toBe(1200);
+  });
+
+  it("keeps server progress over a book an older build loaded but never played", () => {
+    const progress = resolve({
+      stored: stored({ currentTime: 142 }),
+      native: native({ positionMs: 0, positionRevision: 0, sequence: 2, syncedThroughSequence: 0 }),
+    });
+    expect(progress?.currentTime).toBe(142);
+  });
+
+  it("keeps a deliberate restart that has not synced", () => {
+    const progress = resolve({
+      stored: stored({ currentTime: 142 }),
+      native: native({ positionMs: 0, sequence: 12, syncedThroughSequence: 10 }),
+    });
+    expect(progress?.currentTime).toBe(0);
   });
 
   it("orders by the newer of native and stored timestamps", () => {
