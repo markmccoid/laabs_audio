@@ -1029,6 +1029,39 @@ describe("streamed playback from API metadata through retry", () => {
         expect(playbackStore.getState().sessionId).toBe("direct-soon");
       });
 
+      it.each([
+        { connection: "unmeasured", bytesPerSec: null, warmsUp: true },
+        { connection: "slow", bytesPerSec: 250_000, warmsUp: true },
+        { connection: "fast", bytesPerSec: 5_000_000, warmsUp: false },
+      ])("with a small header and no progress, warms up HLS at 2.5s on a $connection connection: $warmsUp", async ({ bytesPerSec, warmsUp }) => {
+        const serverUrl = "https://example.com";
+        // A 1 MB `moov` as the first box: size 0x00100000, then "moov".
+        const head = new Uint8Array([0x00, 0x10, 0x00, 0x00, 0x6d, 0x6f, 0x6f, 0x76]);
+        await streamHlsPolicy.probeAndRecordMoovLayout({
+          serverUrl, libraryItemId: "institute",
+          source: { uri: `${serverUrl}/book.m4b`, mimeType: "audio/mp4", isLocal: false } as any,
+          fetchImpl: jest.fn(async () => ({
+            status: 206,
+            headers: { get: () => "bytes 0-7/600000000" },
+            arrayBuffer: async () => head.buffer,
+          })) as any,
+        });
+        expect(streamHlsPolicy.getStoredRecord(serverUrl, "institute")?.moovSizeBytes).toBe(1024 * 1024);
+        if (bytesPerSec) streamHlsPolicy.recordThroughputSample(serverUrl, bytesPerSec, 1_000);
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-small") as any)
+          .mockResolvedValueOnce(hlsSession("hls-small") as any);
+        engine.load.mockImplementationOnce(() => new Promise((resolve) => setTimeout(
+          () => resolve({ positionMs: 180_000, loadId: "direct-ok", nativeState: "PLAYING" }), 4_000)));
+
+        const starting = playerService.requestStart("institute");
+        await jest.advanceTimersByTimeAsync(4_500);
+        await starting;
+
+        expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(warmsUp ? 2 : 1);
+        expect(playbackStore.getState().sessionId).toBe("direct-small");
+      });
+
       it("returns to DirectPlay on the next start after a dropped connection", async () => {
         jest.mocked(playbackApi.getPlayInfo)
           .mockResolvedValueOnce(m4bSession("direct-dropped") as any)

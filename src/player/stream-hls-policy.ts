@@ -107,7 +107,10 @@ export const PREDICTED_DIRECT_PLAY_HLS_THRESHOLD_SECONDS = 5;
 export const LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS = 6_000;
 /** Staggered Option B hedge: pre-warm HLS session while DirectPlay keeps loading. */
 export const HLS_HEDGE_WARMUP_DELAY_MS = 2_500;
-/** Later warm-up when DirectPlay will probably win: a small `moov`, or native already progressing. */
+/**
+ * Later warm-up when DirectPlay will probably win: native is already progressing, or the `moov` is
+ * small and a recent speed measurement says the connection is fast.
+ */
 export const HLS_HEDGE_LIKELY_FAST_DELAY_MS = 6_000;
 /** Budget for an HLS start the policy chose itself, leaving time to try DirectPlay instead. */
 export const POLICY_HLS_READY_TIMEOUT_MS = 40_000;

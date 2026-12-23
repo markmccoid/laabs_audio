@@ -2298,10 +2298,16 @@ class PlayerService {
         payload.libraryItemId,
         payload.episodeId,
       )?.moovSizeBytes;
+      const predictedMs = streamHlsPolicy.predictDirectPlayMs(payload.serverUrl, moovSizeBytes);
       // Each warm-up starts FFmpeg on the server, so wait longer when DirectPlay should win.
+      // A small `moov` alone is not enough: still loading by now usually means a slow connection,
+      // so also require a recent speed measurement that says it should have arrived already.
       const directPlayLikely =
         this.engine.hasPreparationProgress?.() ||
-        (moovSizeBytes != null && moovSizeBytes < LARGE_MOOV_BYTES);
+        (moovSizeBytes != null &&
+          moovSizeBytes < LARGE_MOOV_BYTES &&
+          predictedMs !== null &&
+          predictedMs <= HLS_HEDGE_WARMUP_DELAY_MS);
       if (directPlayLikely) scheduleHedge(HLS_HEDGE_LIKELY_FAST_DELAY_MS, warmHls);
       else warmHls();
     });
