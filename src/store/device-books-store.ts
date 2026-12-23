@@ -15,6 +15,7 @@ import {
 import { playlistsApi, type PlaylistSummary } from "../api/playlists-api";
 import { authStore, type AuthState } from "../auth/auth-store";
 import { waitUntilPlaybackNotPreparing } from "../player/playback-preparation-yield";
+import { prepareQueuedPositionAcknowledgement } from "../progress/queued-position-acknowledgement";
 import { deleteLocalBookTranscript } from "../data/sqlite/shadow-db-transcripts";
 import { patchAssistantCatalogDownloaded } from "../data/sqlite/assistant-catalog-writes";
 import { queryClient } from "../query/query-client";
@@ -1979,10 +1980,18 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
                 continue;
               }
 
+              const acknowledgeAccepted = await prepareQueuedPositionAcknowledgement(
+                { ownerId: userKey, libraryItemId: queuedProgress.libraryItemId, episodeId: null },
+                {
+                  currentTimeSeconds: queuedProgress.currentTime,
+                  isFinished: queuedProgress.isFinished,
+                },
+              );
               await meApi.updateProgress(queuedProgress.libraryItemId, {
                 currentTime: queuedProgress.currentTime,
                 isFinished: queuedProgress.isFinished,
               });
+              await acknowledgeAccepted();
               progressLogStore.getState().actions.appendEntry({
                 eventType: "queue_sync",
                 trigger: "reconnect_flush",

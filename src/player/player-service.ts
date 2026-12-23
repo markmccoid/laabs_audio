@@ -1,10 +1,4 @@
-import {
-  createEmptyUserServerState,
-  meApi,
-  type UserBookProgress,
-  type UserServerState,
-} from "../api/me-api";
-import { upsertShadowServerProgressProjection } from "../data/sqlite/overlay-writes";
+import { meApi, type UserServerState } from "../api/me-api";
 import { playbackApi } from "../api/playback-api";
 import { sessionsApi } from "../api/sessions-api";
 import { buildNowPlayingArtworkUrl } from "../api/cover-urls";
@@ -25,7 +19,6 @@ import { resolveDocumentRelativePath } from "../store/fileSystemAccess";
 import { importedBooksStore } from "../store/imported-books-store";
 import { queryClient } from "../query/query-client";
 import { queryKeys } from "../query/query-keys";
-import { invalidateSqliteOverlayProjections } from "../query/sqlite-invalidation";
 import { fetchReconciledUserServerState } from "../query/user-server-state-reconcile";
 import { displayedListeningPositionStore } from "../progress/displayed-listening-position";
 import { claimListeningMutation } from "../progress/listening-position-order";
@@ -42,11 +35,14 @@ import {
   isAtListeningEnd,
   isStaleListeningPositionEvent,
   resolveConfirmedLoadPosition,
+  hasUnsyncedListening,
+  LISTENING_EVIDENCE_TOLERANCE_MS,
   nativeResumeOverridesServer,
   resolveNativeResumePosition,
   resolvePendingMarkUnreadPositionMs,
 } from "./listening-position-policy";
 import { chooseResumeResolutionCandidate } from "../progress/resume-resolution";
+import { updateServerProgressCache } from "../progress/server-progress-cache";
 import { resolveEpisodeResumePositionSeconds } from "../podcast/episode-progress-facade";
 import {
   DEFAULT_BOOK_PLAYBACK_RATE,
@@ -201,6 +197,8 @@ const TEMPORARY_START_TOLERANCE_MS = 1500;
 const POST_PREVIEW_RESTORED_POSITION_TOLERANCE_MS = 1500;
 const SKIP_BURST_SETTLE_MS = 300;
 const SKIP_BURST_MAX_MS = 2000;
+/** Native accepts a seek that lands within 2 s of its target. */
+const OWN_SEEK_RECEIPT_TOLERANCE_MS = 2_000;
 const NATIVE_SEEK_PAUSE_GUARD_MS = 1500;
 type ProgressSyncReason =
   | "interval"
@@ -807,7 +805,7 @@ class PlayerService {
         currentTimeSeconds: msToSeconds(record.positionMs), durationSeconds: msToSeconds(record.durationMs),
         isFinished: record.isFinished, updatedAt: record.committedAt });
     }
-    if (queueForSync && record.sequence > record.syncedThroughSequence) {
+    if (queueForSync && hasUnsyncedListening(record)) {
       const progress = {
         libraryItemId: record.libraryItemId, currentTimeSeconds: msToSeconds(record.positionMs),
         durationSeconds: msToSeconds(record.durationMs), isFinished: record.isFinished,
@@ -819,6 +817,24 @@ class PlayerService {
     // The MMKV writes above are synchronous. Projection acknowledgement retains
     // the ledger row; it never consumes the recovery position.
     await nativeListeningPosition.acknowledge(record, record.sequence, "projected");
+  }
+
+  /**
+   * A load that started from an already synced position is not new listening. Without this, only
+   * moving to newer server progress would make the device look ahead of the server next time.
+   * Skipped when the position moved meanwhile: that is a seek or real listening.
+   */
+  private acknowledgeSyncedLoadPosition(
+    scope: { ownerId: string | null; libraryItemId: string; episodeId: string | null },
+    loaded: { positionMs: number; sequence?: number | null } | null,
+    startPositionMs: number,
+  ) {
+    const { ownerId, libraryItemId, episodeId } = scope;
+    const sequence = loaded?.sequence;
+    if (!ownerId || !sequence || nativeListeningPosition.capability() !== "native" ||
+        Math.abs(loaded.positionMs - startPositionMs) > LISTENING_EVIDENCE_TOLERANCE_MS) return;
+    this.runPlaybackFollowUp("synced-load-acknowledge", () =>
+      nativeListeningPosition.acknowledge({ ownerId, libraryItemId, episodeId }, sequence, "synced"));
   }
 
   async reconcileNativePlayback() {
@@ -840,24 +856,33 @@ class PlayerService {
         snapshot.state === "PAUSED" ? false : null, didJustFinish: false });
   }
 
-  private async captureNativePosition(reason: string) {
+  /**
+   * `ownSeekTargetMs`: the caller just finished this seek. Its own landing raises the position
+   * revision, and that status can arrive during the checkpoint. A receipt at the target proves
+   * the change was ours and not a newer seek.
+   */
+  private async captureNativePosition(reason: string, ownSeekTargetMs?: number) {
     if (nativeListeningPosition.capability() !== "native" || this.temporaryPlaybackSession) return null;
     const epoch = this.playbackActionEpoch;
     const requestRevision = this.playbackRequestRevision;
     const capturedState = playbackStore.getState();
+    let receipt: ListeningPositionRecord | null = null;
     const ownsCapture = () => epoch === this.playbackActionEpoch &&
       playbackStore.getState().ownerId === capturedState.ownerId &&
       playbackStore.getState().libraryItemId === capturedState.libraryItemId &&
       playbackStore.getState().episodeId === capturedState.episodeId &&
       playbackStore.getState().playbackGeneration === capturedState.playbackGeneration &&
-      playbackStore.getState().positionRevision === capturedState.positionRevision;
+      (playbackStore.getState().positionRevision === capturedState.positionRevision ||
+        Boolean(receipt && ownSeekTargetMs !== undefined &&
+          receipt.positionRevision >= (playbackStore.getState().positionRevision ?? 0) &&
+          Math.abs(receipt.positionMs - ownSeekTargetMs) <= OWN_SEEK_RECEIPT_TOLERANCE_MS));
     try {
-      const record = await withPlaybackStartTimeout(nativeListeningPosition.checkpoint(reason), 4_000,
+      receipt = await withPlaybackStartTimeout(nativeListeningPosition.checkpoint(reason), 4_000,
         this.playbackAttempt?.controller.signal, new PlaybackStorageFailureError());
       if (!ownsCapture()) throw new PlaybackCancelledError();
-      if (record) await withPlaybackStartTimeout(this.projectNativePosition(record, false), 4_000,
+      if (receipt) await withPlaybackStartTimeout(this.projectNativePosition(receipt, false), 4_000,
         this.playbackAttempt?.controller.signal, new PlaybackStorageFailureError());
-      return record;
+      return receipt;
     } catch (error) {
       if (!ownsCapture() || error instanceof PlaybackCancelledError || isStreamedPlaybackStartFailure(error)) throw error;
       const preparationCheckpoint = ["book_load", "episode_load", "loaded", "source_transition"].includes(reason);
@@ -1816,13 +1841,21 @@ class PlayerService {
         Boolean(cachedBookProgress) &&
         !cachedBookProgress?.isFinished &&
         Math.floor(cachedBookProgress?.currentTime ?? 0) > STALE_ZERO_PROGRESS_GUARD_SECONDS;
+      // A reused session still carries the position it was opened with, which may since have moved.
+      const reusedStreamSession = Boolean(streamMetrics?.reusedSession);
       const canUseStreamedSessionProgress =
         !shouldUseDownloadedAudio &&
+        !reusedStreamSession &&
         streamedSessionCurrentTimeSeconds !== null &&
         !streamedZeroConflictsWithUnfinishedCache;
 
       let freshServerProgress: Awaited<ReturnType<typeof meApi.getProgress>> | null = null;
-      if (localOverridesServer) {
+      if (
+        localOverridesServer ||
+        // Recovery resumes from the position it just saved; it must not wait for the server.
+        (reusedStreamSession &&
+          (internalOptions?.startPositionMs !== undefined || internalOptions?.recoveryEpoch !== undefined))
+      ) {
         freshServerProgress = null;
       } else if (canUseStreamedSessionProgress && streamedSession) {
         const sessionDurationSeconds = Math.max(
@@ -1890,9 +1923,7 @@ class PlayerService {
       });
       if (actionEpoch !== this.playbackActionEpoch || ownerId !== resolveListeningOwnerKey(libraryItemId)) return;
       const resumePositionMs = internalOptions?.startPositionMs ?? (nativeResume ? resolveNativeResumePosition({
-        fallbackPositionMs: fallbackResumePositionMs, nativePositionMs: nativeResume.positionMs,
-        nativeSequence: nativeResume.sequence, syncedThroughSequence: nativeResume.syncedThroughSequence,
-        pendingExplicitPositionMs,
+        fallbackPositionMs: fallbackResumePositionMs, nativeResume, pendingExplicitPositionMs,
       }) : fallbackResumePositionMs);
       confirmedResumePositionMs = resumePositionMs;
       const resumePositionIntent = internalOptions?.startPositionIntent ? internalOptions.startPositionIntent : nativeResume && resumePositionMs !== nativeResume.positionMs ? "relocate" as const : "resume" as const;
@@ -1910,6 +1941,8 @@ class PlayerService {
         provisionalAutoRewindDecision?.status === "applied"
           ? provisionalAutoRewindDecision.toPositionMs
           : resumePositionMs;
+      const startsAtSyncedPosition = internalOptions?.startPositionMs === undefined &&
+        !localOverridesServer && provisionalAutoRewindDecision?.status !== "applied";
       displayedListeningPositionStore.getState().actions.setResumeResolution({
         libraryItemId: resolvedLibraryItemId,
         positionMs: playbackStartPositionMs,
@@ -1983,6 +2016,7 @@ class PlayerService {
           rate: storedBookRate,
           autoRewindDecision: provisionalAutoRewindDecision,
           positionIntent: resumePositionIntent,
+          startsAtSyncedPosition,
           ownerId,
           actionEpoch,
           isRecovery: internalOptions?.recoveryEpoch !== undefined,
@@ -2142,7 +2176,10 @@ class PlayerService {
         }
       }
       if (actionEpoch !== this.playbackActionEpoch) return;
-      await this.awaitPlaybackStep(this.captureNativePosition("loaded"), actionEpoch);
+      const loadedPosition = await this.awaitPlaybackStep(this.captureNativePosition("loaded"), actionEpoch);
+      if (startsAtSyncedPosition) {
+        this.acknowledgeSyncedLoadPosition({ ownerId, libraryItemId: resolvedLibraryItemId, episodeId: null }, loadedPosition, playbackStartPositionMs);
+      }
       this.logSnapshot("after loadBook");
       this.playbackTrace(
         `loadBook:track-loaded ${resolvedLibraryItemId} track=${targetIndex} rate=${storedBookRate}`,
@@ -2479,6 +2516,8 @@ class PlayerService {
     ownerId?: string | null;
     actionEpoch?: number;
     positionIntent?: "resume" | "relocate";
+    /** Resume Resolution found no unsynced listening on this device. */
+    startsAtSyncedPosition?: boolean;
     isRecovery?: boolean;
     streamMetrics?: StreamStartMetrics;
     hlsFallback?: {
@@ -2758,8 +2797,10 @@ class PlayerService {
       const bookPositionMs = targetTrack.startOffsetMs + trackPositionMs;
       const chapterAtPosition = findChapterForPosition(activeChapterIndex, bookPositionMs);
 
+      // Native may already be playing. Show that now; the attempt stays provisional
+      // (`isPreparingPlayback`) until the movement check below confirms it.
       playbackStore.getState().actions.commitStartedSession({
-        playbackState: "paused",
+        playbackState: nativeAutoStarted && this.wantedPlayback ? "playing" : "paused",
         libraryItemId: payload.libraryItemId,
         bookTitle: payload.bookTitle,
         secondaryTitle: payload.secondaryTitle ?? null,
@@ -2776,7 +2817,14 @@ class PlayerService {
         trackDurationMs: targetTrack.durationMs,
       });
       this.transportStale = false;
-      this.applyNativeIdentity(appliedLoad ?? {}, payload.ownerId ?? resolveListeningOwnerKey(payload.libraryItemId));
+      const listenerId = payload.ownerId ?? resolveListeningOwnerKey(payload.libraryItemId);
+      this.applyNativeIdentity(appliedLoad ?? {}, listenerId);
+      if (payload.startsAtSyncedPosition) {
+        this.acknowledgeSyncedLoadPosition(
+          { ownerId: listenerId, libraryItemId: payload.libraryItemId, episodeId: payload.episodeId ?? null },
+          { positionMs: bookPositionMs, sequence: appliedLoad?.positionSequence }, payload.resumePositionMs,
+        );
+      }
       displayedListeningPositionStore.getState().actions.markPlaybackProgress({
         libraryItemId: payload.libraryItemId,
         positionMs: bookPositionMs,
@@ -2788,8 +2836,9 @@ class PlayerService {
       // owned. Apply only the latest desire, never replay historical requests.
       currentStage = "playing_confirm";
       let skipNativeStart = nativeAutoStarted;
-      while (this.wantedPlayback && playbackStore.getState().playbackState !== "playing") {
-        await this.performPlay({
+      let movementConfirmed = false;
+      while (this.wantedPlayback && !movementConfirmed) {
+        movementConfirmed = await this.performPlay({
           applyAutoRewind: false,
           touchProgressCache: false,
           skipNativeStart,
@@ -2799,6 +2848,11 @@ class PlayerService {
         assertCurrent();
       }
       assertCurrent();
+      const settledState = playbackStore.getState().playbackState;
+      if (!this.wantedPlayback && (settledState === "playing" || settledState === "loading")) {
+        // Pause arrived before confirmation, and Pause leaves the state to preparation.
+        playbackStore.getState().actions.setPlaybackState("paused");
+      }
       metrics.playingMs = Math.max(0, Date.now() - metrics.startedAtMs);
       playbackStore.getState().actions.setIsPreparingPlayback(false);
       this.releaseAudibleIntent(this.wantedPlayback ? "playing" : "paused");
@@ -2831,6 +2885,10 @@ class PlayerService {
       if (this.playbackAttempt) abortPlaybackAttempt(this.playbackAttempt.controller, error instanceof Error ? error : new StreamedPlaybackStartFailureError());
       this.playbackStartAttemptId += 1;
       if (payload.isRecovery) {
+        // Nothing stays loaded between attempts, so stop showing an unconfirmed start as playing.
+        if (playbackStore.getState().playbackState === "playing") {
+          playbackStore.getState().actions.setPlaybackState("paused");
+        }
         await this.discardFailedRecoveryAttempt(activeSessionId);
         throw error;
       }
@@ -3249,13 +3307,14 @@ class PlayerService {
       await this.seekToImmediate(decision.toPositionMs, {
         confirmDisplayedPosition: true,
         rollbackOptimisticPositionMs: decision.toPositionMs,
-        syncProgress: true,
+        // The seek and its native position save come first; Play must not also wait for the server.
+        syncProgress: "background",
         allowDuringPlaybackControlIntent: true,
         progressSyncReason: "auto_rewind",
         commandId: decision.commandId,
       });
     } else {
-      await this.syncProgress("auto_rewind");
+      this.runPlaybackFollowUp("auto_rewind-progress-sync", () => this.syncProgress("auto_rewind"));
     }
 
     return decision;
@@ -4146,6 +4205,7 @@ class PlayerService {
     return isStreamedPlaybackStartFailure(error) ? error : new StreamedPlaybackStartFailureError();
   }
 
+  /** Resolves true once this call confirmed playback, false when it ended without playing. */
   private async performPlay(options?: {
     touchProgressCache?: boolean;
     updatePlaybackStore?: boolean;
@@ -4156,7 +4216,7 @@ class PlayerService {
     /** The caller recovers a failed stream itself: throw without resetting or pausing. */
     deferStreamFailure?: boolean;
     startTimeoutMs?: number;
-  }) {
+  }): Promise<boolean> {
     const actionEpoch = this.playbackActionEpoch;
     const requestRevision = this.playbackRequestRevision;
     const signal = this.transportAbort.signal;
@@ -4183,7 +4243,7 @@ class PlayerService {
       if (actionEpoch !== this.playbackActionEpoch || requestRevision !== this.playbackRequestRevision || !this.wantedPlayback) throw new PlaybackCancelledError();
     };
     this.logDebug("play");
-    if (!state.queue.length) { this.finishPlaybackAttempt(attempt); return; }
+    if (!state.queue.length) { this.finishPlaybackAttempt(attempt); return false; }
     try {
     if (options?.updatePlaybackStore !== false && options?.applyAutoRewind !== false) {
       await this.awaitPlaybackStep(this.applyAutoRewindBeforePlay(state), actionEpoch);
@@ -4197,7 +4257,7 @@ class PlayerService {
       this.playbackTrace("performPlay:at-listening-end");
       this.publishPlaybackRequest("paused");
       playbackStore.getState().actions.setPlaybackState("ended");
-      return;
+      return false;
     }
     const currentTrack =
       playbackStateAfterAutoRewind.queue[playbackStateAfterAutoRewind.currentTrackIndex];
@@ -4287,11 +4347,12 @@ class PlayerService {
       this.releaseAudibleIntent("playing");
       this.finishPlaybackAttempt(attempt);
       this.logPlaybackResult("started");
+      return true;
     } catch (error) {
-      if (actionEpoch !== this.playbackActionEpoch) return;
+      if (actionEpoch !== this.playbackActionEpoch) return false;
       if (error instanceof PlaybackStorageFailureError) throw error;
-      if (requestRevision !== this.playbackRequestRevision || error instanceof PlaybackCancelledError) return;
-      if (!this.wantedPlayback) return;
+      if (requestRevision !== this.playbackRequestRevision || error instanceof PlaybackCancelledError) return false;
+      if (!this.wantedPlayback) return false;
       const message = error instanceof Error ? error.message : "Unable to start playback";
       const currentState = playbackStore.getState();
       const fallbackTarget = resolveLocalPlaybackFallbackTarget({
@@ -4330,7 +4391,7 @@ class PlayerService {
                 },
               ),
           });
-          return;
+          return true;
         } catch (fallbackError) {
           throw fallbackError;
         } finally {
@@ -4361,7 +4422,7 @@ class PlayerService {
           actionEpoch !== this.playbackActionEpoch ||
           requestRevision !== this.playbackRequestRevision
         ) {
-          return;
+          return false;
         }
         this.playbackTrace(
           `performPlay:stale-stream-rebuild ${targetLibraryItemId}${targetEpisodeId ? `:${targetEpisodeId}` : ""}`,
@@ -4396,16 +4457,16 @@ class PlayerService {
               },
             );
           }
-          return;
+          return true;
         } catch (rebuildError) {
           if (rebuildError instanceof PlaybackStorageFailureError) throw rebuildError;
-          if (!this.wantedPlayback || rebuildError instanceof PlaybackCancelledError) return;
+          if (!this.wantedPlayback || rebuildError instanceof PlaybackCancelledError) return false;
           const postRebuildState = playbackStore.getState();
           if (
             postRebuildState.libraryItemId !== targetLibraryItemId ||
             postRebuildState.episodeId !== targetEpisodeId
           ) {
-            return;
+            return false;
           }
           if (!postRebuildState.queue.length && postRebuildState.playbackState === "error") {
             throw this.markPlaybackFailure(this.classifyPlaybackFailure(rebuildError));
@@ -4849,8 +4910,11 @@ class PlayerService {
       );
       let serverCurrentTimeSeconds: number | null = null;
       let serverIsFinished = false;
+      // As for books: a reused session's position dates from when it was opened.
+      const reusedStreamSession = Boolean(streamMetrics?.reusedSession);
       const streamedEpisodeCurrentTimeSeconds =
         playbackSource === "stream" &&
+        !reusedStreamSession &&
         typeof streamedSession?.currentTime === "number" &&
         Number.isFinite(streamedSession.currentTime)
           ? Math.max(0, Math.floor(streamedSession.currentTime))
@@ -4866,7 +4930,12 @@ class PlayerService {
         serverIsFinished =
           Boolean(latestLocalIntent?.isFinished && streamedEpisodeCurrentTimeSeconds === 0) ||
           (durationSeconds > 0 && streamedEpisodeCurrentTimeSeconds >= durationSeconds - 3);
-      } else {
+      } else if (
+        !reusedStreamSession ||
+        // Recovery needs the server only without a saved position: an episode has no other copy.
+        (internalOptions?.startPositionMs === undefined &&
+          (internalOptions?.recoveryEpoch === undefined || !nativeResume))
+      ) {
         const pendingEpisodeProgressRequest =
           episodeProgressRequest ??
           (this.canUseServer()
@@ -4903,12 +4972,13 @@ class PlayerService {
         serverIsFinished,
       });
       const resumePositionMs = internalOptions?.startPositionMs ?? (nativeResume ? resolveNativeResumePosition({
-        fallbackPositionMs: secondsToMs(resumeSeconds), nativePositionMs: nativeResume.positionMs,
-        nativeSequence: nativeResume.sequence, syncedThroughSequence: nativeResume.syncedThroughSequence,
+        fallbackPositionMs: secondsToMs(resumeSeconds), nativeResume,
         pendingExplicitPositionMs: effectivePendingExplicitPositionMs,
       }) : secondsToMs(resumeSeconds));
       confirmedResumePositionMs = resumePositionMs;
       const resumePositionIntent = internalOptions?.startPositionIntent ? internalOptions.startPositionIntent : nativeResume && resumePositionMs !== nativeResume.positionMs ? "relocate" as const : "resume" as const;
+      const startsAtSyncedPosition =
+        internalOptions?.startPositionMs === undefined && !effectiveLocalOverridesServer;
       const storedBookRate = this.resolveStoredBookRate(this.buildCandidateIds(libraryItemId));
 
       displayedListeningPositionStore.getState().actions.setResumeResolution({
@@ -4978,6 +5048,7 @@ class PlayerService {
           secondaryTitle: podcastTitle,
           episodeId,
           positionIntent: resumePositionIntent,
+          startsAtSyncedPosition,
           sessionId: resolvedSessionId,
           queue,
           durationMs,
@@ -5136,7 +5207,10 @@ class PlayerService {
         }
       }
       if (actionEpoch !== this.playbackActionEpoch) return;
-      await this.awaitPlaybackStep(this.captureNativePosition("loaded"), actionEpoch);
+      const loadedPosition = await this.awaitPlaybackStep(this.captureNativePosition("loaded"), actionEpoch);
+      if (startsAtSyncedPosition) {
+        this.acknowledgeSyncedLoadPosition({ ownerId, libraryItemId, episodeId }, loadedPosition, resumePositionMs);
+      }
 
       if (this.wantedPlayback) {
         await this.awaitPlaybackStep(this.performPlay(), actionEpoch);
@@ -5617,7 +5691,8 @@ class PlayerService {
     positionMs: number,
     options?: {
       confirmDisplayedPosition?: boolean;
-      syncProgress?: boolean;
+      /** "background" syncs without making the caller wait for the server. */
+      syncProgress?: boolean | "background";
       rollbackOptimisticPositionMs?: number;
       allowDuringPlaybackControlIntent?: boolean;
       progressSyncReason?: Extract<ProgressSyncReason, "seek" | "auto_rewind">;
@@ -5697,7 +5772,10 @@ class PlayerService {
     });
     // A newer seek (e.g. continued scrubbing) supersedes this checkpoint; it
     // confirms its own displayed position and syncs progress.
-    try { await this.captureNativePosition(options?.progressSyncReason ?? "seek"); }
+    try {
+      await this.captureNativePosition(options?.progressSyncReason ?? "seek",
+        options?.progressSyncReason === "auto_rewind" ? boundedPosition : undefined);
+    }
     catch (error) {
       if (error instanceof PlaybackCancelledError) return;
       throw error;
@@ -5718,8 +5796,11 @@ class PlayerService {
     const chapterAtPosition = findChapterForPosition(state.chapterIndex, boundedPosition);
     playbackStore.getState().actions.setCurrentChapter(chapterAtPosition?.id ?? null);
     this.lastTrackedPositionMs = boundedPosition;
-    if (options?.syncProgress !== false) {
-      await this.syncProgress(options?.progressSyncReason ?? "seek");
+    const syncReason = options?.progressSyncReason ?? "seek";
+    if (options?.syncProgress === "background") {
+      this.runPlaybackFollowUp(`${syncReason}-progress-sync`, () => this.syncProgress(syncReason));
+    } else if (options?.syncProgress !== false) {
+      await this.syncProgress(syncReason);
     }
   }
 
@@ -6777,7 +6858,10 @@ class PlayerService {
       syncAttempted: boolean;
       dedupeSkipped: boolean;
     } | null = null;
+    // An unconfirmed start is not a listening interruption: recording one would sync its
+    // position and Auto Rewind the next Play in the middle of the same start.
     if (didTransitionToNonPlaying && !status.didJustFinish && previousPlaybackState === "playing" &&
+        !latestState.isPreparingPlayback &&
         !this.streamRecoveryInFlight && !status.initialSeekPending &&
         status.reason !== "seek-complete" && status.reason !== "initial-seek-complete") {
       this.recordListeningInterruptionForState(state);
@@ -7215,79 +7299,8 @@ class PlayerService {
     );
   }
 
-  private updateUserServerStateCache(payload: {
-    libraryItemId: string;
-    currentTimeSeconds: number;
-    durationSeconds: number;
-    isFinished: boolean;
-  }) {
-    recordCarPlayResumeSnapshot({
-      libraryItemId: payload.libraryItemId,
-      currentTimeSeconds: payload.currentTimeSeconds,
-      durationSeconds: payload.durationSeconds,
-      isFinished: payload.isFinished,
-      updatedAt: Date.now(),
-    });
-
-    // The user server state cache mirrors Audiobookshelf; Imported Audiobooks are never in it.
-    if (isImportedAudiobookId(payload.libraryItemId)) return;
-    const activeLibraryUserKey = authStore.getState().activeLibraryUserKey;
-    if (!activeLibraryUserKey) {
-      return;
-    }
-
-    const previousState = queryClient.getQueryData<UserServerState>(
-      queryKeys.userServerState(activeLibraryUserKey),
-    );
-    const previousProgress = previousState?.progressByLibraryItemId[payload.libraryItemId];
-    const now = Date.now();
-    const resolvedDuration =
-      payload.durationSeconds > 0 ? payload.durationSeconds : (previousProgress?.duration ?? 0);
-    const progressPercent =
-      resolvedDuration > 0
-        ? Math.max(0, Math.min(1, payload.currentTimeSeconds / resolvedDuration))
-        : (previousProgress?.progressPercent ?? 0);
-
-    const nextProgress: UserBookProgress = {
-      progressId: previousProgress?.progressId ?? `${payload.libraryItemId}:local`,
-      libraryItemId: payload.libraryItemId,
-      mediaItemId: previousProgress?.mediaItemId,
-      duration: resolvedDuration,
-      progressPercent,
-      currentTime: payload.currentTimeSeconds,
-      isFinished: payload.isFinished,
-      hideFromContinueListening: previousProgress?.hideFromContinueListening ?? false,
-      startedAt: previousProgress?.startedAt ?? now,
-      finishedAt: payload.isFinished ? (previousProgress?.finishedAt ?? now) : null,
-      lastUpdate: now,
-    };
-
-    queryClient.setQueryData<UserServerState>(
-      queryKeys.userServerState(activeLibraryUserKey),
-      (oldState) => {
-        const nextState = oldState ?? createEmptyUserServerState(activeLibraryUserKey);
-        return {
-          ...nextState,
-          progressByLibraryItemId: {
-            ...nextState.progressByLibraryItemId,
-            [payload.libraryItemId]: nextProgress,
-          },
-        };
-      },
-    );
-
-    upsertShadowServerProgressProjection(activeLibraryUserKey, nextProgress, { markPlayed: true })
-      .then(() => {
-        invalidateSqliteOverlayProjections(queryClient);
-      })
-      .catch((error) => {
-        if (__DEV__) {
-          console.warn(
-            "[sqlite-progress] Unable to upsert server progress projection during playback",
-            error,
-          );
-        }
-      });
+  private updateUserServerStateCache(payload: Parameters<typeof updateServerProgressCache>[1]) {
+    updateServerProgressCache(authStore.getState().activeLibraryUserKey, payload);
   }
 
   private logDebug(message: string) {

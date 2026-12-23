@@ -13,6 +13,7 @@ import { playbackStore } from "../player/playback-store";
 import { streamHlsPolicy } from "../player/stream-hls-policy";
 import { waitUntilPlaybackNotPreparing } from "../player/playback-preparation-yield";
 import { recordProgressSyncIntent } from "../progress/progress-sync-intent-store";
+import { queueUnsyncedListening } from "../progress/queue-unsynced-listening";
 import { recordEpisodeProgressSyncIntent } from "../podcast/episode-progress-intent-store";
 import {
   resolveBackgroundProgressIntent,
@@ -162,6 +163,8 @@ export const useAuthBootstrap = () => {
       const yieldIfPreparing = () =>
         waitUntilPlaybackNotPreparing({ signal: abortController.signal });
       await yieldIfPreparing();
+      if (abortController.signal.aborted) return;
+      if (resolvedUserKey) await queueUnsyncedListening(resolvedUserKey);
       if (abortController.signal.aborted) return;
       await syncPendingProgress().catch(() => undefined);
       await yieldIfPreparing();

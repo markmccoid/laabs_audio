@@ -10,6 +10,60 @@ struct LedgerTests {
     static func save(_ ledger: ListeningPositionLedger, _ lease: ListeningLease, _ position: Double, command: String? = nil) throws -> [String: Any] {
         try ledger.commit(lease, positionMs: position, trackPositionMs: position, offsetMs: 0, trackId: "single-file", durationMs: 10000000, reason: "test", commandId: command)
     }
+    static func unsynced(_ record: [String: Any]) -> Bool {
+        (record["sequence"] as! NSNumber).int64Value > (record["syncedThroughSequence"] as! NSNumber).int64Value
+    }
+    /// Only listening, seeks and explicit commands may make the device look ahead of the server.
+    static func unmovedSavesKeepTheirSyncState(path: String) throws {
+        defer { for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: path + suffix) } }
+        var ledger = try ListeningPositionLedger(path: path)
+        func capture(_ lease: ListeningLease, _ position: Double, _ reason: String, command: String? = nil, finished: Bool = false) throws -> [String: Any] {
+            try ledger.commit(lease, positionMs: position, trackPositionMs: position, offsetMs: 0, trackId: "single-file",
+                              durationMs: 10000000, finished: finished, reason: reason, commandId: command)
+        }
+        func acknowledge(_ record: [String: Any]) throws -> [String: Any] {
+            try ledger.acknowledge(scope, sequence: (record["sequence"] as! NSNumber).int64Value, kind: "synced")!
+        }
+        var lease = try ledger.activate(scope)
+        require(!unsynced(try capture(lease, 0, "initial-seek-complete")), "Loading a book counted as listening")
+        require(!unsynced(try capture(lease, 0, "teardown")), "Closing an unplayed book counted as listening")
+        require(!unsynced(try capture(lease, 900, "periodic")), "A save within tolerance counted as listening")
+        // The tolerance is measured from the last evidence, so short steps still add up.
+        let listened = try capture(lease, 1800, "periodic")
+        require(unsynced(listened), "Listening in short steps was lost")
+        require(unsynced(try capture(lease, 1800, "teardown")), "Closing the player hid unsynced listening")
+        // The server's reply to the pause arrives after teardown has saved the same place again.
+        require(!unsynced(try acknowledge(listened)), "Sync of the last change did not cover an unmoved save")
+        lease = try ledger.activate(scope)
+        require(!unsynced(try capture(lease, 2100, "initial-seek-complete")), "Reloading a synced book counted as listening")
+        let offline = try capture(lease, 60000, "periodic")
+        require(unsynced(offline), "Offline listening was not kept")
+        ledger = try ListeningPositionLedger(path: path)
+        require(unsynced(try ledger.read(scope)!), "Offline listening did not survive a restart")
+        lease = try ledger.activate(scope)
+        _ = try acknowledge(offline)
+        lease = try ledger.beginRelocation(lease, target: 0, commandId: "back-to-start")
+        let restarted = try capture(lease, 0, "seek-complete", command: "back-to-start")
+        require(unsynced(restarted), "A deliberate seek back was not kept")
+        require(unsynced(try acknowledge(offline)), "An older sync cleared a deliberate seek back")
+        _ = try acknowledge(restarted)
+        // Even a seek of under a second is a deliberate change.
+        lease = try ledger.beginRelocation(lease, target: 500, commandId: "small-seek")
+        let small = try capture(lease, 500, "seek-complete", command: "small-seek")
+        require(unsynced(small), "A small deliberate seek was not kept")
+        _ = try acknowledge(small)
+        let failed = try ledger.beginRelocation(lease, target: 90000, commandId: "never-lands")
+        require(!unsynced(try ledger.abandonRelocation(failed, commandId: "never-lands")!), "A failed seek counted as listening")
+        require(unsynced(try capture(failed, 500, "natural-completion", finished: true)), "Finishing was not kept")
+        // A record saved by an older build has no evidence marks.
+        var raw: OpaquePointer?
+        sqlite3_open(path, &raw)
+        sqlite3_exec(raw, "UPDATE positions SET data=json_remove(json_set(data,'$.syncedThroughSequence',0),'$.evidenceSequence','$.evidencePositionMs')", nil, nil, nil)
+        sqlite3_close(raw)
+        require(unsynced(try capture(failed, 500, "teardown")), "An older build's unsynced record was dropped")
+        let explicit = try ledger.setExplicit(scope, positionMs: 0, durationMs: 10000000, finished: false, reason: "mark-unread", commandId: "unread")
+        require(unsynced(explicit), "Mark unread was not kept")
+    }
     static func main() throws {
         let args = CommandLine.arguments
         if args.count > 2 {
@@ -111,6 +165,7 @@ struct LedgerTests {
         _ = try save(replacementAdapter, replaced, 720000)
         do { _ = try save(ledger, second, 730000); fatalError("Older adapter bypassed persisted ownership fence") } catch ListeningLedgerError.stale {}
         do { _ = try ledger.beginRelocation(second, target: 0, commandId: "stale-adapter-seek"); fatalError("Older adapter bypassed seek fence") } catch ListeningLedgerError.stale {}
+        try unmovedSavesKeepTheirSyncState(path: NSTemporaryDirectory() + "listening-ledger-evidence-\(UUID().uuidString).sqlite")
         print("Ledger ownership, ordering, pending-command, rewind, acknowledgement, paused-restart, invalid-input and SQLite-busy tests passed")
     }
 }

@@ -9,7 +9,10 @@ export type EpisodeProgressSyncSummary = {
 
 type EpisodeProgressSyncDependencies = {
   listPending: (userKey: string) => readonly EpisodeProgressSyncIntentRecord[];
-  updateEpisodeProgress: (intent: EpisodeProgressSyncIntentRecord) => Promise<void>;
+  updateEpisodeProgress: (
+    intent: EpisodeProgressSyncIntentRecord,
+    userKey: string,
+  ) => Promise<void>;
   clearSynced: (
     userKey: string,
     intent: EpisodeProgressSyncIntentRecord,
@@ -43,7 +46,7 @@ export const createEpisodeProgressIntentSynchronizer = (
 
       for (const intent of pending) {
         try {
-          await dependencies.updateEpisodeProgress(intent);
+          await dependencies.updateEpisodeProgress(intent, userKey);
           // The adapter clears only through this exact snapshot's updatedAt.
           // A newer intent recorded during the request must remain queued.
           await dependencies.clearSynced(userKey, intent);
