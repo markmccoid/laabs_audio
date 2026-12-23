@@ -4,6 +4,11 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `pending` - Wait for the starting audio before opening an HLS stream:
+  - When the app's position was more than about 30 seconds behind the position saved on the server, the server had not transcoded the audio at the app's position. The first seek landed several seconds too late, failed, and the stream had to be loaded again. LAABS Audio now asks the server for that piece of audio and waits up to 6 seconds for it before loading. If it does not arrive, the stream loads as before and the existing retry still applies.
+  - A new `[player-service][hls-start-segment]` log shows the app's and the server's positions for each HLS load, and `[player-service][stream-start]` includes `hlsStartSegmentWait` when there was a wait.
+  Tester focus: no native build needed. On a ~2 Mbps connection, leave a large M4B well ahead on the server (for example at 5 minutes), move the app back to about 21 seconds without syncing, and play it. Confirm it starts at the right place, with no `hls-seek-retry` trace. Pause during loading and confirm it stays paused.
+
 - `2026-12-22` `pending` - Harden streamed starts and failed seeks (follow-up to PR #61):
   - A dropped connection or server error no longer marks a book as unable to DirectPlay for 30 days. Only real decode or format errors do, and replacing the file on the server now clears the mark. Marks saved by the previous version are discarded, but the book header sizes it learned are kept.
   - Starting a book with a small header no longer makes fast Wi-Fi look slow and sends the next large book to HLS. A small header that was clearly slow to download still counts, so later large books on a slow connection go straight to HLS.

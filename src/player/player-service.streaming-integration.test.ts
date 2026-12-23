@@ -1104,6 +1104,80 @@ describe("streamed playback from API metadata through retry", () => {
         expect(playbackStore.getState().error).toBeTruthy();
       });
 
+      describe("when the server's transcode starts after the app's position", () => {
+        const originalFetch = global.fetch;
+        let segmentStatus: number;
+        let segmentRequests: string[];
+        // Server at 300 s transcodes from segment 45; the app resumes at 180 s, in segment 30.
+        const aheadHlsSession = (id: string) => ({ ...hlsSession(id), startTime: 300 });
+        beforeEach(() => {
+          segmentStatus = 404;
+          segmentRequests = [];
+          global.fetch = jest.fn(async (url: string) => {
+            if (!String(url).includes("/output-")) return { status: 500 };
+            segmentRequests.push(String(url));
+            return { status: segmentStatus };
+          }) as any;
+          jest.mocked(playbackApi.getPlayInfo).mockReset().mockResolvedValue(aheadHlsSession("hls-ahead") as any);
+          engine.load.mockReset().mockResolvedValue({ positionMs: 180_000, loadId: "hls-ok", nativeState: "PLAYING" });
+        });
+        afterEach(() => { global.fetch = originalFetch; });
+
+        it("waits for the segment, then loads once", async () => {
+          const starting = playerService.requestStart("institute");
+          await jest.advanceTimersByTimeAsync(1_000);
+          expect(engine.load).not.toHaveBeenCalled();
+          expect(segmentRequests[0]).toBe("https://example.com/session/hls-ahead/output-30.ts");
+          segmentStatus = 200;
+          await jest.advanceTimersByTimeAsync(300);
+          await starting;
+
+          expect(engine.load).toHaveBeenCalledTimes(1);
+          expect(engine.load.mock.calls[0][1]).toMatchObject({ initialPositionMs: 180_000, autoPlay: true });
+          expect(playbackStore.getState()).toMatchObject({ sessionId: "hls-ahead", playbackState: "playing" });
+        });
+
+        it("loads anyway when the segment never appears", async () => {
+          const starting = playerService.requestStart("institute");
+          await jest.advanceTimersByTimeAsync(6_500);
+          await starting;
+          expect(engine.load).toHaveBeenCalledTimes(1);
+          expect(playbackStore.getState().playbackState).toBe("playing");
+        });
+
+        it("does not auto-start when paused during the wait", async () => {
+          engine.load.mockResolvedValue({ positionMs: 180_000, loadId: "hls-ok", nativeState: "PAUSED" });
+          const starting = track(playerService.requestStart("institute")).catch(() => undefined);
+          await jest.advanceTimersByTimeAsync(500);
+          await playerService.requestPause();
+          segmentStatus = 200;
+          await jest.advanceTimersByTimeAsync(500);
+          await starting;
+          for (const call of engine.load.mock.calls) expect(call[1].autoPlay).toBe(false);
+          expect(playbackStore.getState().playbackState).not.toBe("playing");
+        });
+
+        it("also waits during a silent restore", async () => {
+          const restoring = playerService.loadBook("institute", { autoPlay: false, suppressErrorState: true });
+          await jest.advanceTimersByTimeAsync(500);
+          expect(segmentRequests.length).toBeGreaterThan(0);
+          expect(engine.load).not.toHaveBeenCalled();
+          segmentStatus = 200;
+          await jest.advanceTimersByTimeAsync(500);
+          await restoring;
+          expect(engine.load).toHaveBeenCalledTimes(1);
+        });
+
+        it("does not wait when the positions agree", async () => {
+          jest.mocked(playbackApi.getPlayInfo).mockResolvedValue(
+            { ...hlsSession("hls-level"), startTime: 180 } as any,
+          );
+          await playerService.requestStart("institute");
+          expect(segmentRequests).toEqual([]);
+          expect(engine.load).toHaveBeenCalledTimes(1);
+        });
+      });
+
       it("returns to DirectPlay on the next start after a dropped connection", async () => {
         jest.mocked(playbackApi.getPlayInfo)
           .mockResolvedValueOnce(m4bSession("direct-dropped") as any)

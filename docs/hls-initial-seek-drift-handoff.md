@@ -1,6 +1,26 @@
 # Handoff: fix the failed first seek on HLS streams (iOS)
 
-Written 2026-12-23, after PR 62 commit `18b21b3`. Native work, not started.
+Written 2026-12-23, after PR 62 commit `18b21b3`.
+
+> **Update, 2026-12-23: cause found, and fixed in JavaScript.**
+> The CoreMedia log for all four failures shows AVPlayer opening at 0 s and getting 404 for every
+> segment up to and including the one holding 21 s, before the item was ready. It started at the first
+> segment that existed (24 s, or 30 s at 08:35), and the seek landed there because AVPlayer did not
+> request the missing segment again. The segments were missing because the server's saved
+> position was more than 30 s ahead of the app's.
+>
+> Checked in the simulator at full speed with HLS forced and the server ahead: with the wait turned
+> off, 2 of 2 starts at 21 s failed and reloaded (landing at 630 s and 2454 s). With it on, 10 of 10
+> landed on 21.016 s with one load, after waiting about 0.8 s.
+> Repeated at a 2 Mbps limit: 10 of 10 again landed on 21.016 s with one load, and playback was seen
+> moving each time (5.4-6.2 s from the request until 1.5 s of audio had played, against 8.2 s with the
+> wait turned off). Pausing or switching books during the wait also behaved correctly. *The Institute*
+> took 4.0 s from HLS load to moving playback. Not yet checked on a phone.
+>
+> - The fix is `src/player/hls-start-segment.ts`: wait for the segment before loading.
+> - Step 2 below (seek again on the same item) is unlikely to work, for the same reason.
+> - Step 3 is still worth trying for speed. Opening at 0 s makes the server restart its transcode.
+> - When testing, set the app's and the server's positions separately.
 
 ## The problem
 
