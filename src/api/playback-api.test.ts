@@ -55,6 +55,22 @@ describe("directPlayMimeTypes", () => {
   });
 });
 
+describe("parallel sessions", () => {
+  it("uses a separate, stable device so the server keeps the current session open", async () => {
+    const post = jest.mocked(absClient.post);
+    post.mockReset();
+    post.mockResolvedValue({ id: "session" } as never);
+    await playbackApi.getPlayInfo("book");
+    await playbackApi.getPlayInfo("book", { forceTranscode: true, parallelSession: true });
+    await playbackApi.getPlayInfo("book", { forceTranscode: true, parallelSession: true });
+    const [current, warm, warmAgain] = post.mock.calls.map(
+      ([, body]) => (body as { deviceInfo: { deviceId: string } }).deviceInfo.deviceId,
+    );
+    expect(warm).not.toBe(current);
+    expect(warmAgain).toBe(warm);
+  });
+});
+
 describe("playbackApi play-info timeout and retry", () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -125,7 +141,7 @@ describe("playbackApi play-info timeout and retry", () => {
   });
 
   it("sends Audiobookshelf deviceInfo, mediaPlayer, and optional forceTranscode/forceDirectPlay flags", async () => {
-    const session = { id: "session-hls", playMethod: 3 };
+    const session = { id: "session-hls", playMethod: 2 };
     jest.mocked(absClient.post).mockResolvedValueOnce(session as any);
 
     const firstDeviceInfo = buildPlaybackDeviceInfo();

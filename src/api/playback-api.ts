@@ -76,10 +76,17 @@ export type PlayInfoRequestOptions = {
   onRetry?: (attempt: number, error: unknown) => void;
   forceDirectPlay?: boolean;
   forceTranscode?: boolean;
+  /**
+   * Open the session beside the one already playing. Audiobookshelf closes a device's open
+   * sessions whenever that device starts another, so a warm-up needs its own device ID.
+   */
+  parallelSession?: boolean;
 };
 
 const buildPlayInfoBody = (options?: PlayInfoRequestOptions): Record<string, unknown> => ({
-  deviceInfo: buildPlaybackDeviceInfo(),
+  deviceInfo: options?.parallelSession
+    ? { ...buildPlaybackDeviceInfo(), deviceId: `${getOrCreateDeviceId()}-hls-warmup` }
+    : buildPlaybackDeviceInfo(),
   mediaPlayer: Platform.OS,
   supportedMimeTypes: directPlayMimeTypes(),
   forceDirectPlay: Boolean(options?.forceDirectPlay),

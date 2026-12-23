@@ -57,6 +57,17 @@ struct LedgerTests {
         do { _ = try save(ledger, relocated, 180000); fatalError("Unconfirmed periodic relocation accepted") } catch ListeningLedgerError.stale {}
         let rewind = try save(ledger, relocated, 180000, command: "rewind")
         require((rewind["positionMs"] as! NSNumber).doubleValue == 180000, "Deliberate backwards seek rejected")
+        // A seek that never lands must not block later captures or lose the saved position.
+        let failedSeek = try ledger.beginRelocation(relocated, target: 5000000, commandId: "failed-seek")
+        do { _ = try save(ledger, failedSeek, 190000); fatalError("Capture accepted during a pending seek") } catch ListeningLedgerError.stale {}
+        let restored = try ledger.abandonRelocation(failedSeek, commandId: "failed-seek")!
+        require((restored["positionMs"] as! NSNumber).doubleValue == 180000, "Abandoned seek changed the saved position")
+        require((restored["positionRevision"] as! NSNumber).int64Value == failedSeek.revision, "Abandoned seek left an older revision")
+        require((try save(ledger, failedSeek, 0)["positionMs"] as! NSNumber).doubleValue == 180000, "Capture after a failed seek moved behind the saved position")
+        require((try save(ledger, failedSeek, 181000)["positionMs"] as! NSNumber).doubleValue == 181000, "Playback after a failed seek was not saved")
+        do { _ = try ledger.abandonRelocation(relocated, commandId: "rewind"); fatalError("Older seek abandoned a newer revision") } catch ListeningLedgerError.stale {}
+        let retried = try ledger.beginRelocation(failedSeek, target: 180000, commandId: "failed-seek")
+        _ = try save(ledger, retried, 180000, command: "failed-seek")
         let other = ListeningScope(["ownerId": "owner-b", "libraryItemId": "book-a"])!
         require(try ledger.read(other) == nil, "Owner leakage")
         let second = try ledger.activate(other)
