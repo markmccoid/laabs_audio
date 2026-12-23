@@ -109,6 +109,7 @@ import {
   STREAM_RECOVERY_BACKSTOP_MS,
   STREAM_RECOVERY_OFFLINE_WAIT_MS,
   STREAM_RECOVERY_RESUME_GRACE_MS,
+  STREAM_RESUME_IN_PLACE_TIMEOUT_MS,
   STREAMED_PLAYBACK_START_MAX_TIMEOUT_MS,
   STREAMED_PLAYBACK_START_TIMEOUT_MS,
   PlaybackCancelledError,
@@ -3916,6 +3917,7 @@ class PlayerService {
     touchProgressCache?: boolean;
     updatePlaybackStore?: boolean;
     disableLocalStreamFallback?: boolean;
+    disableStreamResumeRebuild?: boolean;
     applyAutoRewind?: boolean;
     skipNativeStart?: boolean;
     /** The caller recovers a failed stream itself: throw without resetting or pausing. */
@@ -3925,15 +3927,29 @@ class PlayerService {
     const actionEpoch = this.playbackActionEpoch;
     const requestRevision = this.playbackRequestRevision;
     const signal = this.transportAbort.signal;
+    const state = playbackStore.getState();
+    const initialTrack = state.queue[state.currentTrackIndex];
+    const isStandaloneStreamResume =
+      !state.isPreparingPlayback &&
+      options?.updatePlaybackStore !== false &&
+      !options?.deferStreamFailure &&
+      !options?.disableStreamResumeRebuild &&
+      Boolean(state.libraryItemId) &&
+      state.sessionId !== LOCAL_SESSION_ID &&
+      Boolean(initialTrack && !initialTrack.source.isLocal);
+    const attemptTimeoutMs =
+      options?.startTimeoutMs ??
+      (isStandaloneStreamResume
+        ? STREAM_RESUME_IN_PLACE_TIMEOUT_MS
+        : STREAMED_PLAYBACK_START_TIMEOUT_MS);
     const attempt =
-      playbackStore.getState().isPreparingPlayback && this.playbackAttempt
+      state.isPreparingPlayback && this.playbackAttempt
         ? this.playbackAttempt
-        : this.beginPlaybackAttempt(undefined, options?.startTimeoutMs ?? STREAMED_PLAYBACK_START_TIMEOUT_MS);
+        : this.beginPlaybackAttempt(undefined, attemptTimeoutMs);
     const assertCurrent = () => {
       if (actionEpoch !== this.playbackActionEpoch || requestRevision !== this.playbackRequestRevision || !this.wantedPlayback) throw new PlaybackCancelledError();
     };
     this.logDebug("play");
-    const state = playbackStore.getState();
     if (!state.queue.length) { this.finishPlaybackAttempt(attempt); return; }
     try {
     if (options?.updatePlaybackStore !== false && options?.applyAutoRewind !== false) {
@@ -3960,8 +3976,16 @@ class PlayerService {
     const shouldVerifyDownloadedPlayback =
       options?.updatePlaybackStore !== false && Boolean(currentTrack?.source.isLocal);
     const isStreamedTrack = Boolean(currentTrack && !currentTrack.source.isLocal);
-    const movementIdleTimeoutMs = isStreamedTrack ? PLAYBACK_MOVEMENT_IDLE_TIMEOUT_MS : 15_000;
-    const movementMaxTimeoutMs = isStreamedTrack ? PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS : 15_000;
+    const movementIdleTimeoutMs = isStandaloneStreamResume
+      ? STREAM_RESUME_IN_PLACE_TIMEOUT_MS
+      : isStreamedTrack
+        ? PLAYBACK_MOVEMENT_IDLE_TIMEOUT_MS
+        : 15_000;
+    const movementMaxTimeoutMs = isStandaloneStreamResume
+      ? STREAM_RESUME_IN_PLACE_TIMEOUT_MS
+      : isStreamedTrack
+        ? PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS
+        : 15_000;
 
       assertCurrent();
       if (!options?.skipNativeStart) {
@@ -3982,13 +4006,25 @@ class PlayerService {
         );
       } catch (waitError) {
         assertCurrent();
+        const remainingForRetry = Math.max(0, attempt.deadline - Date.now());
+        if (isStandaloneStreamResume && remainingForRetry <= 1_000) {
+          throw waitError;
+        }
         this.playbackTrace(
           `performPlay:playing-wait-retry ${waitError instanceof Error ? waitError.message : String(waitError)}`,
         );
         // Some devices can settle in PAUSED/STOPPED briefly after load.
         // Retry play once, then wait again before surfacing an error.
-        await this.awaitTransportStep(this.engine.play(), actionEpoch, signal, 15_000);
-        await this.awaitTransportStep(this.engine.waitForPlaying({ timeoutMs: 15_000 }), actionEpoch, signal, 15_000);
+        const retryBudgetMs = isStandaloneStreamResume
+          ? Math.min(15_000, remainingForRetry)
+          : 15_000;
+        await this.awaitTransportStep(this.engine.play(), actionEpoch, signal, retryBudgetMs);
+        await this.awaitTransportStep(
+          this.engine.waitForPlaying({ timeoutMs: retryBudgetMs }),
+          actionEpoch,
+          signal,
+          retryBudgetMs,
+        );
       }
       assertCurrent();
       this.playbackTrace("performPlay:playing-confirmed");
@@ -4069,6 +4105,81 @@ class PlayerService {
         }
       }
 
+      const shouldRebuildStaleStream =
+        isStandaloneStreamResume &&
+        !currentState.isPreparingPlayback &&
+        Boolean(currentState.libraryItemId) &&
+        currentState.sessionId !== LOCAL_SESSION_ID &&
+        !currentState.queue[currentState.currentTrackIndex]?.source.isLocal &&
+        isStreamedPlaybackStartFailure(this.classifyPlaybackFailure(error)) &&
+        this.canUseServer();
+
+      let closedStaleSessionForRebuild = false;
+      if (shouldRebuildStaleStream && currentState.libraryItemId) {
+        const targetLibraryItemId = currentState.libraryItemId;
+        const targetEpisodeId = currentState.episodeId;
+        this.finishPlaybackAttempt(attempt);
+        await withPlaybackStartTimeout(
+          this.captureNativePosition("stream_recovery"),
+          2_000,
+        ).catch(() => undefined);
+        if (
+          !this.wantedPlayback ||
+          actionEpoch !== this.playbackActionEpoch ||
+          requestRevision !== this.playbackRequestRevision
+        ) {
+          return;
+        }
+        this.playbackTrace(
+          `performPlay:stale-stream-rebuild ${targetLibraryItemId}${targetEpisodeId ? `:${targetEpisodeId}` : ""}`,
+        );
+        this.clearActiveStreamSession(currentState.sessionId);
+        this.closeProvisionalSession(currentState.sessionId);
+        closedStaleSessionForRebuild = true;
+        try {
+          if (targetEpisodeId) {
+            await this.loadEpisode(
+              targetLibraryItemId,
+              targetEpisodeId,
+              {
+                autoPlay: true,
+                episodeTitle: currentState.bookTitle,
+                podcastTitle: currentState.secondaryTitle,
+              },
+              {
+                preferDownloaded: false,
+                forceFreshSession: true,
+                preserveRequestedState: true,
+              },
+            );
+          } else {
+            await this.loadBook(
+              targetLibraryItemId,
+              { autoPlay: true },
+              {
+                preferDownloaded: false,
+                forceFreshSession: true,
+                preserveRequestedState: true,
+              },
+            );
+          }
+          return;
+        } catch (rebuildError) {
+          if (rebuildError instanceof PlaybackStorageFailureError) throw rebuildError;
+          if (!this.wantedPlayback || rebuildError instanceof PlaybackCancelledError) return;
+          const postRebuildState = playbackStore.getState();
+          if (
+            postRebuildState.libraryItemId !== targetLibraryItemId ||
+            postRebuildState.episodeId !== targetEpisodeId
+          ) {
+            return;
+          }
+          if (!postRebuildState.queue.length && postRebuildState.playbackState === "error") {
+            throw this.markPlaybackFailure(this.classifyPlaybackFailure(rebuildError));
+          }
+        }
+      }
+
       const failure = this.markPlaybackFailure(currentState.sessionId === LOCAL_SESSION_ID && error instanceof Error ? error : this.classifyPlaybackFailure(error));
       if (options?.deferStreamFailure) throw failure;
       if (options?.updatePlaybackStore !== false && currentState.libraryItemId && currentState.sessionId !== LOCAL_SESSION_ID) {
@@ -4076,7 +4187,8 @@ class PlayerService {
         await this.resetAfterStreamedPlaybackStartFailure({
           libraryItemId: currentState.libraryItemId, episodeId: currentState.episodeId,
           secondaryTitle: currentState.secondaryTitle, bookTitle: currentState.bookTitle,
-          sessionId: currentState.sessionId ?? "", currentTimeMs: currentState.positionMs,
+          sessionId: closedStaleSessionForRebuild ? "" : currentState.sessionId ?? "",
+          currentTimeMs: currentState.positionMs,
           durationMs: currentState.durationMs, rate: currentState.rate,
           errorMessage: failure instanceof Error ? failure.message : message,
         });

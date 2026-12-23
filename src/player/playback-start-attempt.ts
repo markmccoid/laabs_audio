@@ -19,6 +19,8 @@ export const PLAYBACK_MOVEMENT_MAX_TIMEOUT_MS = 30_000;
 export const STREAMED_PLAYBACK_START_MAX_TIMEOUT_MS = 90_000;
 // Default single-stage timeout (e.g. resuming an already-loaded stream).
 export const STREAMED_PLAYBACK_START_TIMEOUT_MS = 20_000;
+// In-place resume budget before rebuilding a stale/expired streamed session on Play.
+export const STREAM_RESUME_IN_PLACE_TIMEOUT_MS = 8_000;
 // Automatic recovery of an interrupted stream: each attempt gets its own budget,
 // so a dead reused session cannot starve the fresh one that follows it.
 export const STREAM_RECOVERY_ATTEMPT_TIMEOUT_MS = 60_000;

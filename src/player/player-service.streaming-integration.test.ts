@@ -1054,6 +1054,55 @@ describe("streamed playback from API metadata through retry", () => {
         );
         expect(playbackStore.getState().sessionId).toBe("hls-after-native-msg");
       });
+
+      it("rebuilds with a fresh server session when resuming after a long pause without Auto Rewind", async () => {
+        seedRecovery("paused");
+        jest.spyOn(service, "applyAutoRewindBeforePlay").mockResolvedValue(undefined);
+        jest.mocked(playbackApi.getPlayInfo).mockResolvedValueOnce(hls("fresh-after-pause") as any);
+        engine.waitForPlaying
+          .mockImplementationOnce(() => new Promise(() => undefined))
+          .mockResolvedValueOnce(undefined);
+        engine.load.mockResolvedValueOnce({ positionMs: 180_000, loadId: "fresh-load", nativeState: "PLAYING" });
+
+        const resuming = playerService.requestPlay();
+        await jest.advanceTimersByTimeAsync(8_500);
+        await resuming;
+
+        expect(sessionsApi.closeSession).toHaveBeenCalledWith("stream-one");
+        expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
+        expect(playbackStore.getState()).toMatchObject({
+          playbackState: "playing",
+          sessionId: "fresh-after-pause",
+          positionMs: 180_000,
+          error: null,
+        });
+      });
+
+      it("lets Pause win when tapped while long-pause resume is rebuilding a fresh session", async () => {
+        seedRecovery("paused");
+        jest.spyOn(service, "applyAutoRewindBeforePlay").mockResolvedValue(undefined);
+        let releaseFresh!: (value: any) => void;
+        jest.mocked(playbackApi.getPlayInfo).mockImplementationOnce(
+          () => new Promise((resolve) => { releaseFresh = resolve; }),
+        );
+        engine.waitForPlaying.mockImplementationOnce(() => new Promise(() => undefined));
+        engine.load.mockResolvedValueOnce({ positionMs: 180_000, loadId: "fresh-paused", nativeState: "PAUSED" });
+
+        const resuming = track(playerService.requestPlay());
+        await jest.advanceTimersByTimeAsync(8_500);
+        await until(() => Boolean(releaseFresh));
+
+        await playerService.requestPause();
+        releaseFresh(hls("fresh-after-pause-cancelled"));
+        await resuming;
+
+        expect(playbackStore.getState()).toMatchObject({
+          playbackState: "paused",
+          requestedPlaybackState: "paused",
+          error: null,
+        });
+        expect(engine.play).toHaveBeenCalledTimes(1); // Only the initial stale resume attempt; rebuild stayed paused.
+      });
     });
   });
 });

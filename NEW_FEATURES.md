@@ -4,7 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
-- `2026-12-22` `pending` - Smart DirectPlay-vs-HLS startup for large-`moov` streamed books:
+- `2026-12-22` `pending` - Recover stale streamed sessions when resuming after a long pause without Auto Rewind:
+  - Standalone streamed resumes in `performPlay` now try in place for up to 8 seconds and, if the server session has gone stale while Play is still requested, automatically close the old session and rebuild from a fresh server session instead of timing out at 20 seconds and resetting to an error.
+  - Pressing Pause at any point during recovery still wins and leaves the player paused.
+  Tester focus: disable Auto Rewind in Settings, pause a streamed book long enough for the server session/TCP stream to expire, then tap Play; confirm playback recovers automatically without an error, and confirm tapping Pause during recovery keeps playback paused.
+
+- `2026-12-22` `aa8f8ab` - Smart DirectPlay-vs-HLS startup for large-`moov` streamed books:
   - Added fail-open MP4 `moov` box probing (`stream-hls-policy.ts`) paired with a per-server throughput tracker that resets automatically on `NetInfo` network changes, so large-header M4B books (such as *The Institute*) skip the 12-second DirectPlay wait on slow cellular or hotel Wi-Fi while returning to DirectPlay automatically on fast Wi-Fi.
   - Added a 2.5-second staggered HLS warm-up hedge (closing the unused session if DirectPlay wins), tightened large-`moov` cold-link cutover to 6 seconds, and added a 6-second progress grace window when native has already reached `readyToPlay`.
   - Fixed HLS fallback error classification so native timeout/seek errors containing `"saved listening position retained"` (and media errors mentioning `"required"`) fall back to HLS cleanly, and fixed native `AudioPro.swift` so initial seeks are no longer counted as first audible playback movement.
