@@ -896,7 +896,7 @@ describe("requested playback state ordering", () => {
   });
 });
 
-describe("preparation progress tracking", () => {
+describe("seek timeout and preparation progress tracking", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
@@ -907,6 +907,46 @@ describe("preparation progress tracking", () => {
 
   afterEach(() => {
     jest.useRealTimers();
+  });
+
+  it("allows up to 12s for normal remote seeks while keeping Auto Rewind seeks at 5s", async () => {
+    const engine = createAudioEngine();
+    const loadPromise = engine.load({
+      id: "track-remote",
+      libraryItemId: "book-1",
+      sessionId: "stream-1",
+      trackIndex: 0,
+      title: "Book",
+      author: "Author",
+      artworkUri: "file:///cover.png",
+      durationMs: 600_000,
+      startOffsetMs: 0,
+      source: { uri: "https://example.com/book.m4b", isLocal: false },
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    mockListener?.({
+      type: AudioProEventType.STATE_CHANGED,
+      track: { id: "track-remote" },
+      payload: { state: AudioProState.PAUSED, position: 0, duration: 600_000, nativeReadyMs: 300 },
+    });
+    await loadPromise;
+    expect(engine.hasPreparationProgress?.()).toBe(true);
+
+    // Normal remote seek survives past 5s and resolves at 8s.
+    const slowSeek = engine.seek(120_000, { reason: "seek" });
+    await jest.advanceTimersByTimeAsync(8_000);
+    mockListener?.({
+      type: AudioProEventType.SEEK_COMPLETE,
+      track: { id: "track-remote" },
+      payload: { position: 120_000, duration: 600_000 },
+    });
+    await expect(slowSeek).resolves.toBeUndefined();
+
+    // Auto Rewind seek keeps the fast 5s timeout so dead paused streams reload promptly.
+    const rewindSeek = engine.seek(110_000, { reason: "auto_rewind" });
+    const rejected = expect(rewindSeek).rejects.toThrow("Timed out waiting for seek to complete");
+    await jest.advanceTimersByTimeAsync(5_000);
+    await rejected;
   });
 
   it("reports hasPreparationProgress false during .unknown and resets on unload", async () => {

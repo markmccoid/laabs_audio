@@ -4,7 +4,13 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
-- `2026-12-22` `pending` - Recover stale streamed sessions when resuming after a long pause without Auto Rewind:
+- `2026-12-22` `pending` - Fix native seek state leaks, chapter-boundary landing, and slow-stream seek timeouts:
+  - Native iOS `AudioPro.swift` now always clears `pendingSeekCommand` (and `initialSeekPending`) on failed or drifted seeks and checkpoint/relocation errors so subsequent seeks and position captures are never stranded.
+  - Native remote seeks now use `toleranceBefore: .zero` with `toleranceAfter: 0.5s` so jumping to a chapter boundary never lands in the previous chapter.
+  - Increased the JS seek timeout for normal remote streams from 5 seconds to 12 seconds (so slow links and HLS FFmpeg jumps finish cleanly), while keeping 5 seconds for local files and Auto Rewind's fast dead-session detection.
+  Tester focus: install a new native iOS build (`AudioPro.swift` changed). Jump to multiple chapter boundaries on streamed books and confirm the player always lands inside the selected chapter; scrub far ahead on a throttled ~2 Mbps or HLS stream and confirm 6–10s seeks succeed; trigger a failed seek while briefly offline, reconnect, and confirm subsequent seeks and progress saves continue normally.
+
+- `2026-12-22` `761e190` - Recover stale streamed sessions when resuming after a long pause without Auto Rewind:
   - Standalone streamed resumes in `performPlay` now try in place for up to 8 seconds and, if the server session has gone stale while Play is still requested, automatically close the old session and rebuild from a fresh server session instead of timing out at 20 seconds and resetting to an error.
   - Pressing Pause at any point during recovery still wins and leaves the player paused.
   Tester focus: disable Auto Rewind in Settings, pause a streamed book long enough for the server session/TCP stream to expire, then tap Play; confirm playback recovers automatically without an error, and confirm tapping Pause during recovery keeps playback paused.
