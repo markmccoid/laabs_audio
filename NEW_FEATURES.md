@@ -4,6 +4,13 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `pending` - Clear the "Audiobookshelf unavailable" banner by itself after reconnecting:
+  - Right after airplane mode is turned off, or when returning to the app, a request can fail before the network is usable. That one failure used to leave the banner up, and streamed books unavailable, until you pressed Play or Retry.
+  - Now, while the app is open and the server looks unavailable, the app checks it again on its own: at once when you return to the app or the network changes, otherwise after 1 second and then at longer gaps up to 30 seconds. The banner clears as soon as the server answers.
+  - The banner now waits 5 seconds before it appears, so a short failure does not show it. The "Device offline" banner still appears at once.
+  - Offline listening, bookmarks, and playlist changes that could not be sent because of that failure are sent again when the server answers.
+  Tester focus: no native build needed for this change. Turn on airplane mode, use the app, leave it, turn airplane mode off, and return: the banner should not stay, and offline listening should reach the server without pressing Play. Repeat using Control Center without leaving the app. Stop the server and confirm the banner appears after a few seconds, then start it and confirm the banner clears within about 30 seconds.
+
 - `2026-12-23` `pending` - Stop an old position on the device from replacing newer progress on the server:
   - Loading or closing a book saves its position on the device. Those saves used to count as new listening even when nothing had moved, so a book you had only opened, or had already synced, could start from its old position and then save that over newer progress from another device.
   - Now only real changes count: listening, seeking, finishing, or marking a book read or unread. Starting at the server's position counts as already synced.
