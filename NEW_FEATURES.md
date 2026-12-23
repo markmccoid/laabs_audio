@@ -4,6 +4,14 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-22` `pending` - Harden streamed starts and failed seeks (follow-up to PR #61):
+  - A dropped connection or server error no longer marks a book as unable to DirectPlay for 30 days. Only real decode or format errors do, and replacing the file on the server now clears the mark. Marks saved by the previous version are discarded.
+  - Starting a book with a small header no longer makes fast Wi-Fi look slow and sends the next large book to HLS.
+  - The HLS warm-up now runs beside the DirectPlay session instead of closing it on the server, so listening time is still reported. It also waits longer when DirectPlay is likely to win, which avoids needless server transcodes.
+  - When LAABS Audio chooses HLS itself and HLS fails, it now tries DirectPlay before showing an error.
+  - Native iOS: after a failed seek, Play keeps playing instead of pausing again about a second later, and the saved position is kept.
+  Tester focus: install a new native iOS build (`AudioPro.swift` and `ListeningPositionLedger.swift` changed). Drop the connection while a book is starting, reconnect, and confirm the next start uses DirectPlay. Start a small book and then a large M4B on fast Wi-Fi and confirm both use DirectPlay. Listen to a book that took more than 2.5 seconds to start and confirm its listening time appears in Audiobookshelf. With Auto Rewind off, make a seek fail while offline, reconnect, tap Play, and confirm it keeps playing and saving.
+
 - `2026-12-22` `pending` - Fix native seek state leaks, chapter-boundary landing, and slow-stream seek timeouts:
   - Native iOS `AudioPro.swift` now always clears `pendingSeekCommand` (and `initialSeekPending`) on failed or drifted seeks and checkpoint/relocation errors so subsequent seeks and position captures are never stranded.
   - Native remote seeks now use `toleranceBefore: .zero` with `toleranceAfter: 0.5s` so jumping to a chapter boundary never lands in the previous chapter.

@@ -6,6 +6,7 @@ import {
 import {
   createStreamHlsPolicy,
   DIRECT_PLAY_INCOMPATIBLE_TTL_MS,
+  HLS_FAILURE_TTL_MS,
   inspectMp4Boxes,
   isMp4Source,
   LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS,
@@ -341,6 +342,81 @@ describe("streamHlsPolicy decisions and expiry", () => {
   });
 });
 
+describe("streamHlsPolicy regressions", () => {
+  const serverUrl = "https://abs.test";
+  const probe = (
+    policy: ReturnType<typeof createStreamHlsPolicy>,
+    libraryItemId: string,
+    moovSizeBytes: number,
+  ) =>
+    policy.probeAndRecordMoovLayout({
+      serverUrl,
+      libraryItemId,
+      source: { uri: `https://abs.test/${libraryItemId}.m4b`, mimeType: "audio/mp4", timingKey: libraryItemId },
+      fetchImpl: jest.fn(async () => ({
+        status: 206,
+        headers: { get: () => "bytes 0-4095/600000000" },
+        arrayBuffer: async () => concat(padTo(box("ftyp", 32), 32), box("moov", moovSizeBytes)).buffer,
+      })) as unknown as typeof fetch,
+    });
+
+  it("remembers nothing about a file after an interrupted DirectPlay", () => {
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage() });
+    policy.recordDirectPlayFallback({
+      serverUrl, libraryItemId: "book", fileKey: "a", reason: "direct_play_interrupted", elapsedMs: 5_000,
+    });
+    expect(policy.getStoredRecord(serverUrl, "book")).toBeNull();
+    expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "book" })).toMatchObject({ preferHls: false });
+  });
+
+  it("clears an incompatible verdict when an HLS session shows the file was replaced", () => {
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage() });
+    policy.recordDirectPlayFallback({ serverUrl, libraryItemId: "book", fileKey: "part2", reason: "direct_play_error" });
+    policy.reconcileCurrentFiles(serverUrl, "book", null, []);
+    policy.reconcileCurrentFiles(serverUrl, "book", null, ["part1", "part2"]);
+    expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "book" })).toMatchObject({ preferHls: true });
+    policy.reconcileCurrentFiles(serverUrl, "book", null, ["part1", "part2-new"]);
+    expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "book" })).toMatchObject({ preferHls: false });
+  });
+
+  it("does not infer a slow network from a small header's startup time", async () => {
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage() });
+    await probe(policy, "small", 300 * 1024);
+    await probe(policy, "large", 2.5 * 1024 * 1024);
+    policy.recordDirectPlaySuccess({ serverUrl, libraryItemId: "small", nativeReadyMs: 1_000 });
+    policy.recordDirectPlaySuccess({
+      serverUrl, libraryItemId: "small", bytesTransferred: 300 * 1024, loadElapsedMs: 1_000,
+    });
+    expect(policy.getEstimatedBytesPerSec(serverUrl)).toBeNull();
+    expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "large" })).toMatchObject({ preferHls: false });
+  });
+
+  it("still learns a slow network from a large header", async () => {
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage() });
+    await probe(policy, "medium", 1.5 * 1024 * 1024);
+    await probe(policy, "large", 8 * 1024 * 1024);
+    policy.recordDirectPlaySuccess({ serverUrl, libraryItemId: "medium", nativeReadyMs: 5_500 });
+    expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "large" })).toMatchObject({
+      preferHls: true, reason: "predicted_slow_moov",
+    });
+  });
+
+  it("tries DirectPlay first for a while after HLS fails, until the network changes", () => {
+    let clock = 1_000;
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage(), now: () => clock });
+    const decide = () => policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "book" }).preferHls;
+    policy.notifyNetworkStateChanged({ type: "wifi", isConnected: true });
+    policy.recordDirectPlayFallback({ serverUrl, libraryItemId: "book", fileKey: "a", reason: "direct_play_error" });
+    policy.recordHlsFailure(serverUrl, "book", null);
+    expect(decide()).toBe(false);
+    clock += HLS_FAILURE_TTL_MS;
+    expect(decide()).toBe(true);
+    policy.recordHlsFailure(serverUrl, "book", null);
+    policy.notifyNetworkStateChanged({ type: "cellular", isConnected: true });
+    expect(decide()).toBe(true);
+  });
+});
+
 describe("resolveHlsFallbackReason error classification", () => {
   it("classifies native timeout and seek errors containing 'saved listening position retained' for HLS fallback", () => {
     expect(
@@ -352,7 +428,18 @@ describe("resolveHlsFallbackReason error classification", () => {
       resolveHlsFallbackReason(
         new Error("Audio seek did not complete; saved listening position retained"),
       ),
-    ).toBe("direct_play_error");
+    ).toBe("direct_play_interrupted");
+  });
+
+  it.each([
+    ["NSURLErrorDomain -1005", "The network connection was lost."],
+    ["NSURLErrorDomain -1009", "The Internet connection appears to be offline."],
+    ["NSURLErrorDomain -1004", "Could not connect to the server."],
+    ["AVFoundationErrorDomain -11800", "The operation could not be completed"],
+  ])("does not blame the file for %s", (code, description) => {
+    expect(
+      resolveHlsFallbackReason(new Error(`Player item failed (${code}): ${description}`)),
+    ).toBe("direct_play_interrupted");
   });
 
   it("allows media/codec errors containing 'required' to fall back to HLS", () => {

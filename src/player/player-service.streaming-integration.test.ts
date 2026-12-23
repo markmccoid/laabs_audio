@@ -1006,8 +1006,124 @@ describe("streamed playback from API metadata through retry", () => {
         await starting;
 
         expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(2);
+        // Audiobookshelf closes a device's open sessions when that device starts another one.
+        expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(
+          2, "institute", expect.objectContaining({ forceTranscode: true, parallelSession: true }),
+        );
         expect(playbackStore.getState().sessionId).toBe("direct-4s");
         expect(sessionsApi.closeSession).toHaveBeenCalledWith("hls-unused");
+        expect(sessionsApi.closeSession).not.toHaveBeenCalledWith("direct-4s");
+      });
+
+      it("does not start a server transcode while DirectPlay is already progressing", async () => {
+        jest.mocked(playbackApi.getPlayInfo).mockResolvedValueOnce(m4bSession("direct-soon") as any);
+        engine.hasPreparationProgress = jest.fn(() => true);
+        engine.load.mockImplementationOnce(() => new Promise((resolve) => setTimeout(
+          () => resolve({ positionMs: 180_000, loadId: "direct-ok", nativeState: "PLAYING" }), 4_000)));
+
+        const starting = playerService.requestStart("institute");
+        await jest.advanceTimersByTimeAsync(4_500);
+        await starting;
+
+        expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
+        expect(playbackStore.getState().sessionId).toBe("direct-soon");
+      });
+
+      it("returns to DirectPlay on the next start after a dropped connection", async () => {
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-dropped") as any)
+          .mockResolvedValueOnce(hlsSession("hls-after-drop") as any)
+          .mockResolvedValueOnce(m4bSession("direct-again") as any);
+        engine.load
+          .mockRejectedValueOnce(new Error("Player item failed (NSURLErrorDomain -1005): The network connection was lost."))
+          .mockResolvedValue({ positionMs: 180_000, loadId: "ok", nativeState: "PLAYING" });
+
+        await playerService.requestStart("institute");
+        expect(playbackStore.getState().sessionId).toBe("hls-after-drop");
+        service.clearActiveStreamSession();
+        playbackStore.getState().actions.reset();
+        await playerService.requestStart("institute");
+        expect(playbackStore.getState().sessionId).toBe("direct-again");
+      });
+
+      describe("when the policy chose HLS", () => {
+        const blockDirectPlay = () => streamHlsPolicy.recordDirectPlayFallback({
+          serverUrl: "https://example.com", libraryItemId: "institute", fileKey: "old-file", reason: "direct_play_error",
+        });
+
+        it("falls back to DirectPlay when the HLS stream fails to load", async () => {
+          blockDirectPlay();
+          jest.mocked(playbackApi.getPlayInfo)
+            .mockResolvedValueOnce(hlsSession("hls-broken") as any)
+            .mockResolvedValueOnce(m4bSession("direct-rescue") as any);
+          engine.load
+            .mockRejectedValueOnce(new Error("Player item failed (NSURLErrorDomain -1008): resource unavailable"))
+            .mockResolvedValueOnce({ positionMs: 180_000, loadId: "direct", nativeState: "PLAYING" });
+
+          await playerService.requestStart("institute");
+
+          expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(1, "institute", expect.objectContaining({ forceTranscode: true }));
+          expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(2, "institute", expect.not.objectContaining({ forceTranscode: true }));
+          expect(sessionsApi.closeSession).toHaveBeenCalledWith("hls-broken");
+          expect(playbackStore.getState()).toMatchObject({
+            sessionId: "direct-rescue", playbackState: "playing", positionMs: 180_000, error: null,
+          });
+          expect(streamHlsPolicy.decideInitialPlayStrategy({
+            serverUrl: "https://example.com", libraryItemId: "institute",
+          })).toMatchObject({ preferHls: false });
+        });
+
+        it("falls back to DirectPlay when a silent restore cannot load HLS", async () => {
+          blockDirectPlay();
+          jest.mocked(playbackApi.getPlayInfo)
+            .mockResolvedValueOnce(hlsSession("hls-broken") as any)
+            .mockResolvedValueOnce(m4bSession("direct-restore") as any);
+          engine.load
+            .mockRejectedValueOnce(new Error("Player item failed (NSURLErrorDomain -1008): resource unavailable"))
+            .mockResolvedValueOnce({ positionMs: 180_000, loadId: "direct" });
+
+          await playerService.loadBook("institute", { autoPlay: false, suppressErrorState: true });
+
+          expect(sessionsApi.closeSession).toHaveBeenCalledWith("hls-broken");
+          expect(engine.play).not.toHaveBeenCalled();
+          expect(playbackStore.getState()).toMatchObject({ sessionId: "direct-restore", playbackState: "ready", error: null });
+        });
+
+        it("falls back to DirectPlay when the server cannot open the transcode", async () => {
+          blockDirectPlay();
+          jest.mocked(playbackApi.getPlayInfo)
+            .mockRejectedValueOnce(Object.assign(new Error("Internal Server Error"), { name: "AbsApiError", status: 500 }))
+            .mockResolvedValueOnce(m4bSession("direct-rescue") as any);
+          engine.load.mockResolvedValueOnce({ positionMs: 180_000, loadId: "direct", nativeState: "PLAYING" });
+
+          await playerService.requestStart("institute");
+
+          expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(2);
+          expect(playbackStore.getState()).toMatchObject({ sessionId: "direct-rescue", playbackState: "playing" });
+        });
+
+        it("does not retry as DirectPlay after an authorization failure", async () => {
+          blockDirectPlay();
+          jest.mocked(playbackApi.getPlayInfo).mockRejectedValueOnce(
+            Object.assign(new Error("Forbidden"), { name: "AbsApiError", status: 403 }));
+          await track(playerService.requestStart("institute")).catch(() => undefined);
+          expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
+        });
+
+        it("notices a replaced file from the HLS session", async () => {
+          blockDirectPlay();
+          const replaced = hlsSession("hls-current");
+          (replaced.libraryItem.media as any).tracks = [
+            { index: 1, duration: 7200, metadata: { relPath: "book.m4b", size: 1, mtimeMs: 2 } },
+          ];
+          jest.mocked(playbackApi.getPlayInfo).mockResolvedValueOnce(replaced as any);
+          engine.load.mockResolvedValueOnce({ positionMs: 180_000, loadId: "hls", nativeState: "PLAYING" });
+          await playerService.requestStart("institute");
+          expect(playbackStore.getState().sessionId).toBe("hls-current");
+          expect(streamHlsPolicy.decideInitialPlayStrategy({
+            serverUrl: "https://example.com", libraryItemId: "institute",
+          })).toMatchObject({ preferHls: false });
+        });
       });
 
       it("grants a progress grace window instead of abandoning DirectPlay when native already reached readyToPlay", async () => {

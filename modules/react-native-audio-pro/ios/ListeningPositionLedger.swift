@@ -131,6 +131,28 @@ final class ListeningPositionLedger {
         var next = lease; next.revision = revision; active = next
         trace("relocation-request", ["positionRevision": revision, "targetMs": target]); return next
     }
+    /// A requested relocation never landed. Drop its command and carry the saved position into the
+    /// current revision: ordinary captures work again and still cannot move behind that position.
+    /// The revision is kept because listeners ignore anything older than one they have seen.
+    func abandonRelocation(_ lease: ListeningLease, commandId: String) throws -> [String: Any]? {
+        guard active?.generation == lease.generation, active?.revision == lease.revision else { throw ListeningLedgerError.stale }
+        let record = try transaction { () throws -> [String: Any]? in
+            guard try scalar("SELECT value FROM counters WHERE name='active_generation'") == lease.generation,
+                  try scalar("SELECT value FROM counters WHERE name='active_revision'") == lease.revision else { throw ListeningLedgerError.stale }
+            try execute("DELETE FROM commands WHERE scope=? AND command=? AND revision=? AND confirmed=0", [lease.scope.key, commandId, lease.revision])
+            guard var record = try read(lease.scope) else { return nil }
+            guard ((record["positionRevision"] as? NSNumber)?.int64Value ?? 0) < lease.revision else { return record }
+            record["positionRevision"] = lease.revision
+            record["playbackGeneration"] = lease.generation
+            record["sequence"] = try allocate("sequence")
+            record["reason"] = "relocation-abandoned"
+            record["committedAt"] = Date().timeIntervalSince1970 * 1000
+            let json = String(data: try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]), encoding: .utf8)!
+            try execute("UPDATE positions SET data=? WHERE scope=?", [json, lease.scope.key])
+            return record
+        }
+        trace("relocation-abandoned", ["positionRevision": lease.revision]); return record
+    }
     func commit(_ lease: ListeningLease, positionMs: Double, trackPositionMs: Double, offsetMs: Double, trackId: String, durationMs: Double, finished: Bool = false, reason: String, commandId: String? = nil,
                 capturedAt: Double? = nil, capturedMonotonic: TimeInterval? = nil, detached: Bool = false) throws -> [String: Any] {
         guard positionMs.isFinite, trackPositionMs.isFinite, offsetMs.isFinite, durationMs.isFinite,

@@ -2043,6 +2043,11 @@ class AudioPro: RCTEventEmitter {
                             if self.initialSeekPending {
                                 self.logStreamStartSummary(outcome: "failed", stage: "initialSeek", reason: completed ? "seek-drift" : "seek-cancelled")
                             }
+                            // The item never reached its start position, so teardown must not save where it sits.
+                            if self.initialSeekPending { self.captureEnabled = false }
+                            if intentional, let lease = self.listeningLease {
+                                self.abandonRelocation(lease, commandId: command)
+                            }
                             self.initialSeekPending = false
                             self.pendingSeekCommand = nil
                             self.player?.pause(); self.shouldBePlaying = false; self.awaitingBufferRecovery = false
@@ -2099,6 +2104,23 @@ class AudioPro: RCTEventEmitter {
                     }
                 }
             } else { execute(nil) }
+        }
+    }
+    /// Later captures queue behind this on the same writer, so they always see the released command.
+    private func abandonRelocation(_ lease: ListeningLease, commandId: String) {
+        listeningWriter.async {
+            do {
+                let record = try self.ledgerOnWriter().abandonRelocation(lease, commandId: commandId)
+                DispatchQueue.main.async {
+                    guard let record, self.listeningLease?.generation == lease.generation,
+                          self.listeningLease?.revision == lease.revision else { return }
+                    self.listeningReceipt = record
+                }
+            } catch ListeningLedgerError.stale {
+                // A newer load or seek already owns the position.
+            } catch {
+                DispatchQueue.main.async { self.savingFailed(error, generation: lease.generation) }
+            }
         }
     }
     private func applyInitialSeek() {
