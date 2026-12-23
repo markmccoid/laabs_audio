@@ -4,6 +4,7 @@ import {
   PlaybackStorageFailureError,
 } from "./playback-start-attempt";
 import {
+  buildPlayableHlsKey,
   createStreamHlsPolicy,
   DIRECT_PLAY_INCOMPATIBLE_TTL_MS,
   HLS_FAILURE_TTL_MS,
@@ -14,6 +15,7 @@ import {
   parseMp4BoxHeader,
   probeMp4MoovLayout,
   resolveHlsFallbackReason,
+  SLOW_NETWORK_LATCH_TTL_MS,
 } from "./stream-hls-policy";
 import type { PlaybackSource } from "./types";
 
@@ -389,6 +391,105 @@ describe("streamHlsPolicy regressions", () => {
     });
     expect(policy.getEstimatedBytesPerSec(serverUrl)).toBeNull();
     expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "large" })).toMatchObject({ preferHls: false });
+  });
+
+  it("learns a slow network from a small header that was clearly slow to download", async () => {
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage() });
+    await probe(policy, "small", 500 * 1024);
+    await probe(policy, "large", 2.5 * 1024 * 1024);
+    // 500 KB at 2 Mbps takes about 2 seconds, plus setup.
+    policy.recordDirectPlaySuccess({ serverUrl, libraryItemId: "small", nativeReadyMs: 2_500 });
+    expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "large" })).toMatchObject({
+      preferHls: true, reason: "predicted_slow_moov",
+    });
+  });
+
+  it("sends other large books straight to HLS after a large header times out", async () => {
+    let clock = 1_000;
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage(), now: () => clock });
+    const decide = (libraryItemId: string) => policy.decideInitialPlayStrategy({ serverUrl, libraryItemId });
+    // Sizes and timing from a real 2 Mbps start: The Institute, then Invasion.
+    await probe(policy, "institute", 12_184_240);
+    await probe(policy, "invasion", 5_818_249);
+    await probe(policy, "small", 300 * 1024);
+    policy.notifyNetworkStateChanged({ type: "wifi", isConnected: true });
+    policy.recordThroughputSample(serverUrl, 15_000_000, 1_000);
+    const timeOut = (elapsedMs: number) => policy.recordDirectPlayFallback({
+      serverUrl, libraryItemId: "institute", reason: "slow_direct_play", elapsedMs,
+    });
+
+    timeOut(900);
+    expect(decide("invasion")).toMatchObject({ preferHls: false });
+    timeOut(6_012);
+    expect(policy.getEstimatedBytesPerSec(serverUrl)).toBeNull();
+    expect(decide("invasion")).toMatchObject({ preferHls: true, reason: "slow_on_current_network" });
+    expect(decide("small")).toMatchObject({ preferHls: false });
+    expect(policy.shouldSwitchToHlsForProbedLayout(serverUrl, {
+      moovOffset: 0, moovSizeBytes: 5_818_249, moovAtTail: false,
+    })).toMatchObject({ switchNow: true });
+
+    clock += SLOW_NETWORK_LATCH_TTL_MS;
+    expect(decide("invasion")).toMatchObject({ preferHls: false });
+    timeOut(6_012);
+    policy.recordThroughputSample(serverUrl, 15_000_000, 1_000);
+    expect(decide("invasion")).toMatchObject({ preferHls: false });
+    timeOut(6_012);
+    policy.notifyNetworkStateChanged({ type: "cellular", isConnected: true });
+    expect(decide("invasion")).toMatchObject({ preferHls: false });
+  });
+
+  it("ignores a tiny header however long it took", async () => {
+    const policy = createStreamHlsPolicy({ storage: makeMemoryStorage() });
+    await probe(policy, "tiny", 100 * 1024);
+    policy.recordDirectPlaySuccess({ serverUrl, libraryItemId: "tiny", nativeReadyMs: 4_000 });
+    expect(policy.getEstimatedBytesPerSec(serverUrl)).toBeNull();
+  });
+
+  it("carries header sizes over from v1 without its incompatible verdicts or replacing newer records", () => {
+    const storage = makeMemoryStorage();
+    const record = (moovSizeBytes: number | null, incompatibleAtMs: number | null = null) => ({
+      fileKey: "file", moovSizeBytes, moovAtTail: false, incompatibleAtMs, updatedAtMs: 1,
+    });
+    const key = (id: string) => buildPlayableHlsKey(serverUrl, id);
+    storage.set("stream-hls-policy:v1", JSON.stringify({
+      [key("known")]: record(12_000_000, Date.now()),
+      [key("unknown")]: record(null, Date.now()),
+      [key("newer")]: record(3_000_000),
+    }));
+    storage.set("stream-hls-policy:v2", JSON.stringify({ [key("newer")]: record(4_000_000) }));
+
+    createStreamHlsPolicy({ storage }).getStoredRecord(serverUrl, "known");
+    // A second launch reads the migrated copy, not v1.
+    expect(storage.get("stream-hls-policy:v1")).toBe("{}");
+    const policy = createStreamHlsPolicy({ storage });
+    expect(policy.decideInitialPlayStrategy({ serverUrl, libraryItemId: "known" })).toEqual({
+      preferHls: false, moovSizeBytes: 12_000_000, directPlayTimeoutMs: LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS,
+    });
+    expect(policy.getStoredRecord(serverUrl, "unknown")).toBeNull();
+    expect(policy.getStoredRecord(serverUrl, "newer")?.moovSizeBytes).toBe(4_000_000);
+  });
+
+  it("still finds the header size when the probe takes 3 seconds on a slow link", async () => {
+    jest.useFakeTimers();
+    try {
+      const policy = createStreamHlsPolicy({ storage: makeMemoryStorage() });
+      const probing = policy.probeAndRecordMoovLayout({
+        serverUrl, libraryItemId: "slow-probe",
+        source: { uri: "https://abs.test/slow.m4b", mimeType: "audio/mp4" },
+        fetchImpl: ((_url: string, init: RequestInit) => new Promise((resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          setTimeout(() => resolve({
+            status: 206,
+            headers: { get: () => "bytes 0-4095/600000000" },
+            arrayBuffer: async () => concat(padTo(box("ftyp", 32), 32), box("moov", 12_000_000)).buffer,
+          }), 3_000);
+        })) as unknown as typeof fetch,
+      });
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect((await probing)?.moovSizeBytes).toBe(12_000_000);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("still learns a slow network from a large header", async () => {

@@ -97,7 +97,11 @@ export const canTryDirectPlayAfterHlsFailure = (error: unknown): boolean =>
 export const MP4_PROBE_HEAD_BYTES = 4096;
 export const MP4_PROBE_JUMP_BYTES = 16;
 export const MP4_PROBE_MAX_JUMPS = 4;
-export const MP4_PROBE_TIMEOUT_MS = 1_500;
+/**
+ * The probe shares a slow link with the DirectPlay download and needs up to five round trips. It
+ * must still finish before `LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS` to bring that cutover forward.
+ */
+export const MP4_PROBE_TIMEOUT_MS = 4_000;
 
 /** Files whose `moov` atom is at least 2 MB take noticeable time on slow links. */
 export const LARGE_MOOV_BYTES = 2 * 1024 * 1024;
@@ -126,18 +130,40 @@ export const SLOW_NETWORK_LATCH_TTL_MS = 30 * 60 * 1000;
 export const THROUGHPUT_SAMPLE_MAX_AGE_MS = 15 * 60 * 1000;
 
 const MAX_STORED_RECORDS = 300;
-// v1 could hold incompatibility verdicts caused by ordinary network errors.
 const STORAGE_KEY = "stream-hls-policy:v2";
+/**
+ * v1 could hold incompatibility verdicts caused by ordinary network errors, so only its `moov`
+ * sizes are carried over. Without them every known large-header book is unknown again.
+ */
+const LEGACY_STORAGE_KEY = "stream-hls-policy:v1";
 const MIN_THROUGHPUT_SAMPLE_BYTES = 64 * 1024;
 /**
  * A startup is only a usable speed sample when it moved enough data. Below this, latency and
  * player setup dominate the elapsed time and make a fast connection look slow.
  */
 const MIN_STARTUP_SAMPLE_BYTES = 1024 * 1024;
+/**
+ * Smaller startups still count when the transfer itself was clearly slow. Otherwise a small book
+ * on a slow link teaches us nothing and the next large book waits for DirectPlay to time out.
+ */
+const MIN_SLOW_STARTUP_SAMPLE_BYTES = 256 * 1024;
+const SLOW_STARTUP_TRANSFER_MS = 1_500;
 /** Connection and player setup included in every startup time; not download time. */
 const STARTUP_OVERHEAD_MS = 500;
 const MIN_THROUGHPUT_SAMPLE_MS = 20;
 const THROUGHPUT_EWMA_ALPHA = 0.35;
+
+const startupTransferMs = (elapsedMs: number): number =>
+  Math.max(MIN_THROUGHPUT_SAMPLE_MS, elapsedMs / 4, elapsedMs - STARTUP_OVERHEAD_MS);
+
+const isUsableStartupSample = (
+  bytes: number | null | undefined,
+  elapsedMs: number | null | undefined,
+): boolean =>
+  Boolean(bytes && elapsedMs) &&
+  (bytes! >= MIN_STARTUP_SAMPLE_BYTES ||
+    (bytes! >= MIN_SLOW_STARTUP_SAMPLE_BYTES &&
+      startupTransferMs(elapsedMs!) >= SLOW_STARTUP_TRANSFER_MS));
 
 const RECOGNIZED_TOP_LEVEL_MP4_BOXES = new Set([
   "ftyp",
@@ -470,9 +496,26 @@ export const createStreamHlsPolicy = (deps?: {
   let recordsCache: Record<string, StoredPlayableHlsRecord> | null = null;
   let networkSignature: string | null = null;
   const serverThroughput = new Map<string, { bytesPerSec: number; updatedAtMs: number }>();
+  /** Servers where a large `moov` recently timed out and no speed has been measured since. */
+  const slowServers = new Map<string, number>();
   const slowOnCurrentNetwork = new Map<string, { fileKey: string | null; recordedAtMs: number }>();
   const recentHlsFailures = new Map<string, number>();
   const inFlightProbes = new Map<string, Promise<Mp4MoovLayout | null>>();
+
+  const readStoredRecords = (
+    storage: PolicyStorage,
+    key: string,
+  ): Record<string, StoredPlayableHlsRecord> => {
+    try {
+      const parsed = JSON.parse(storage.get(key) || "{}") as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, StoredPlayableHlsRecord>;
+      }
+    } catch {
+      // Ignore corrupt cache and start clean.
+    }
+    return {};
+  };
 
   const loadRecords = (): Record<string, StoredPlayableHlsRecord> => {
     if (recordsCache) return recordsCache;
@@ -481,22 +524,24 @@ export const createStreamHlsPolicy = (deps?: {
       recordsCache = {};
       return recordsCache;
     }
-    try {
-      const raw = storage.get(STORAGE_KEY);
-      if (!raw) {
-        recordsCache = {};
-        return recordsCache;
+    const records = readStoredRecords(storage, STORAGE_KEY);
+    recordsCache = records;
+    const legacy = Object.entries(readStoredRecords(storage, LEGACY_STORAGE_KEY));
+    if (legacy.length) {
+      // Anything learned since the upgrade is newer, so it wins.
+      legacy.forEach(([key, record]) => {
+        if (!records[key] && record?.moovSizeBytes != null) {
+          records[key] = { ...record, incompatibleAtMs: null };
+        }
+      });
+      persistRecords();
+      try {
+        storage.set(LEGACY_STORAGE_KEY, "{}");
+      } catch {
+        // Best-effort: carrying the same sizes over again is harmless.
       }
-      const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        recordsCache = parsed as Record<string, StoredPlayableHlsRecord>;
-        return recordsCache;
-      }
-    } catch {
-      // Ignore corrupt cache and start clean.
     }
-    recordsCache = {};
-    return recordsCache;
+    return records;
   };
 
   const persistRecords = () => {
@@ -540,6 +585,15 @@ export const createStreamHlsPolicy = (deps?: {
     return Math.round((moovSizeBytes / bytesPerSec) * 1000);
   };
 
+  const isLargeMoovOnSlowServer = (
+    serverUrl: string | null | undefined,
+    moovSizeBytes: number | null | undefined,
+  ): boolean => {
+    if (!moovSizeBytes || moovSizeBytes < LARGE_MOOV_BYTES) return false;
+    const recordedAtMs = slowServers.get(normalizePolicyServerUrl(serverUrl));
+    return recordedAtMs !== undefined && now() - recordedAtMs < SLOW_NETWORK_LATCH_TTL_MS;
+  };
+
   const upsertRecord = (
     playableKey: string,
     updater: (prev: StoredPlayableHlsRecord | undefined) => StoredPlayableHlsRecord,
@@ -560,6 +614,7 @@ export const createStreamHlsPolicy = (deps?: {
       if (networkSignature !== null && networkSignature !== nextSignature) {
         serverThroughput.clear();
         slowOnCurrentNetwork.clear();
+        slowServers.clear();
         recentHlsFailures.clear();
       }
       networkSignature = nextSignature;
@@ -568,6 +623,7 @@ export const createStreamHlsPolicy = (deps?: {
     resetNetworkMeasurements() {
       serverThroughput.clear();
       slowOnCurrentNetwork.clear();
+      slowServers.clear();
       recentHlsFailures.clear();
     },
 
@@ -595,6 +651,8 @@ export const createStreamHlsPolicy = (deps?: {
             sampleBytesPerSec * THROUGHPUT_EWMA_ALPHA
           : sampleBytesPerSec;
       serverThroughput.set(key, { bytesPerSec: nextBytesPerSec, updatedAtMs: timestamp });
+      // A real measurement says more than "slower than expected".
+      slowServers.delete(key);
     },
 
     getEstimatedBytesPerSec,
@@ -714,6 +772,10 @@ export const createStreamHlsPolicy = (deps?: {
         };
       }
 
+      if (!hlsFailedRecently && isLargeMoovOnSlowServer(payload.serverUrl, moovSizeBytes)) {
+        return { preferHls: true, reason: "slow_on_current_network", moovSizeBytes };
+      }
+
       const directPlayTimeoutMs =
         moovSizeBytes !== null && moovSizeBytes >= LARGE_MOOV_BYTES
           ? LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS
@@ -802,8 +864,9 @@ export const createStreamHlsPolicy = (deps?: {
       }
       const predictedMs = predictDirectPlayMs(serverUrl, layout.moovSizeBytes);
       const switchNow =
-        predictedMs !== null &&
-        predictedMs > PREDICTED_DIRECT_PLAY_HLS_THRESHOLD_SECONDS * 1000;
+        isLargeMoovOnSlowServer(serverUrl, layout.moovSizeBytes) ||
+        (predictedMs !== null &&
+          predictedMs > PREDICTED_DIRECT_PLAY_HLS_THRESHOLD_SECONDS * 1000);
       const tightenedTimeoutMs =
         layout.moovSizeBytes >= LARGE_MOOV_BYTES
           ? LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS
@@ -838,27 +901,17 @@ export const createStreamHlsPolicy = (deps?: {
         }));
       }
 
-      const transferMs = (elapsedMs: number) =>
-        Math.max(MIN_THROUGHPUT_SAMPLE_MS, elapsedMs / 4, elapsedMs - STARTUP_OVERHEAD_MS);
-      if (
-        payload.bytesTransferred &&
-        payload.bytesTransferred >= MIN_STARTUP_SAMPLE_BYTES &&
-        payload.loadElapsedMs
-      ) {
+      if (isUsableStartupSample(payload.bytesTransferred, payload.loadElapsedMs)) {
         this.recordThroughputSample(
           payload.serverUrl,
-          payload.bytesTransferred,
-          transferMs(payload.loadElapsedMs),
+          payload.bytesTransferred!,
+          startupTransferMs(payload.loadElapsedMs!),
         );
-      } else if (
-        existing?.moovSizeBytes &&
-        existing.moovSizeBytes >= MIN_STARTUP_SAMPLE_BYTES &&
-        payload.nativeReadyMs
-      ) {
+      } else if (isUsableStartupSample(existing?.moovSizeBytes, payload.nativeReadyMs)) {
         this.recordThroughputSample(
           payload.serverUrl,
-          existing.moovSizeBytes,
-          transferMs(payload.nativeReadyMs),
+          existing!.moovSizeBytes!,
+          startupTransferMs(payload.nativeReadyMs!),
         );
       }
     },
@@ -896,24 +949,25 @@ export const createStreamHlsPolicy = (deps?: {
         recordedAtMs: timestamp,
       });
 
-      const existing = loadRecords()[playableKey];
+      // A predicted switch gives up early and proves nothing new about the network.
+      const moovSizeBytes = loadRecords()[playableKey]?.moovSizeBytes;
+      const elapsedMs = payload.elapsedMs ?? 0;
       if (
-        existing?.moovSizeBytes &&
-        existing.moovSizeBytes >= MIN_STARTUP_SAMPLE_BYTES &&
-        payload.elapsedMs &&
-        payload.elapsedMs >= 1_000
+        !moovSizeBytes ||
+        moovSizeBytes < LARGE_MOOV_BYTES ||
+        elapsedMs < LARGE_MOOV_DIRECT_PLAY_TIMEOUT_MS
       ) {
-        // DirectPlay still had not finished `moov` after `elapsedMs`, so observed throughput
-        // is strictly below `moovSizeBytes / elapsedMs`. Record a conservative upper bound.
-        const conservativeBytesPerSec = (existing.moovSizeBytes / (payload.elapsedMs * 1.5)) * 1000;
-        const serverKey = normalizePolicyServerUrl(payload.serverUrl);
-        const prev = serverThroughput.get(serverKey);
-        const bounded =
-          prev && timestamp - prev.updatedAtMs <= THROUGHPUT_SAMPLE_MAX_AGE_MS
-            ? Math.min(prev.bytesPerSec, conservativeBytesPerSec)
-            : conservativeBytesPerSec;
-        serverThroughput.set(serverKey, { bytesPerSec: bounded, updatedAtMs: timestamp });
+        return;
       }
+      // The header had not arrived, so this only gives an upper limit on the speed. Using the limit
+      // as an estimate made a 2 Mbps link look like 10 Mbps. Remember "slow" instead, and drop an
+      // earlier measurement that this start disproved.
+      const serverKey = normalizePolicyServerUrl(payload.serverUrl);
+      const estimated = serverThroughput.get(serverKey);
+      if (estimated && estimated.bytesPerSec > (moovSizeBytes / elapsedMs) * 1000) {
+        serverThroughput.delete(serverKey);
+      }
+      slowServers.set(serverKey, timestamp);
     },
 
     resetForTests() {
@@ -921,6 +975,7 @@ export const createStreamHlsPolicy = (deps?: {
       networkSignature = null;
       serverThroughput.clear();
       slowOnCurrentNetwork.clear();
+      slowServers.clear();
       recentHlsFailures.clear();
       inFlightProbes.clear();
       const storage = resolveStorage();

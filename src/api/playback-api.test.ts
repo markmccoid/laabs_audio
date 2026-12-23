@@ -141,7 +141,7 @@ describe("playbackApi play-info timeout and retry", () => {
   });
 
   it("sends Audiobookshelf deviceInfo, mediaPlayer, and optional forceTranscode/forceDirectPlay flags", async () => {
-    const session = { id: "session-hls", playMethod: 3 };
+    const session = { id: "session-hls", playMethod: 2 };
     jest.mocked(absClient.post).mockResolvedValueOnce(session as any);
 
     const firstDeviceInfo = buildPlaybackDeviceInfo();

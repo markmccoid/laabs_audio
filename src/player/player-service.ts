@@ -162,12 +162,18 @@ const isHlsMimeType = (mimeType?: string | null) => {
   return normalized === "application/vnd.apple.mpegurl" || normalized === "application/x-mpegurl";
 };
 
+/** Audiobookshelf PlayMethod: 0 = DirectPlay, 1 = DirectStream, 2 = Transcode (HLS), 3 = Local. */
+const PLAY_METHOD_TRANSCODE = 2;
+
+/** Native could not land on the start position, although the stream itself opened. */
+const isIncompleteSeekFailure = (error: unknown) =>
+  error instanceof Error && /seek did not complete/i.test(error.message);
+
 const isDirectPlayEligibleForHlsFallback = (
   session: Pick<AudiobookSession, "playMethod" | "audioTracks"> | null | undefined,
   queue: PlaybackQueueItem[],
 ) => {
   if (!session || !queue.length) return false;
-  // Audiobookshelf PlayMethod: 0 = DirectPlay, 1 = DirectStream, 3 = Transcode (HLS).
   if (session.playMethod !== 0 && session.playMethod !== 1) return false;
   return !queue.some((track) => track.source.isLocal || isHlsMimeType(track.source.mimeType));
 };
@@ -381,6 +387,9 @@ type StreamStartMetrics = {
   hlsFallbackTriggered: boolean;
   hlsFallbackReason: HlsFallbackReason | null;
   hlsHedgeWarmed?: boolean;
+  /** How long DirectPlay was given before switching to HLS. */
+  directPlayAbandonedMs?: number;
+  hlsSeekRetried?: boolean;
   directPlayFallbackTriggered?: boolean;
   hlsPlayInfoMs: number | null;
   logged: boolean;
@@ -455,6 +464,9 @@ class PlayerService {
     if (metrics.logged) return;
     metrics.logged = true;
     const totalMs = Math.max(0, Date.now() - metrics.startedAtMs);
+    // What the HLS policy knows once this start has finished, to explain the next start.
+    const serverUrl = this.sessionServerUrl;
+    const estimatedBytesPerSec = streamHlsPolicy.getEstimatedBytesPerSec(serverUrl);
     console.log(
       "[player-service][stream-start]",
       JSON.stringify({
@@ -474,6 +486,14 @@ class PlayerService {
         playingMs: metrics.playingMs ?? (outcome === "started" ? totalMs : null),
         totalMs,
         nativeAutoStarted: metrics.nativeAutoStarted,
+        moovSizeBytes:
+          streamHlsPolicy.getStoredRecord(serverUrl, metrics.libraryItemId, metrics.episodeId)
+            ?.moovSizeBytes ?? null,
+        estimatedKBps: estimatedBytesPerSec === null ? null : Math.round(estimatedBytesPerSec / 1024),
+        ...(metrics.directPlayAbandonedMs !== undefined
+          ? { directPlayAbandonedMs: metrics.directPlayAbandonedMs }
+          : {}),
+        ...(metrics.hlsSeekRetried ? { hlsSeekRetried: true } : {}),
         ...(metrics.initialHlsReason ? { initialHlsReason: metrics.initialHlsReason } : {}),
         hlsFallbackTriggered: metrics.hlsFallbackTriggered,
         ...(metrics.hlsFallbackReason ? { hlsFallbackReason: metrics.hlsFallbackReason } : {}),
@@ -1611,7 +1631,7 @@ class PlayerService {
           forceFreshSession:
             internalOptions?.forceFreshSession ||
             internalOptions?.forceTranscode ||
-            (requestForceTranscode && this.activeStreamSession?.session.playMethod !== 3),
+            (requestForceTranscode && this.activeStreamSession?.session.playMethod !== PLAY_METHOD_TRANSCODE),
         });
         if (reusableSession) {
           streamedSession = reusableSession;
@@ -1656,7 +1676,7 @@ class PlayerService {
             typeof streamedSession?.playMethod === "number" ? streamedSession.playMethod : null;
           streamFailureStage = "other";
         }
-        if (streamedSession?.playMethod === 3) {
+        if (streamedSession?.playMethod === PLAY_METHOD_TRANSCODE) {
           streamHlsPolicy.reconcileCurrentFiles(serverUrl, libraryItemId, null,
             resolveSourceFileKeys(streamedSession, null));
         }
@@ -2041,6 +2061,7 @@ class PlayerService {
             streamMetrics.hlsFallbackTriggered = true;
             streamMetrics.hlsFallbackReason = outcome.reason;
             streamMetrics.hlsHedgeWarmed = outcome.hedgeWarmed;
+            streamMetrics.directPlayAbandonedMs = outcome.elapsedMs;
           }
           if (!(await loadReplacementSession(outcome.consumeTranscodedSession))) return;
         }
@@ -2210,6 +2231,7 @@ class PlayerService {
         mode: "fallback";
         reason: HlsFallbackReason;
         hedgeWarmed: boolean;
+        elapsedMs: number;
         consumeTranscodedSession: () => Promise<StreamStartSession>;
       }
   > {
@@ -2383,6 +2405,7 @@ class PlayerService {
         mode: "fallback",
         reason: fallbackReason,
         hedgeWarmed: Boolean(pendingWarm),
+        elapsedMs: Math.max(0, Date.now() - startedAt),
         consumeTranscodedSession: async () => {
           if (pendingWarm) {
             const res = await pendingWarm;
@@ -2512,6 +2535,26 @@ class PlayerService {
           readyTimeoutMs,
         );
 
+      // A fresh transcode can open but fail its first seek. Load it once more before giving up:
+      // the server session is still open and has had longer to produce segments.
+      const runHlsLoadWithSeekRetry = async (
+        ...[track, positionMs, durationMs, readyTimeoutMs, autoPlay]: Parameters<typeof runEngineLoad>
+      ) => {
+        try {
+          return await runEngineLoad(track, positionMs, durationMs, readyTimeoutMs, autoPlay);
+        } catch (error) {
+          if (!isIncompleteSeekFailure(error) || !this.canUseServer()) throw error;
+          assertCurrent();
+          this.playbackTrace(`startProvisional:hls-seek-retry ${payload.libraryItemId}`);
+          metrics.hlsSeekRetried = true;
+          await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
+          assertCurrent();
+          return runEngineLoad(
+            track, positionMs, durationMs, readyTimeoutMs, autoPlay && this.wantedPlayback,
+          );
+        }
+      };
+
       // Swap the session this attempt started with for another one and load that instead.
       const loadReplacementSession = async (fetchSession: () => Promise<StreamStartSession>) => {
         // Tear down the stalled AVPlayerItem first so its transfer (a large moov, for example)
@@ -2552,7 +2595,10 @@ class PlayerService {
         trackPositionMs = Math.max(0, payload.resumePositionMs - targetTrack.startOffsetMs);
         metrics.mimeType = targetTrack.source.mimeType ?? metrics.mimeType;
 
-        return runEngineLoad(
+        const loadReplacement = isHlsMimeType(targetTrack.source.mimeType)
+          ? runHlsLoadWithSeekRetry
+          : runEngineLoad;
+        return loadReplacement(
           targetTrack,
           trackPositionMs,
           activeDurationMs,
@@ -2593,11 +2639,15 @@ class PlayerService {
           metrics.hlsFallbackTriggered = true;
           metrics.hlsFallbackReason = outcome.reason;
           metrics.hlsHedgeWarmed = outcome.hedgeWarmed;
+          metrics.directPlayAbandonedMs = outcome.elapsedMs;
           appliedLoad = await loadReplacementSession(outcome.consumeTranscodedSession);
         }
       } else {
         try {
-          appliedLoad = await runEngineLoad(
+          const loadInitial = isHlsMimeType(targetTrack.source.mimeType)
+            ? runHlsLoadWithSeekRetry
+            : runEngineLoad;
+          appliedLoad = await loadInitial(
             targetTrack,
             trackPositionMs,
             activeDurationMs,
@@ -4596,7 +4646,7 @@ class PlayerService {
           forceFreshSession:
             internalOptions?.forceFreshSession ||
             internalOptions?.forceTranscode ||
-            (requestForceTranscode && this.activeStreamSession?.session.playMethod !== 3),
+            (requestForceTranscode && this.activeStreamSession?.session.playMethod !== PLAY_METHOD_TRANSCODE),
         });
         if (reusableSession) {
           streamedSession = reusableSession;
@@ -4641,7 +4691,7 @@ class PlayerService {
             typeof streamedSession?.playMethod === "number" ? streamedSession.playMethod : null;
           streamFailureStage = "other";
         }
-        if (streamedSession?.playMethod === 3) {
+        if (streamedSession?.playMethod === PLAY_METHOD_TRANSCODE) {
           streamHlsPolicy.reconcileCurrentFiles(serverUrl, libraryItemId, episodeId,
             resolveSourceFileKeys(streamedSession, episodeId));
         }
@@ -4995,6 +5045,7 @@ class PlayerService {
             streamMetrics.hlsFallbackTriggered = true;
             streamMetrics.hlsFallbackReason = outcome.reason;
             streamMetrics.hlsHedgeWarmed = outcome.hedgeWarmed;
+            streamMetrics.directPlayAbandonedMs = outcome.elapsedMs;
           }
           if (!(await loadReplacementSession(outcome.consumeTranscodedSession))) return;
         }

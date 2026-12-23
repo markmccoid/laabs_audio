@@ -501,7 +501,7 @@ describe("streamed playback from API metadata through retry", () => {
       };
       const hlsSession = {
         ...session("hls-2"),
-        playMethod: 3,
+        playMethod: 2,
         currentTime: 180,
         audioTracks: [
           { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/hls-2/output.m3u8", mimeType: "application/vnd.apple.mpegurl" },
@@ -548,7 +548,7 @@ describe("streamed playback from API metadata through retry", () => {
     };
     const hlsSession = {
       ...session("hls-recovered"),
-      playMethod: 3,
+      playMethod: 2,
       currentTime: 60,
       audioTracks: [
         { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/hls-recovered/output.m3u8", mimeType: "application/vnd.apple.mpegurl" },
@@ -607,7 +607,7 @@ describe("streamed playback from API metadata through retry", () => {
   it("reuses the active open stream session on transient recovery attempt 0 before opening a fresh one", async () => {
     const openSession = {
       ...session("reusable-session"),
-      playMethod: 3,
+      playMethod: 2,
       currentTime: 180,
       audioTracks: [
         { index: 1, duration: 7200, startOffset: 0, contentUrl: "/session/reusable-session/output.m3u8", mimeType: "application/vnd.apple.mpegurl" },
@@ -634,7 +634,7 @@ describe("streamed playback from API metadata through retry", () => {
       { index: 1, duration: 3600, startOffset: 0, contentUrl: `/session/${id}/1.mp3`, mimeType: "audio/mpeg" },
       { index: 2, duration: 3600, startOffset: 3600, contentUrl: `/session/${id}/2.mp3`, mimeType: "audio/mpeg" },
     ] });
-    const hls = (id: string) => ({ ...session(id), playMethod: 3, audioTracks: [
+    const hls = (id: string) => ({ ...session(id), playMethod: 2, audioTracks: [
       { index: 1, duration: 7200, startOffset: 0, contentUrl: `/session/${id}/output.m3u8`, mimeType: "application/vnd.apple.mpegurl" },
     ] });
     const remember = (value: any) => service.rememberActiveStreamSession(value, {
@@ -929,7 +929,7 @@ describe("streamed playback from API metadata through retry", () => {
       });
       const hlsSession = (id: string, libraryItemId = "institute") => ({
         ...session(id, libraryItemId),
-        playMethod: 3,
+        playMethod: 2,
         currentTime: 180,
         audioTracks: [
           {
@@ -1060,6 +1060,48 @@ describe("streamed playback from API metadata through retry", () => {
 
         expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(warmsUp ? 2 : 1);
         expect(playbackStore.getState().sessionId).toBe("direct-small");
+      });
+
+      const seekFailure = () =>
+        new Error("Audio seek did not complete; saved listening position retained");
+
+      it("loads the same HLS session once more when its first seek fails", async () => {
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-slow") as any)
+          .mockResolvedValueOnce(hlsSession("hls-warm") as any);
+        engine.load
+          .mockImplementationOnce(() => new Promise(() => undefined))
+          .mockRejectedValueOnce(seekFailure())
+          .mockResolvedValueOnce({ positionMs: 180_000, loadId: "hls-ok", nativeState: "PLAYING" });
+
+        const starting = playerService.requestStart("institute");
+        await jest.advanceTimersByTimeAsync(12_000);
+        await starting;
+
+        expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(2);
+        expect(engine.load).toHaveBeenCalledTimes(3);
+        expect(engine.load.mock.calls[2][1]).toMatchObject({ initialPositionMs: 180_000 });
+        expect(sessionsApi.closeSession).not.toHaveBeenCalledWith("hls-warm");
+        expect(playbackStore.getState()).toMatchObject({
+          sessionId: "hls-warm", playbackState: "playing", positionMs: 180_000, error: null,
+        });
+      });
+
+      it("reports the failure when the HLS seek fails twice", async () => {
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-slow") as any)
+          .mockResolvedValueOnce(hlsSession("hls-warm") as any);
+        engine.load
+          .mockImplementationOnce(() => new Promise(() => undefined))
+          .mockRejectedValueOnce(seekFailure())
+          .mockRejectedValueOnce(seekFailure());
+
+        const starting = track(playerService.requestStart("institute")).catch(() => undefined);
+        await jest.advanceTimersByTimeAsync(12_000);
+        await starting;
+
+        expect(engine.load).toHaveBeenCalledTimes(3);
+        expect(playbackStore.getState().error).toBeTruthy();
       });
 
       it("returns to DirectPlay on the next start after a dropped connection", async () => {
