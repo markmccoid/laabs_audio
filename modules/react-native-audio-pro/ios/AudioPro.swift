@@ -669,6 +669,8 @@ class AudioPro: RCTEventEmitter {
     private func savingFailed(_ error: Error, generation: Int64?) {
         guard generation == nil || listeningLease?.generation == generation else { return }
         isPreparingLoad = false
+        initialSeekPending = false
+        pendingSeekCommand = nil
         persistenceFailed = true; shouldBePlaying = false; player?.pause()
         transportReason = "position-save-failed"; sendStateEvent(state: STATE_ERROR, track: currentTrack)
         emitPlaybackError("Unable to save listening position. Playback paused to preserve your place.", code: 901)
@@ -940,12 +942,16 @@ class AudioPro: RCTEventEmitter {
             }
             let position = self.player?.currentTime().seconds ?? 0
             if position.isFinite && abs(position - self.lastObservedPosition) > 0.05 {
+                let movedForward = position > self.lastObservedPosition + 0.05
                 self.lastObservedPosition = position
                 self.noMovementSince = now
                 self.lastBufferProgressAt = now
                 // The position may have moved just before a stall; only running audio ends one.
-                if self.player?.timeControlStatus == .playing { self.awaitingBufferRecovery = false }
-                if !self.hasObservedMovementForLoad {
+                let isPlayingNow = self.player?.timeControlStatus == .playing
+                if isPlayingNow { self.awaitingBufferRecovery = false }
+                // Only count real audible forward movement while playing — never an initial
+                // seek jump or a paused seek landing — as the first playback movement.
+                if !self.hasObservedMovementForLoad && movedForward && isPlayingNow {
                     self.hasObservedMovementForLoad = true
                     if self.loadStartedAt > 0 {
                         self.firstMovementMs = Int(round((now - self.loadStartedAt) * 1000))
@@ -2020,16 +2026,25 @@ class AudioPro: RCTEventEmitter {
                 guard self.loadSerial == serial, self.pendingSeekCommand == command else { return }
                 if let next { self.listeningLease = next }
                 item.cancelPendingSeeks()
-                let seekTolerance = self.isCurrentTrackRemote
+                // Never snap backward before the requested target (toleranceBefore: .zero) so
+                // chapter-boundary seeks cannot land in the previous chapter. Remote streams still
+                // allow up to 0.5s forward tolerance for fast packet/segment alignment.
+                let toleranceAfter = self.isCurrentTrackRemote
                     ? CMTime(seconds: 0.5, preferredTimescale: 1000)
                     : .zero
-                player.seek(to: CMTime(seconds: target, preferredTimescale: 1000), toleranceBefore: seekTolerance, toleranceAfter: seekTolerance) { completed in
+                player.seek(
+                    to: CMTime(seconds: target, preferredTimescale: 1000),
+                    toleranceBefore: .zero,
+                    toleranceAfter: toleranceAfter
+                ) { completed in
                     self.runOnMain {
                         guard self.player === player, self.loadSerial == serial, self.pendingSeekCommand == command else { return }
                         guard completed, player.currentTime().seconds.isFinite, abs(player.currentTime().seconds - target) <= 2.0 else {
                             if self.initialSeekPending {
                                 self.logStreamStartSummary(outcome: "failed", stage: "initialSeek", reason: completed ? "seek-drift" : "seek-cancelled")
                             }
+                            self.initialSeekPending = false
+                            self.pendingSeekCommand = nil
                             self.player?.pause(); self.shouldBePlaying = false; self.awaitingBufferRecovery = false
                             self.transportReason = "seek-failed"; self.sendStateEvent(state: self.STATE_ERROR, track: self.currentTrack)
                             self.emitPlaybackError("Audio seek did not complete; saved listening position retained"); return
@@ -2037,15 +2052,23 @@ class AudioPro: RCTEventEmitter {
                         let wasInitialSeek = self.initialSeekPending
                         self.captureListeningPosition(reason: wasInitialSeek ? "initial-seek-complete" : "seek-complete", commandId: intentional ? command : nil) { result in
                             guard self.loadSerial == serial, self.pendingSeekCommand == command else { return }
-                            if case .failure = result { return }
+                            if case .failure = result {
+                                self.pendingSeekCommand = nil
+                                if wasInitialSeek { self.initialSeekPending = false }
+                                return
+                            }
                             let now = ProcessInfo.processInfo.systemUptime
                             if wasInitialSeek, let seekStart = self.seekStartedAt {
                                 self.seekMs = Int(round((now - seekStart) * 1000))
                             }
+                            let settledPosition = player.currentTime().seconds
+                            if settledPosition.isFinite {
+                                self.lastObservedPosition = settledPosition
+                            }
                             self.initialSeekPending = false
                             self.pendingSeekCommand = nil
                             self.transportReason = "seek-complete"
-                            self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: player.currentTime().seconds * 1000)
+                            self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: settledPosition * 1000)
                             if self.requestedPlayback.mayStart && !self.interruptionActive && !self.persistenceFailed {
                                 guard self.activateAudioSessionForPlayback() else { return }
                                 let currentPos = player.currentTime().seconds
@@ -2066,7 +2089,14 @@ class AudioPro: RCTEventEmitter {
                     do {
                         let next = try self.ledgerOnWriter().beginRelocation(lease, target: (self.getDouble(self.listeningContext?["trackStartOffsetMs"]) ?? 0) + target * 1000, commandId: command)
                         DispatchQueue.main.async { execute(next) }
-                    } catch { DispatchQueue.main.async { self.savingFailed(error, generation: lease.generation) } }
+                    } catch {
+                        DispatchQueue.main.async {
+                            if self.loadSerial == serial, self.pendingSeekCommand == command {
+                                self.pendingSeekCommand = nil
+                            }
+                            self.savingFailed(error, generation: lease.generation)
+                        }
+                    }
                 }
             } else { execute(nil) }
         }
@@ -2085,9 +2115,13 @@ class AudioPro: RCTEventEmitter {
                 if let seekStart = self.seekStartedAt {
                     self.seekMs = Int(round((now - seekStart) * 1000))
                 }
+                let settledPosition = player.currentTime().seconds
+                if settledPosition.isFinite {
+                    self.lastObservedPosition = settledPosition
+                }
                 self.initialSeekPending = false
                 self.transportReason = "seek-complete"
-                self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: player.currentTime().seconds * 1000)
+                self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: settledPosition * 1000)
                 if self.requestedPlayback.mayStart && !self.interruptionActive && !self.persistenceFailed {
                     guard self.activateAudioSessionForPlayback() else { return }
                     let currentPos = player.currentTime().seconds

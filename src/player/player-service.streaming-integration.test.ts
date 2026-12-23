@@ -7,6 +7,7 @@ import { playbackStore } from "./playback-store";
 import { playerService } from "./player-service";
 import { buildPlaybackQueue } from "./queue";
 import { PlaybackStorageFailureError } from "./playback-start-attempt";
+import { streamHlsPolicy } from "./stream-hls-policy";
 
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "listener" }));
 jest.mock("../progress/native-listening-position", () => ({
@@ -49,6 +50,7 @@ describe("streamed playback from API metadata through retry", () => {
     pendingReleases = [];
     requests = [];
     jest.mocked(playbackApi.getPlayInfo).mockReset();
+    streamHlsPolicy.resetForTests();
     jest.spyOn(console, "log").mockImplementation(() => undefined);
     playbackStore.getState().actions.reset();
     displayedListeningPositionStore.getState().actions.clearAll();
@@ -907,6 +909,200 @@ describe("streamed playback from API metadata through retry", () => {
       const result = await outcome;
       expect(playbackStore.getState().isPreparingPlayback).toBe(false);
       expect(result).toBe("superseded");
+    });
+
+    describe("smart HLS startup and long-pause resume", () => {
+      const m4bSession = (id: string, libraryItemId = "institute") => ({
+        ...session(id, libraryItemId),
+        playMethod: 0,
+        currentTime: 180,
+        audioTracks: [
+          {
+            index: 1,
+            duration: 7200,
+            startOffset: 0,
+            contentUrl: `/session/${id}/book.m4b`,
+            mimeType: "audio/mp4",
+            metadata: { relPath: "book.m4b", size: 600_000_000, mtimeMs: 1234 },
+          },
+        ],
+      });
+      const hlsSession = (id: string, libraryItemId = "institute") => ({
+        ...session(id, libraryItemId),
+        playMethod: 3,
+        currentTime: 180,
+        audioTracks: [
+          {
+            index: 1,
+            duration: 7200,
+            startOffset: 0,
+            contentUrl: `/session/${id}/output.m3u8`,
+            mimeType: "application/vnd.apple.mpegurl",
+          },
+        ],
+      });
+
+      it("remembers HLS on the current network after a slow DirectPlay and retries DirectPlay after switching networks", async () => {
+        streamHlsPolicy.notifyNetworkStateChanged({ type: "cellular", isConnected: true, cellularGeneration: "4g" });
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-1") as any)
+          .mockResolvedValueOnce(hlsSession("hls-1") as any)
+          .mockResolvedValueOnce(hlsSession("hls-2") as any)
+          .mockResolvedValueOnce(m4bSession("direct-home") as any);
+
+        engine.load
+          .mockImplementationOnce(() => new Promise(() => undefined))
+          .mockResolvedValueOnce({ positionMs: 180_000, loadId: "hls-1", nativeState: "PLAYING" })
+          .mockResolvedValueOnce({ positionMs: 180_000, loadId: "hls-2", nativeState: "PLAYING" })
+          .mockResolvedValueOnce({ positionMs: 180_000, loadId: "direct-home", nativeState: "PLAYING" });
+
+        // First start on slow cellular falls back to HLS.
+        const first = playerService.requestStart("institute");
+        await jest.advanceTimersByTimeAsync(12_000);
+        await first;
+        expect(playbackStore.getState().sessionId).toBe("hls-1");
+
+        // Second fresh start on the same cellular network goes straight to HLS (0s DirectPlay wait).
+        service.clearActiveStreamSession();
+        playbackStore.getState().actions.reset();
+        await playerService.requestStart("institute");
+        expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(
+          3,
+          "institute",
+          expect.objectContaining({ forceTranscode: true }),
+        );
+        expect(playbackStore.getState().sessionId).toBe("hls-2");
+
+        // Switching to home Wi-Fi resets the slow-network latch so DirectPlay is retried.
+        streamHlsPolicy.notifyNetworkStateChanged({ type: "wifi", isConnected: true, ssid: "HomeWiFi" });
+        service.clearActiveStreamSession();
+        playbackStore.getState().actions.reset();
+        await playerService.requestStart("institute");
+        expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(
+          4,
+          "institute",
+          expect.not.objectContaining({ forceTranscode: true }),
+        );
+        expect(playbackStore.getState().sessionId).toBe("direct-home");
+      });
+
+      it("pre-warms HLS via staggered hedge at 2.5s and closes the unused HLS session when DirectPlay wins at 4s", async () => {
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-4s") as any)
+          .mockResolvedValueOnce(hlsSession("hls-unused") as any);
+
+        engine.load.mockImplementationOnce(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(
+                () => resolve({ positionMs: 180_000, loadId: "direct-ok", nativeState: "PLAYING" }),
+                4_000,
+              ),
+            ),
+        );
+
+        const starting = playerService.requestStart("institute");
+        await jest.advanceTimersByTimeAsync(4_500);
+        await starting;
+
+        expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(2);
+        expect(playbackStore.getState().sessionId).toBe("direct-4s");
+        expect(sessionsApi.closeSession).toHaveBeenCalledWith("hls-unused");
+      });
+
+      it("grants a progress grace window instead of abandoning DirectPlay when native already reached readyToPlay", async () => {
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-progress") as any)
+          .mockResolvedValueOnce(hlsSession("hls-unused-2") as any);
+
+        engine.hasPreparationProgress = jest.fn(() => true);
+        engine.load.mockImplementationOnce(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(
+                () => resolve({ positionMs: 180_000, loadId: "direct-finished", nativeState: "PLAYING" }),
+                14_000,
+              ),
+            ),
+        );
+
+        const starting = playerService.requestStart("institute");
+        await jest.advanceTimersByTimeAsync(14_500);
+        await starting;
+
+        expect(engine.load).toHaveBeenCalledTimes(1);
+        expect(playbackStore.getState().sessionId).toBe("direct-progress");
+        expect(sessionsApi.closeSession).toHaveBeenCalledWith("hls-unused-2");
+      });
+
+      it("falls back to HLS on native errors that mention 'saved listening position retained'", async () => {
+        jest.mocked(playbackApi.getPlayInfo)
+          .mockResolvedValueOnce(m4bSession("direct-native-timeout") as any)
+          .mockResolvedValueOnce(hlsSession("hls-after-native-msg") as any);
+
+        engine.load
+          .mockRejectedValueOnce(new Error("Audio did not become ready; saved listening position retained"))
+          .mockResolvedValueOnce({ positionMs: 180_000, loadId: "hls-ok", nativeState: "PLAYING" });
+
+        await playerService.requestStart("institute");
+
+        expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(2);
+        expect(playbackApi.getPlayInfo).toHaveBeenNthCalledWith(
+          2,
+          "institute",
+          expect.objectContaining({ forceTranscode: true }),
+        );
+        expect(playbackStore.getState().sessionId).toBe("hls-after-native-msg");
+      });
+
+      it("rebuilds with a fresh server session when resuming after a long pause without Auto Rewind", async () => {
+        seedRecovery("paused");
+        jest.spyOn(service, "applyAutoRewindBeforePlay").mockResolvedValue(undefined);
+        jest.mocked(playbackApi.getPlayInfo).mockResolvedValueOnce(hls("fresh-after-pause") as any);
+        engine.waitForPlaying
+          .mockImplementationOnce(() => new Promise(() => undefined))
+          .mockResolvedValueOnce(undefined);
+        engine.load.mockResolvedValueOnce({ positionMs: 180_000, loadId: "fresh-load", nativeState: "PLAYING" });
+
+        const resuming = playerService.requestPlay();
+        await jest.advanceTimersByTimeAsync(8_500);
+        await resuming;
+
+        expect(sessionsApi.closeSession).toHaveBeenCalledWith("stream-one");
+        expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
+        expect(playbackStore.getState()).toMatchObject({
+          playbackState: "playing",
+          sessionId: "fresh-after-pause",
+          positionMs: 180_000,
+          error: null,
+        });
+      });
+
+      it("lets Pause win when tapped while long-pause resume is rebuilding a fresh session", async () => {
+        seedRecovery("paused");
+        jest.spyOn(service, "applyAutoRewindBeforePlay").mockResolvedValue(undefined);
+        let releaseFresh!: (value: any) => void;
+        jest.mocked(playbackApi.getPlayInfo).mockImplementationOnce(
+          () => new Promise((resolve) => { releaseFresh = resolve; }),
+        );
+        engine.waitForPlaying.mockImplementationOnce(() => new Promise(() => undefined));
+        engine.load.mockResolvedValueOnce({ positionMs: 180_000, loadId: "fresh-paused", nativeState: "PAUSED" });
+
+        const resuming = track(playerService.requestPlay());
+        await jest.advanceTimersByTimeAsync(8_500);
+        await until(() => Boolean(releaseFresh));
+
+        await playerService.requestPause();
+        releaseFresh(hls("fresh-after-pause-cancelled"));
+        await resuming;
+
+        expect(playbackStore.getState()).toMatchObject({
+          playbackState: "paused",
+          requestedPlaybackState: "paused",
+          error: null,
+        });
+        expect(engine.play).toHaveBeenCalledTimes(1); // Only the initial stale resume attempt; rebuild stayed paused.
+      });
     });
   });
 });

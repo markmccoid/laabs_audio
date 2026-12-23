@@ -93,6 +93,7 @@ export type AudioEngineLoadResult = {
   positionRevision?: number;
   positionSequence?: number;
   nativeState?: AudioProState;
+  bytesTransferred?: number;
   timings?: {
     nativeReadyMs?: number;
     seekMs?: number;
@@ -125,9 +126,11 @@ export type AudioEngine = {
   pause: () => Promise<void>;
   seek: (
     positionMs: number,
-    options?: { commandId?: string; reason?: string },
+    options?: { commandId?: string; reason?: string; timeoutMs?: number },
   ) => Promise<void>;
   getPlaybackSnapshot: () => Promise<PlaybackSnapshot | null>;
+  /** True once native has passed .unknown (readyToPlay/seek/progress) for the active load. */
+  hasPreparationProgress?: () => boolean;
   setRate: (
     rate: number,
     pitchCorrectionQuality?: PitchCorrectionQuality,
@@ -150,6 +153,7 @@ const UPDATE_INTERVAL_MS = 1000;
 const DEFAULT_READY_TIMEOUT_MS = 15000;
 const DEFAULT_PLAYING_TIMEOUT_MS = 15000;
 const DEFAULT_SEEK_TIMEOUT_MS = 5000;
+const REMOTE_SEEK_TIMEOUT_MS = 12000;
 const NATIVE_SNAPSHOT_TIMEOUT_MS = 5000;
 const SEEK_COMPLETE_TOLERANCE_MS = 1500;
 // AudioPro requires a valid artwork URL/string for each track.
@@ -285,6 +289,8 @@ export const createAudioEngine = (): AudioEngine => {
   let currentHeaders: AudioHeaders | undefined;
   let loadAttempt = 0;
   let activeLoadId: string | null = null;
+  let currentTrackIsRemote = false;
+  let preparationProgressObserved = false;
   let lastAppliedPositionMs = 0;
   let requestedSeekTargetMs: number | null = null;
   let lastOrder: AudioProEventOrder = {};
@@ -657,6 +663,21 @@ export const createAudioEngine = (): AudioEngine => {
       order.initialSeekPending !== true &&
       (!sameRevision || completesRequestedSeek || order.position! >= lastAppliedPositionMs);
     lastOrder = { ...lastOrder, ...order };
+    const extendedOrder = order as ExtendedAudioProEventOrder & {
+      bufferedEndMs?: number;
+      bytesTransferred?: number;
+    };
+    if (
+      extendedOrder.nativeReadyMs !== undefined ||
+      (extendedOrder.bufferedEndMs ?? 0) > 0 ||
+      (extendedOrder.bytesTransferred ?? 0) > 0 ||
+      event.type === AudioProEventType.SEEK_COMPLETE ||
+      (event.type === AudioProEventType.STATE_CHANGED &&
+        event.payload?.state !== undefined &&
+        isReadyState(event.payload.state))
+    ) {
+      preparationProgressObserved = true;
+    }
     sampleMovement?.();
     if (acceptsPosition) lastAppliedPositionMs = order.position!;
     switch (event.type) {
@@ -887,6 +908,8 @@ export const createAudioEngine = (): AudioEngine => {
       rejectStateWaiters(new Error("Audio load was superseded"));
       abandonedLoad = false;
       activeLoadId = loadId;
+      currentTrackIsRemote = !track.source.isLocal;
+      preparationProgressObserved = false;
       lastOrder = {};
       lastAppliedPositionMs = 0;
       requestedSeekTargetMs = null;
@@ -1078,6 +1101,9 @@ export const createAudioEngine = (): AudioEngine => {
             positionRevision: snapshot.positionRevision,
             positionSequence: snapshot.positionSequence,
             nativeState: snapshot.state,
+            ...(snapshot.bytesTransferred !== undefined
+              ? { bytesTransferred: snapshot.bytesTransferred }
+              : {}),
             ...(timings ? { timings } : {}),
           };
         }
@@ -1166,7 +1192,14 @@ export const createAudioEngine = (): AudioEngine => {
       cancelMovement?.(new Error("Play confirmation cancelled by pause"));
       AudioPro.pauseRequested();
     },
-    async seek(positionMs, _options) {
+    async seek(positionMs, options) {
+      const seekTimeoutMs =
+        options?.timeoutMs ??
+        (options?.reason === "auto_rewind"
+          ? DEFAULT_SEEK_TIMEOUT_MS
+          : currentTrackIsRemote
+            ? REMOTE_SEEK_TIMEOUT_MS
+            : DEFAULT_SEEK_TIMEOUT_MS);
       const completed = waitForState(
         "seek to complete",
         (event) => {
@@ -1178,7 +1211,7 @@ export const createAudioEngine = (): AudioEngine => {
             SEEK_COMPLETE_TOLERANCE_MS
           );
         },
-        DEFAULT_SEEK_TIMEOUT_MS,
+        seekTimeoutMs,
         { allowImmediate: false },
       );
       requestedSeekTargetMs = positionMs;
@@ -1188,6 +1221,9 @@ export const createAudioEngine = (): AudioEngine => {
       } finally {
         if (requestedSeekTargetMs === positionMs) requestedSeekTargetMs = null;
       }
+    },
+    hasPreparationProgress() {
+      return preparationProgressObserved;
     },
     async setRate(rate) {
       AudioPro.setPlaybackSpeed(rate);
@@ -1271,6 +1307,8 @@ export const createAudioEngine = (): AudioEngine => {
       abandonedLoad = true;
       cancelMovement?.(new Error("Audio engine was unloaded"));
       activeLoadId = null;
+      currentTrackIsRemote = false;
+      preparationProgressObserved = false;
       durableContext = undefined;
       currentPlayOptions = undefined;
       lastOrder = {};
