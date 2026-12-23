@@ -4,6 +4,11 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `pending` - Stop a late seek from acting after a stalled start has timed out:
+  - Native iOS: when a book fails to start in time, its unfinished jump to the saved position is now cancelled and fully cleaned up. Before, if that jump finished after the error was shown, it could save a listening position and start playing on its own.
+  - The saved listening position is kept, and loading the book again works as usual. Error messages and timeout lengths are unchanged.
+  Tester focus: a new native iOS build is needed (`AudioPro.swift` changed). Start a streamed book from a saved position on a connection that stalls until the error appears, then restore the connection. Confirm nothing starts playing by itself and the saved position is unchanged, then tap Play and confirm the book resumes from that position and seeking works.
+
 - `2026-12-23` `pending` - Wait for the starting audio before opening an HLS stream:
   - When the app's position was more than about 30 seconds behind the position saved on the server, the server had not transcoded the audio at the app's position. The first seek landed several seconds too late, failed, and the stream had to be loaded again. LAABS Audio now asks the server for that piece of audio and waits up to 6 seconds for it before loading. If it does not arrive, the stream loads as before and the existing retry still applies.
   - A new `[player-service][hls-start-segment]` log shows the app's and the server's positions for each HLS load, and `[player-service][stream-start]` includes `hlsStartSegmentWait` when there was a wait.
