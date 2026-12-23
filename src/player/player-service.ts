@@ -620,6 +620,8 @@ class PlayerService {
   private skipBurstSettleTimeout: ReturnType<typeof setTimeout> | null = null;
   private skipBurstMaxTimeout: ReturnType<typeof setTimeout> | null = null;
   private skipSeekInFlight: Promise<void> | null = null;
+  /** Counts started seeks, so a finished one can tell whether a newer one replaced it. */
+  private seekSerial = 0;
   private nativeSeekPauseGuardUntilMs = 0;
   private temporaryPlaybackSession: TemporaryPlaybackSession | null = null;
   private temporaryPlaybackOperationId = 0;
@@ -857,11 +859,11 @@ class PlayerService {
   }
 
   /**
-   * `ownSeekTargetMs`: the caller just finished this seek. Its own landing raises the position
+   * `ownSeek`: the caller just finished this seek. Its own landing raises the position
    * revision, and that status can arrive during the checkpoint. A receipt at the target proves
-   * the change was ours and not a newer seek.
+   * the change was ours and not a newer seek. Once a newer seek is wanted, that one saves.
    */
-  private async captureNativePosition(reason: string, ownSeekTargetMs?: number) {
+  private async captureNativePosition(reason: string, ownSeek?: { targetMs: number; isLatest: () => boolean }) {
     if (nativeListeningPosition.capability() !== "native" || this.temporaryPlaybackSession) return null;
     const epoch = this.playbackActionEpoch;
     const requestRevision = this.playbackRequestRevision;
@@ -873,9 +875,9 @@ class PlayerService {
       playbackStore.getState().episodeId === capturedState.episodeId &&
       playbackStore.getState().playbackGeneration === capturedState.playbackGeneration &&
       (playbackStore.getState().positionRevision === capturedState.positionRevision ||
-        Boolean(receipt && ownSeekTargetMs !== undefined &&
+        Boolean(receipt && ownSeek?.isLatest() &&
           receipt.positionRevision >= (playbackStore.getState().positionRevision ?? 0) &&
-          Math.abs(receipt.positionMs - ownSeekTargetMs) <= OWN_SEEK_RECEIPT_TOLERANCE_MS));
+          Math.abs(receipt.positionMs - ownSeek.targetMs) <= OWN_SEEK_RECEIPT_TOLERANCE_MS));
     try {
       receipt = await withPlaybackStartTimeout(nativeListeningPosition.checkpoint(reason), 4_000,
         this.playbackAttempt?.controller.signal, new PlaybackStorageFailureError());
@@ -3307,8 +3309,6 @@ class PlayerService {
       await this.seekToImmediate(decision.toPositionMs, {
         confirmDisplayedPosition: true,
         rollbackOptimisticPositionMs: decision.toPositionMs,
-        // The seek and its native position save come first; Play must not also wait for the server.
-        syncProgress: "background",
         allowDuringPlaybackControlIntent: true,
         progressSyncReason: "auto_rewind",
         commandId: decision.commandId,
@@ -5691,8 +5691,8 @@ class PlayerService {
     positionMs: number,
     options?: {
       confirmDisplayedPosition?: boolean;
-      /** "background" syncs without making the caller wait for the server. */
-      syncProgress?: boolean | "background";
+      /** The sync never makes the caller, or a following seek, wait for the server. */
+      syncProgress?: boolean;
       rollbackOptimisticPositionMs?: number;
       allowDuringPlaybackControlIntent?: boolean;
       progressSyncReason?: Extract<ProgressSyncReason, "seek" | "auto_rewind">;
@@ -5705,6 +5705,7 @@ class PlayerService {
     const state = playbackStore.getState();
     if (!state.queue.length) return;
     const actionEpoch = this.playbackActionEpoch;
+    const seekSerial = ++this.seekSerial;
     this.logDebug(`seekTo: ${positionMs}`);
 
     const maxPosition = state.durationMs > 0 ? state.durationMs : positionMs;
@@ -5773,8 +5774,10 @@ class PlayerService {
     // A newer seek (e.g. continued scrubbing) supersedes this checkpoint; it
     // confirms its own displayed position and syncs progress.
     try {
-      await this.captureNativePosition(options?.progressSyncReason ?? "seek",
-        options?.progressSyncReason === "auto_rewind" ? boundedPosition : undefined);
+      await this.captureNativePosition(options?.progressSyncReason ?? "seek", {
+        targetMs: boundedPosition,
+        isLatest: () => seekSerial === this.seekSerial && !this.pendingSkipBurst,
+      });
     }
     catch (error) {
       if (error instanceof PlaybackCancelledError) return;
@@ -5797,10 +5800,8 @@ class PlayerService {
     playbackStore.getState().actions.setCurrentChapter(chapterAtPosition?.id ?? null);
     this.lastTrackedPositionMs = boundedPosition;
     const syncReason = options?.progressSyncReason ?? "seek";
-    if (options?.syncProgress === "background") {
+    if (options?.syncProgress !== false) {
       this.runPlaybackFollowUp(`${syncReason}-progress-sync`, () => this.syncProgress(syncReason));
-    } else if (options?.syncProgress !== false) {
-      await this.syncProgress(syncReason);
     }
   }
 
