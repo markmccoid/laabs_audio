@@ -895,3 +895,46 @@ describe("requested playback state ordering", () => {
     expect(AudioPro.resumeRequested).not.toHaveBeenCalled();
   });
 });
+
+describe("preparation progress tracking", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockState = "PAUSED";
+    mockTrack = { id: "track-remote" };
+    mockListener = null;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("reports hasPreparationProgress false during .unknown and resets on unload", async () => {
+    const engine = createAudioEngine();
+    const loading = engine.load({
+      id: "track-unknown",
+      libraryItemId: "book-1",
+      sessionId: "stream-1",
+      trackIndex: 0,
+      title: "Book",
+      author: "Author",
+      artworkUri: "file:///cover.png",
+      durationMs: 600_000,
+      startOffsetMs: 0,
+      source: { uri: "https://example.com/book.m4b", isLocal: false },
+    });
+    loading.catch(() => undefined);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(engine.hasPreparationProgress?.()).toBe(false);
+
+    mockListener?.({
+      type: AudioProEventType.STATE_CHANGED,
+      track: { id: "track-unknown" },
+      payload: { state: AudioProState.LOADING, position: 0, duration: 600_000, nativeReadyMs: 1200 },
+    });
+    expect(engine.hasPreparationProgress?.()).toBe(true);
+
+    await engine.unload();
+    expect(engine.hasPreparationProgress?.()).toBe(false);
+  });
+});

@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-22` `pending` - Smart DirectPlay-vs-HLS startup for large-`moov` streamed books:
+  - Added fail-open MP4 `moov` box probing (`stream-hls-policy.ts`) paired with a per-server throughput tracker that resets automatically on `NetInfo` network changes, so large-header M4B books (such as *The Institute*) skip the 12-second DirectPlay wait on slow cellular or hotel Wi-Fi while returning to DirectPlay automatically on fast Wi-Fi.
+  - Added a 2.5-second staggered HLS warm-up hedge (closing the unused session if DirectPlay wins), tightened large-`moov` cold-link cutover to 6 seconds, and added a 6-second progress grace window when native has already reached `readyToPlay`.
+  - Fixed HLS fallback error classification so native timeout/seek errors containing `"saved listening position retained"` (and media errors mentioning `"required"`) fall back to HLS cleanly, and fixed native `AudioPro.swift` so initial seeks are no longer counted as first audible playback movement.
+  Tester focus: install a new native iOS build (`AudioPro.swift` changed). On a ~2 Mbps link, confirm *The Institute* switches cleanly to HLS on first play and starts directly on HLS on repeat starts on the same network; switch back to fast Wi-Fi and confirm it returns to DirectPlay automatically.
+
 - `2026-12-21` `pending` - Phase 3 slow-network streaming startup optimizations & automatic HLS fallback:
   - Added automatic DirectPlay → HLS (`forceTranscode: true`) fallback for streamed books and episodes (both active Play starts and silent cold-start restores): if a DirectPlay stream has not reached `readyToPlay` within 12 seconds (such as large-`moov` M4B files like *The Institute* on a 2 Mbps link) or fails with a media/decode error, LAABS Audio unloads the stalled item immediately to free bandwidth, closes the DirectPlay session, requests an HLS transcoded session, and starts from small HLS segments inside the existing 60-second prepare budget.
   - Paused competing background network traffic (`refreshShadowLibraryCatalog` library pages, startup `fetchReconciledUserServerState` warmup, and pending progress/bookmark/sidecar sync flushes) whenever `isPreparingPlayback` is true so stream startup gets full bandwidth on slow connections.

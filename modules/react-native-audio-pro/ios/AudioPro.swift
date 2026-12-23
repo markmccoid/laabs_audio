@@ -940,12 +940,16 @@ class AudioPro: RCTEventEmitter {
             }
             let position = self.player?.currentTime().seconds ?? 0
             if position.isFinite && abs(position - self.lastObservedPosition) > 0.05 {
+                let movedForward = position > self.lastObservedPosition + 0.05
                 self.lastObservedPosition = position
                 self.noMovementSince = now
                 self.lastBufferProgressAt = now
                 // The position may have moved just before a stall; only running audio ends one.
-                if self.player?.timeControlStatus == .playing { self.awaitingBufferRecovery = false }
-                if !self.hasObservedMovementForLoad {
+                let isPlayingNow = self.player?.timeControlStatus == .playing
+                if isPlayingNow { self.awaitingBufferRecovery = false }
+                // Only count real audible forward movement while playing — never an initial
+                // seek jump or a paused seek landing — as the first playback movement.
+                if !self.hasObservedMovementForLoad && movedForward && isPlayingNow {
                     self.hasObservedMovementForLoad = true
                     if self.loadStartedAt > 0 {
                         self.firstMovementMs = Int(round((now - self.loadStartedAt) * 1000))
@@ -2042,10 +2046,14 @@ class AudioPro: RCTEventEmitter {
                             if wasInitialSeek, let seekStart = self.seekStartedAt {
                                 self.seekMs = Int(round((now - seekStart) * 1000))
                             }
+                            let settledPosition = player.currentTime().seconds
+                            if settledPosition.isFinite {
+                                self.lastObservedPosition = settledPosition
+                            }
                             self.initialSeekPending = false
                             self.pendingSeekCommand = nil
                             self.transportReason = "seek-complete"
-                            self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: player.currentTime().seconds * 1000)
+                            self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: settledPosition * 1000)
                             if self.requestedPlayback.mayStart && !self.interruptionActive && !self.persistenceFailed {
                                 guard self.activateAudioSessionForPlayback() else { return }
                                 let currentPos = player.currentTime().seconds
@@ -2085,9 +2093,13 @@ class AudioPro: RCTEventEmitter {
                 if let seekStart = self.seekStartedAt {
                     self.seekMs = Int(round((now - seekStart) * 1000))
                 }
+                let settledPosition = player.currentTime().seconds
+                if settledPosition.isFinite {
+                    self.lastObservedPosition = settledPosition
+                }
                 self.initialSeekPending = false
                 self.transportReason = "seek-complete"
-                self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: player.currentTime().seconds * 1000)
+                self.completeSeekingAndSendSeekCompleteNoticeEvent(newPosition: settledPosition * 1000)
                 if self.requestedPlayback.mayStart && !self.interruptionActive && !self.persistenceFailed {
                     guard self.activateAudioSessionForPlayback() else { return }
                     let currentPos = player.currentTime().seconds

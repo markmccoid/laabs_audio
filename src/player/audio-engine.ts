@@ -93,6 +93,7 @@ export type AudioEngineLoadResult = {
   positionRevision?: number;
   positionSequence?: number;
   nativeState?: AudioProState;
+  bytesTransferred?: number;
   timings?: {
     nativeReadyMs?: number;
     seekMs?: number;
@@ -128,6 +129,8 @@ export type AudioEngine = {
     options?: { commandId?: string; reason?: string },
   ) => Promise<void>;
   getPlaybackSnapshot: () => Promise<PlaybackSnapshot | null>;
+  /** True once native has passed .unknown (readyToPlay/seek/progress) for the active load. */
+  hasPreparationProgress?: () => boolean;
   setRate: (
     rate: number,
     pitchCorrectionQuality?: PitchCorrectionQuality,
@@ -285,6 +288,7 @@ export const createAudioEngine = (): AudioEngine => {
   let currentHeaders: AudioHeaders | undefined;
   let loadAttempt = 0;
   let activeLoadId: string | null = null;
+  let preparationProgressObserved = false;
   let lastAppliedPositionMs = 0;
   let requestedSeekTargetMs: number | null = null;
   let lastOrder: AudioProEventOrder = {};
@@ -657,6 +661,21 @@ export const createAudioEngine = (): AudioEngine => {
       order.initialSeekPending !== true &&
       (!sameRevision || completesRequestedSeek || order.position! >= lastAppliedPositionMs);
     lastOrder = { ...lastOrder, ...order };
+    const extendedOrder = order as ExtendedAudioProEventOrder & {
+      bufferedEndMs?: number;
+      bytesTransferred?: number;
+    };
+    if (
+      extendedOrder.nativeReadyMs !== undefined ||
+      (extendedOrder.bufferedEndMs ?? 0) > 0 ||
+      (extendedOrder.bytesTransferred ?? 0) > 0 ||
+      event.type === AudioProEventType.SEEK_COMPLETE ||
+      (event.type === AudioProEventType.STATE_CHANGED &&
+        event.payload?.state !== undefined &&
+        isReadyState(event.payload.state))
+    ) {
+      preparationProgressObserved = true;
+    }
     sampleMovement?.();
     if (acceptsPosition) lastAppliedPositionMs = order.position!;
     switch (event.type) {
@@ -887,6 +906,7 @@ export const createAudioEngine = (): AudioEngine => {
       rejectStateWaiters(new Error("Audio load was superseded"));
       abandonedLoad = false;
       activeLoadId = loadId;
+      preparationProgressObserved = false;
       lastOrder = {};
       lastAppliedPositionMs = 0;
       requestedSeekTargetMs = null;
@@ -1078,6 +1098,9 @@ export const createAudioEngine = (): AudioEngine => {
             positionRevision: snapshot.positionRevision,
             positionSequence: snapshot.positionSequence,
             nativeState: snapshot.state,
+            ...(snapshot.bytesTransferred !== undefined
+              ? { bytesTransferred: snapshot.bytesTransferred }
+              : {}),
             ...(timings ? { timings } : {}),
           };
         }
@@ -1189,6 +1212,9 @@ export const createAudioEngine = (): AudioEngine => {
         if (requestedSeekTargetMs === positionMs) requestedSeekTargetMs = null;
       }
     },
+    hasPreparationProgress() {
+      return preparationProgressObserved;
+    },
     async setRate(rate) {
       AudioPro.setPlaybackSpeed(rate);
     },
@@ -1271,6 +1297,7 @@ export const createAudioEngine = (): AudioEngine => {
       abandonedLoad = true;
       cancelMovement?.(new Error("Audio engine was unloaded"));
       activeLoadId = null;
+      preparationProgressObserved = false;
       durableContext = undefined;
       currentPlayOptions = undefined;
       lastOrder = {};

@@ -117,6 +117,15 @@ import {
   playbackAbortReason,
 } from "./playback-start-attempt";
 import {
+  DIRECT_PLAY_PROGRESS_GRACE_MS,
+  HLS_HEDGE_WARMUP_DELAY_MS,
+  isNonFallbackAuthOrStorageError,
+  resolveHlsFallbackReason,
+  streamHlsPolicy,
+  type HlsFallbackReason,
+  type InitialPlayDecision,
+} from "./stream-hls-policy";
+import {
   resolvePlaybackSourceTransition,
   type PlaybackSourceTransition,
   type PlaybackSourceTransitionTarget,
@@ -157,30 +166,7 @@ const isDirectPlayEligibleForHlsFallback = (
   return !queue.some((track) => track.source.isLocal || isHlsMimeType(track.source.mimeType));
 };
 
-type HlsFallbackReason = "slow_direct_play" | "direct_play_error";
-
-const resolveHlsFallbackReason = (error: unknown): HlsFallbackReason | null => {
-  if (
-    error instanceof PlaybackCancelledError ||
-    error instanceof PlaybackStorageFailureError ||
-    error instanceof ImportedAudioUnavailableError
-  ) {
-    return null;
-  }
-  if (error instanceof Error) {
-    const text = `${error.name} ${error.message}`;
-    if (/auth|login|required|storage|sqlite|listening.position|native.build|superseded|cancelled/i.test(text)) {
-      return null;
-    }
-    if (/timed out|timeout|did not become ready/i.test(text)) {
-      return "slow_direct_play";
-    }
-  }
-  if (isStreamedPlaybackStartFailure(error)) {
-    return "slow_direct_play";
-  }
-  return "direct_play_error";
-};
+export { resolveHlsFallbackReason, type HlsFallbackReason };
 
 /**
  * Probe the following file's MP3 timing once this one is loaded, so a file boundary in a
@@ -374,8 +360,10 @@ type StreamStartMetrics = {
   loadMs: number | null;
   playingMs: number | null;
   nativeAutoStarted: boolean;
+  initialHlsReason?: InitialPlayDecision extends { preferHls: true; reason: infer R } ? R | null : string | null;
   hlsFallbackTriggered: boolean;
   hlsFallbackReason: HlsFallbackReason | null;
+  hlsHedgeWarmed?: boolean;
   hlsPlayInfoMs: number | null;
   logged: boolean;
 };
@@ -468,8 +456,10 @@ class PlayerService {
         playingMs: metrics.playingMs ?? (outcome === "started" ? totalMs : null),
         totalMs,
         nativeAutoStarted: metrics.nativeAutoStarted,
+        ...(metrics.initialHlsReason ? { initialHlsReason: metrics.initialHlsReason } : {}),
         hlsFallbackTriggered: metrics.hlsFallbackTriggered,
         ...(metrics.hlsFallbackReason ? { hlsFallbackReason: metrics.hlsFallbackReason } : {}),
+        ...(metrics.hlsHedgeWarmed ? { hlsHedgeWarmed: true } : {}),
         ...(metrics.hlsPlayInfoMs !== null ? { hlsPlayInfoMs: metrics.hlsPlayInfoMs } : {}),
         ...(failure
           ? { failureStage: failure.stage, failureReason: failure.reason }
@@ -1578,12 +1568,28 @@ class PlayerService {
           hlsPlayInfoMs: null,
           logged: false,
         };
+        const initialPlayDecision = internalOptions?.forceTranscode
+          ? null
+          : streamHlsPolicy.decideInitialPlayStrategy({
+              serverUrl,
+              libraryItemId,
+              episodeId: null,
+            });
+        const requestForceTranscode = Boolean(
+          internalOptions?.forceTranscode || initialPlayDecision?.preferHls,
+        );
+        if (initialPlayDecision?.preferHls) {
+          streamMetrics.initialHlsReason = initialPlayDecision.reason;
+        }
         const reusableSession = this.getReusableStreamSession({
           libraryItemId,
           episodeId: null,
           ownerId,
           serverUrl,
-          forceFreshSession: internalOptions?.forceFreshSession || internalOptions?.forceTranscode,
+          forceFreshSession:
+            internalOptions?.forceFreshSession ||
+            internalOptions?.forceTranscode ||
+            (requestForceTranscode && this.activeStreamSession?.session.playMethod !== 3),
         });
         if (reusableSession) {
           streamedSession = reusableSession;
@@ -1597,7 +1603,7 @@ class PlayerService {
             playbackApi
               .getPlayInfo(libraryItemId, {
                 signal: attempt.controller.signal,
-                ...(internalOptions?.forceTranscode ? { forceTranscode: true } : {}),
+                ...(requestForceTranscode ? { forceTranscode: true } : {}),
                 onRetry: () => {
                   if (streamMetrics) streamMetrics.playInfoRetries += 1;
                 },
@@ -1813,9 +1819,21 @@ class PlayerService {
       this.lastSyncAt = 0;
       this.lastTrackedPositionMs = 0;
 
+      const directPlayPolicyDecision =
+        !shouldUseDownloadedAudio && isDirectPlayEligibleForHlsFallback(streamedSession, queue)
+          ? streamHlsPolicy.decideInitialPlayStrategy({
+              serverUrl,
+              libraryItemId: resolvedLibraryItemId,
+              episodeId: null,
+            })
+          : null;
       const hlsFallback =
         !shouldUseDownloadedAudio && isDirectPlayEligibleForHlsFallback(streamedSession, queue)
           ? {
+              initialTimeoutMs:
+                directPlayPolicyDecision && !directPlayPolicyDecision.preferHls
+                  ? directPlayPolicyDecision.directPlayTimeoutMs
+                  : DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS,
               fetchTranscodedSession: async () => {
                 const transcodedSession = await playbackApi.getPlayInfo(resolvedLibraryItemId, {
                   signal: attempt.controller.signal,
@@ -1896,84 +1914,96 @@ class PlayerService {
       const trackPositionMs = Math.max(0, playbackStartPositionMs - targetTrack.startOffsetMs);
 
       const pausedPrepareStartedAt = Date.now();
-      try {
+      if (hlsFallback) {
+        const outcome = await this.runDirectPlayWithHlsSupervision({
+          track: targetTrack,
+          serverUrl,
+          libraryItemId: resolvedLibraryItemId,
+          episodeId: null,
+          initialTimeoutMs: hlsFallback.initialTimeoutMs,
+          parentSignal: attempt.controller.signal,
+          actionEpoch,
+          fetchTranscodedSession: hlsFallback.fetchTranscodedSession,
+          runLoad: (signal) =>
+            this.awaitPlaybackStep(
+              this.loadTrack(targetIndex, {
+                initialPositionMs: trackPositionMs,
+                positionIntent: resumePositionIntent,
+                readyTimeoutMs: NATIVE_PREPARE_MAX_TIMEOUT_MS,
+                signal,
+              }),
+              actionEpoch,
+              NATIVE_PREPARE_MAX_TIMEOUT_MS,
+            ).then(() => undefined),
+        });
+        if (outcome.mode === "fallback") {
+          this.playbackTrace(`loadBook:hls-fallback ${resolvedLibraryItemId} reason=${outcome.reason}`);
+          if (streamMetrics) {
+            streamMetrics.hlsFallbackTriggered = true;
+            streamMetrics.hlsFallbackReason = outcome.reason;
+            streamMetrics.hlsHedgeWarmed = outcome.hedgeWarmed;
+          }
+          await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
+          this.clearActiveStreamSession(resolvedSessionId);
+          this.closeProvisionalSession(resolvedSessionId);
+          createdStreamSessionId = null;
+          const hlsPlayInfoStartedAt = Date.now();
+          const transcoded = await this.awaitPlaybackStep(
+            outcome.consumeTranscodedSession(),
+            actionEpoch,
+            PLAY_INFO_STAGE_TIMEOUT_MS,
+          );
+          if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
+            this.closeProvisionalSession(transcoded.sessionId);
+            return;
+          }
+          createdStreamSessionId = transcoded.sessionId;
+          resolvedSessionId = transcoded.sessionId;
+          queue = transcoded.queue;
+          durationMs = transcoded.durationMs;
+          chapterIndex = transcoded.chapterIndex;
+          if (streamMetrics) {
+            streamMetrics.hlsPlayInfoMs = Math.max(0, Date.now() - hlsPlayInfoStartedAt);
+            streamMetrics.playMethod = transcoded.playMethod;
+          }
+          this.rememberActiveStreamSession(transcoded.session, {
+            libraryItemId: resolvedLibraryItemId,
+            episodeId: null,
+            ownerId,
+            serverUrl,
+          });
+          playbackStore.getState().actions.setSession({
+            libraryItemId: resolvedLibraryItemId,
+            bookTitle: resolvedBookTitle,
+            sessionId: resolvedSessionId,
+            queue,
+            durationMs,
+            chapterIndex,
+          });
+          const hlsTrack = findTrackForPosition(queue, playbackStartPositionMs) ?? queue[0];
+          const hlsIndex = queue.indexOf(hlsTrack);
+          const hlsTrackPositionMs = Math.max(0, playbackStartPositionMs - hlsTrack.startOffsetMs);
+          const remainingPrepareMs = Math.max(
+            15_000,
+            NATIVE_PREPARE_MAX_TIMEOUT_MS - (Date.now() - pausedPrepareStartedAt),
+          );
+          await this.awaitPlaybackStep(
+            this.loadTrack(hlsIndex, {
+              initialPositionMs: hlsTrackPositionMs,
+              positionIntent: resumePositionIntent,
+              readyTimeoutMs: remainingPrepareMs,
+            }),
+            actionEpoch,
+            remainingPrepareMs,
+          );
+        }
+      } else {
         await this.awaitPlaybackStep(
           this.loadTrack(targetIndex, {
             initialPositionMs: trackPositionMs,
             positionIntent: resumePositionIntent,
-            ...(hlsFallback ? { readyTimeoutMs: DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS } : {}),
           }),
           actionEpoch,
-          hlsFallback ? DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS : undefined,
-        );
-      } catch (pausedLoadError) {
-        const fallbackReason = hlsFallback ? resolveHlsFallbackReason(pausedLoadError) : null;
-        if (
-          !hlsFallback ||
-          !fallbackReason ||
-          actionEpoch !== this.playbackActionEpoch ||
-          attempt.controller.signal.aborted ||
-          !this.canUseServer()
-        ) {
-          throw pausedLoadError;
-        }
-        this.playbackTrace(`loadBook:hls-fallback ${resolvedLibraryItemId} reason=${fallbackReason}`);
-        if (streamMetrics) {
-          streamMetrics.hlsFallbackTriggered = true;
-          streamMetrics.hlsFallbackReason = fallbackReason;
-        }
-        await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
-        this.clearActiveStreamSession(resolvedSessionId);
-        this.closeProvisionalSession(resolvedSessionId);
-        createdStreamSessionId = null;
-        const hlsPlayInfoStartedAt = Date.now();
-        const transcoded = await this.awaitPlaybackStep(
-          hlsFallback.fetchTranscodedSession(),
-          actionEpoch,
-          PLAY_INFO_STAGE_TIMEOUT_MS,
-        );
-        if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
-          this.closeProvisionalSession(transcoded.sessionId);
-          return;
-        }
-        createdStreamSessionId = transcoded.sessionId;
-        resolvedSessionId = transcoded.sessionId;
-        queue = transcoded.queue;
-        durationMs = transcoded.durationMs;
-        chapterIndex = transcoded.chapterIndex;
-        if (streamMetrics) {
-          streamMetrics.hlsPlayInfoMs = Math.max(0, Date.now() - hlsPlayInfoStartedAt);
-          streamMetrics.playMethod = transcoded.playMethod;
-        }
-        this.rememberActiveStreamSession(transcoded.session, {
-          libraryItemId: resolvedLibraryItemId,
-          episodeId: null,
-          ownerId,
-          serverUrl,
-        });
-        playbackStore.getState().actions.setSession({
-          libraryItemId: resolvedLibraryItemId,
-          bookTitle: resolvedBookTitle,
-          sessionId: resolvedSessionId,
-          queue,
-          durationMs,
-          chapterIndex,
-        });
-        const hlsTrack = findTrackForPosition(queue, playbackStartPositionMs) ?? queue[0];
-        const hlsIndex = queue.indexOf(hlsTrack);
-        const hlsTrackPositionMs = Math.max(0, playbackStartPositionMs - hlsTrack.startOffsetMs);
-        const remainingPrepareMs = Math.max(
-          15_000,
-          NATIVE_PREPARE_MAX_TIMEOUT_MS - (Date.now() - pausedPrepareStartedAt),
-        );
-        await this.awaitPlaybackStep(
-          this.loadTrack(hlsIndex, {
-            initialPositionMs: hlsTrackPositionMs,
-            positionIntent: resumePositionIntent,
-            readyTimeoutMs: remainingPrepareMs,
-          }),
-          actionEpoch,
-          remainingPrepareMs,
         );
       }
       if (actionEpoch !== this.playbackActionEpoch) return;
@@ -2070,6 +2100,195 @@ class PlayerService {
     }
   }
 
+  private async runDirectPlayWithHlsSupervision<
+    TTranscoded extends {
+      session: AudiobookSession;
+      sessionId: string;
+      queue: PlaybackQueueItem[];
+      durationMs: number;
+      chapterIndex: ReturnType<typeof buildChapterIndex>;
+      playMethod: number | null;
+    },
+  >(payload: {
+    track: PlaybackQueueItem;
+    serverUrl: string | null;
+    libraryItemId: string;
+    episodeId: string | null;
+    initialTimeoutMs: number;
+    parentSignal?: AbortSignal;
+    actionEpoch: number;
+    isCurrent?: () => boolean;
+    fetchTranscodedSession: () => Promise<TTranscoded>;
+    runLoad: (signal: AbortSignal) => Promise<AudioEngineLoadResult | void>;
+  }): Promise<
+    | { mode: "direct"; result: AudioEngineLoadResult | void }
+    | {
+        mode: "fallback";
+        reason: HlsFallbackReason;
+        hedgeWarmed: boolean;
+        consumeTranscodedSession: () => Promise<TTranscoded>;
+      }
+  > {
+    const startedAt = Date.now();
+    const isStillCurrent = () =>
+      payload.actionEpoch === this.playbackActionEpoch &&
+      !payload.parentSignal?.aborted &&
+      (payload.isCurrent ? payload.isCurrent() : true);
+
+    streamHlsPolicy.reconcileObservedFile(
+      payload.serverUrl,
+      payload.libraryItemId,
+      payload.episodeId,
+      payload.track.source.timingKey,
+    );
+
+    const directPlayAbort = new AbortController();
+    const onParentAbort = () =>
+      abortPlaybackAttempt(directPlayAbort, playbackAbortReason(payload.parentSignal));
+    if (payload.parentSignal?.aborted) onParentAbort();
+    else payload.parentSignal?.addEventListener("abort", onParentAbort, { once: true });
+
+    let settled = false;
+    let grantedProgressGrace = false;
+    let currentTimeoutMs = payload.initialTimeoutMs;
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+    const hedgeState: {
+      warmed: Promise<{ ok: true; value: TTranscoded } | { ok: false; error: unknown }> | null;
+    } = { warmed: null };
+
+    const cleanupTimers = () => {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      deadlineTimer = undefined;
+      hedgeTimer = undefined;
+      payload.parentSignal?.removeEventListener("abort", onParentAbort);
+    };
+
+    const closeUnusedWarmedHls = () => {
+      if (!hedgeState.warmed) return;
+      void hedgeState.warmed.then((res) => {
+        if (res.ok) this.closeProvisionalSession(res.value.sessionId);
+      });
+    };
+
+    const scheduleDeadline = (timeoutMs: number) => {
+      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (settled || directPlayAbort.signal.aborted) return;
+      const remaining = Math.max(0, startedAt + timeoutMs - Date.now());
+      deadlineTimer = setTimeout(() => {
+        if (settled || directPlayAbort.signal.aborted) return;
+        if (!grantedProgressGrace && this.engine.hasPreparationProgress?.()) {
+          grantedProgressGrace = true;
+          scheduleDeadline(timeoutMs + DIRECT_PLAY_PROGRESS_GRACE_MS);
+          return;
+        }
+        abortPlaybackAttempt(
+          directPlayAbort,
+          new StreamedPlaybackStartFailureError("DirectPlay did not become ready in time"),
+        );
+      }, remaining);
+    };
+
+    scheduleDeadline(currentTimeoutMs);
+
+    // Option B staggered hedge: pre-warm the server HLS session once DirectPlay looks slow,
+    // without starting a second AVPlayer download over the same connection.
+    const hedgeDelayMs = Math.min(HLS_HEDGE_WARMUP_DELAY_MS, Math.max(0, currentTimeoutMs - 500));
+    if (hedgeDelayMs > 0) {
+      hedgeTimer = setTimeout(() => {
+        if (settled || directPlayAbort.signal.aborted || !isStillCurrent() || !this.canUseServer()) {
+          return;
+        }
+        hedgeState.warmed = payload
+          .fetchTranscodedSession()
+          .then((value) => ({ ok: true as const, value }))
+          .catch((error) => ({ ok: false as const, error }));
+      }, hedgeDelayMs);
+    }
+
+    // Option A concurrent MP4 moov probe: inspects ~4 KB in parallel with DirectPlay.
+    void streamHlsPolicy
+      .probeAndRecordMoovLayout({
+        serverUrl: payload.serverUrl,
+        libraryItemId: payload.libraryItemId,
+        episodeId: payload.episodeId,
+        source: payload.track.source,
+        signal: directPlayAbort.signal,
+      })
+      .then((layout) => {
+        if (!layout || settled || directPlayAbort.signal.aborted || !isStillCurrent()) return;
+        const verdict = streamHlsPolicy.shouldSwitchToHlsForProbedLayout(
+          payload.serverUrl,
+          layout,
+        );
+        if (verdict.switchNow && !this.engine.hasPreparationProgress?.()) {
+          abortPlaybackAttempt(
+            directPlayAbort,
+            new StreamedPlaybackStartFailureError(
+              "Predicted slow DirectPlay from MP4 moov size",
+            ),
+          );
+          return;
+        }
+        if (verdict.tightenedTimeoutMs < currentTimeoutMs) {
+          currentTimeoutMs = verdict.tightenedTimeoutMs;
+          scheduleDeadline(currentTimeoutMs);
+        }
+      })
+      .catch(() => undefined);
+
+    try {
+      const result = await withPlaybackStartTimeout(
+        payload.runLoad(directPlayAbort.signal),
+        NATIVE_PREPARE_MAX_TIMEOUT_MS,
+        directPlayAbort.signal,
+      );
+      settled = true;
+      cleanupTimers();
+      closeUnusedWarmedHls();
+      streamHlsPolicy.recordDirectPlaySuccess({
+        serverUrl: payload.serverUrl,
+        libraryItemId: payload.libraryItemId,
+        episodeId: payload.episodeId,
+        fileKey: payload.track.source.timingKey,
+        nativeReadyMs: result?.timings?.nativeReadyMs,
+        bytesTransferred: result?.bytesTransferred,
+        loadElapsedMs: Math.max(1, Date.now() - startedAt),
+      });
+      return { mode: "direct", result };
+    } catch (loadError) {
+      settled = true;
+      cleanupTimers();
+      const fallbackReason = resolveHlsFallbackReason(loadError);
+      if (!fallbackReason || !isStillCurrent() || !this.canUseServer()) {
+        closeUnusedWarmedHls();
+        throw loadError;
+      }
+      streamHlsPolicy.recordDirectPlayFallback({
+        serverUrl: payload.serverUrl,
+        libraryItemId: payload.libraryItemId,
+        episodeId: payload.episodeId,
+        fileKey: payload.track.source.timingKey,
+        reason: fallbackReason,
+        elapsedMs: Math.max(1, Date.now() - startedAt),
+      });
+      const pendingWarm = hedgeState.warmed;
+      return {
+        mode: "fallback",
+        reason: fallbackReason,
+        hedgeWarmed: Boolean(pendingWarm),
+        consumeTranscodedSession: async () => {
+          if (pendingWarm) {
+            const res = await pendingWarm;
+            if (res.ok) return res.value;
+          }
+          return payload.fetchTranscodedSession();
+        },
+      };
+    }
+  }
+
   private async startProvisionalStreamedPlayback(payload: {
     libraryItemId: string;
     bookTitle: string | null;
@@ -2088,6 +2307,7 @@ class PlayerService {
     isRecovery?: boolean;
     streamMetrics?: StreamStartMetrics;
     hlsFallback?: {
+      initialTimeoutMs?: number;
       fetchTranscodedSession: () => Promise<{
         session: AudiobookSession;
         sessionId: string;
@@ -2152,9 +2372,11 @@ class PlayerService {
       // unless the user already paused or we're resuming at the end of the book.
       const shouldAutoStart = this.wantedPlayback && !atListeningEnd;
       const loadStartedAt = Date.now();
-      const initialReadyTimeoutMs = payload.hlsFallback
-        ? DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS
-        : NATIVE_PREPARE_MAX_TIMEOUT_MS;
+      const initialReadyTimeoutMs =
+        payload.hlsFallback?.initialTimeoutMs ??
+        (payload.hlsFallback
+          ? DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS
+          : NATIVE_PREPARE_MAX_TIMEOUT_MS);
       this.transportStale = true;
       const runEngineLoad = (
         track: PlaybackQueueItem,
@@ -2162,10 +2384,11 @@ class PlayerService {
         durationMs: number,
         readyTimeoutMs: number,
         autoPlay: boolean,
+        signalOverride?: AbortSignal,
       ) =>
         this.awaitPlaybackStep(
           this.engine.load(track, {
-            signal: this.playbackAttempt?.controller.signal,
+            signal: signalOverride ?? this.playbackAttempt?.controller.signal,
             initialPositionMs: positionMs,
             rate: payload.rate,
             pitchCorrectionQuality: settingsStore.getState().pitchCorrectionQuality,
@@ -2187,81 +2410,96 @@ class PlayerService {
           readyTimeoutMs,
         );
 
-      try {
+      if (payload.hlsFallback) {
+        const outcome = await this.runDirectPlayWithHlsSupervision({
+          track: targetTrack,
+          serverUrl: this.sessionServerUrl,
+          libraryItemId: payload.libraryItemId,
+          episodeId: payload.episodeId ?? null,
+          initialTimeoutMs: initialReadyTimeoutMs,
+          parentSignal: this.playbackAttempt?.controller.signal,
+          actionEpoch,
+          isCurrent: () =>
+            actionEpoch === this.playbackActionEpoch && attemptId === this.playbackStartAttemptId,
+          fetchTranscodedSession: payload.hlsFallback.fetchTranscodedSession,
+          runLoad: (signal) =>
+            runEngineLoad(
+              targetTrack,
+              trackPositionMs,
+              activeDurationMs,
+              NATIVE_PREPARE_MAX_TIMEOUT_MS,
+              shouldAutoStart,
+              signal,
+            ),
+        });
+        if (outcome.mode === "direct") {
+          appliedLoad = outcome.result;
+        } else {
+          this.playbackTrace(
+            `startProvisional:hls-fallback ${payload.libraryItemId} reason=${outcome.reason}`,
+          );
+          metrics.hlsFallbackTriggered = true;
+          metrics.hlsFallbackReason = outcome.reason;
+          metrics.hlsHedgeWarmed = outcome.hedgeWarmed;
+          // Tear down the stalled DirectPlay AVPlayerItem immediately so its
+          // large-moov HTTP transfer stops saturating the slow connection.
+          await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
+          this.clearActiveStreamSession(activeSessionId);
+          this.closeProvisionalSession(activeSessionId);
+
+          const hlsPlayInfoStartedAt = Date.now();
+          const transcoded = await this.awaitPlaybackStep(
+            outcome.consumeTranscodedSession(),
+            actionEpoch,
+            PLAY_INFO_STAGE_TIMEOUT_MS,
+          );
+          if (actionEpoch !== this.playbackActionEpoch || attemptId !== this.playbackStartAttemptId) {
+            this.closeProvisionalSession(transcoded.sessionId);
+            throw new StreamedPlaybackStartFailureError("Streamed playback start attempt was superseded");
+          }
+          metrics.hlsPlayInfoMs = Math.max(0, Date.now() - hlsPlayInfoStartedAt);
+          metrics.playMethod = transcoded.playMethod;
+          activeSessionId = transcoded.sessionId;
+          activeQueue = transcoded.queue;
+          activeDurationMs = transcoded.durationMs;
+          activeChapterIndex = transcoded.chapterIndex;
+          this.rememberActiveStreamSession(transcoded.session, {
+            libraryItemId: payload.libraryItemId,
+            episodeId: payload.episodeId ?? null,
+            ownerId: payload.ownerId ?? resolveListeningOwnerKey(payload.libraryItemId),
+            serverUrl: this.sessionServerUrl,
+          });
+          targetTrack =
+            findTrackForPosition(activeQueue, payload.resumePositionMs) ?? activeQueue[0];
+          if (!targetTrack) {
+            throw new Error("Track not found");
+          }
+          targetIndex = activeQueue.indexOf(targetTrack);
+          trackPositionMs = Math.max(0, payload.resumePositionMs - targetTrack.startOffsetMs);
+          metrics.mimeType = targetTrack.source.mimeType ?? metrics.mimeType;
+
+          const remainingPrepareMs = Math.max(
+            15_000,
+            NATIVE_PREPARE_MAX_TIMEOUT_MS - (Date.now() - loadStartedAt),
+          );
+          const hlsShouldAutoStart =
+            this.wantedPlayback &&
+            !(activeDurationMs > 0 && payload.resumePositionMs >= activeDurationMs - secondsToMs(3));
+          appliedLoad = await runEngineLoad(
+            targetTrack,
+            trackPositionMs,
+            activeDurationMs,
+            remainingPrepareMs,
+            hlsShouldAutoStart,
+          );
+        }
+      } else {
         appliedLoad = await runEngineLoad(
           targetTrack,
           trackPositionMs,
           activeDurationMs,
           initialReadyTimeoutMs,
           shouldAutoStart,
-        );
-      } catch (loadError) {
-        const fallbackReason = payload.hlsFallback ? resolveHlsFallbackReason(loadError) : null;
-        if (
-          !payload.hlsFallback ||
-          !fallbackReason ||
-          actionEpoch !== this.playbackActionEpoch ||
-          attemptId !== this.playbackStartAttemptId ||
-          this.playbackAttempt?.controller.signal.aborted ||
-          !this.canUseServer()
-        ) {
-          throw loadError;
-        }
-        this.playbackTrace(
-          `startProvisional:hls-fallback ${payload.libraryItemId} reason=${fallbackReason}`,
-        );
-        metrics.hlsFallbackTriggered = true;
-        metrics.hlsFallbackReason = fallbackReason;
-        // Tear down the stalled DirectPlay AVPlayerItem immediately so its
-        // large-moov HTTP transfer stops saturating the slow connection.
-        await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
-        this.clearActiveStreamSession(activeSessionId);
-        this.closeProvisionalSession(activeSessionId);
-
-        const hlsPlayInfoStartedAt = Date.now();
-        const transcoded = await this.awaitPlaybackStep(
-          payload.hlsFallback.fetchTranscodedSession(),
-          actionEpoch,
-          PLAY_INFO_STAGE_TIMEOUT_MS,
-        );
-        if (actionEpoch !== this.playbackActionEpoch || attemptId !== this.playbackStartAttemptId) {
-          this.closeProvisionalSession(transcoded.sessionId);
-          throw new StreamedPlaybackStartFailureError("Streamed playback start attempt was superseded");
-        }
-        metrics.hlsPlayInfoMs = Math.max(0, Date.now() - hlsPlayInfoStartedAt);
-        metrics.playMethod = transcoded.playMethod;
-        activeSessionId = transcoded.sessionId;
-        activeQueue = transcoded.queue;
-        activeDurationMs = transcoded.durationMs;
-        activeChapterIndex = transcoded.chapterIndex;
-        this.rememberActiveStreamSession(transcoded.session, {
-          libraryItemId: payload.libraryItemId,
-          episodeId: payload.episodeId ?? null,
-          ownerId: payload.ownerId ?? resolveListeningOwnerKey(payload.libraryItemId),
-          serverUrl: this.sessionServerUrl,
-        });
-        targetTrack =
-          findTrackForPosition(activeQueue, payload.resumePositionMs) ?? activeQueue[0];
-        if (!targetTrack) {
-          throw new Error("Track not found");
-        }
-        targetIndex = activeQueue.indexOf(targetTrack);
-        trackPositionMs = Math.max(0, payload.resumePositionMs - targetTrack.startOffsetMs);
-        metrics.mimeType = targetTrack.source.mimeType ?? metrics.mimeType;
-
-        const remainingPrepareMs = Math.max(
-          15_000,
-          NATIVE_PREPARE_MAX_TIMEOUT_MS - (Date.now() - loadStartedAt),
-        );
-        const hlsShouldAutoStart =
-          this.wantedPlayback &&
-          !(activeDurationMs > 0 && payload.resumePositionMs >= activeDurationMs - secondsToMs(3));
-        appliedLoad = await runEngineLoad(
-          targetTrack,
-          trackPositionMs,
-          activeDurationMs,
-          remainingPrepareMs,
-          hlsShouldAutoStart,
         );
       }
       assertCurrent();
@@ -3667,8 +3905,10 @@ class PlayerService {
 
   private classifyPlaybackFailure(error: unknown): Error {
     if (error instanceof PlaybackStorageFailureError || error instanceof ImportedAudioUnavailableError) return error;
-    if (error instanceof Error && /storage|sqlite|checkpoint/i.test(error.name + " " + error.message)) return new PlaybackStorageFailureError();
-    if (error instanceof Error && (/auth|login|required|storage|sqlite|listening.position|native.build/i.test(error.name + " " + error.message))) return error;
+    if (error instanceof Error && /\b(?:storage|sqlite|checkpoint)\b/i.test(error.name + " " + error.message)) {
+      return new PlaybackStorageFailureError();
+    }
+    if (error instanceof Error && isNonFallbackAuthOrStorageError(error)) return error;
     return isStreamedPlaybackStartFailure(error) ? error : new StreamedPlaybackStartFailureError();
   }
 
@@ -4094,12 +4334,28 @@ class PlayerService {
           hlsPlayInfoMs: null,
           logged: false,
         };
+        const initialPlayDecision = internalOptions?.forceTranscode
+          ? null
+          : streamHlsPolicy.decideInitialPlayStrategy({
+              serverUrl,
+              libraryItemId,
+              episodeId,
+            });
+        const requestForceTranscode = Boolean(
+          internalOptions?.forceTranscode || initialPlayDecision?.preferHls,
+        );
+        if (initialPlayDecision?.preferHls) {
+          streamMetrics.initialHlsReason = initialPlayDecision.reason;
+        }
         const reusableSession = this.getReusableStreamSession({
           libraryItemId,
           episodeId,
           ownerId,
           serverUrl,
-          forceFreshSession: internalOptions?.forceFreshSession || internalOptions?.forceTranscode,
+          forceFreshSession:
+            internalOptions?.forceFreshSession ||
+            internalOptions?.forceTranscode ||
+            (requestForceTranscode && this.activeStreamSession?.session.playMethod !== 3),
         });
         if (reusableSession) {
           streamedSession = reusableSession;
@@ -4113,7 +4369,7 @@ class PlayerService {
             playbackApi
               .getEpisodePlayInfo(libraryItemId, episodeId, {
                 signal: attempt.controller.signal,
-                ...(internalOptions?.forceTranscode ? { forceTranscode: true } : {}),
+                ...(requestForceTranscode ? { forceTranscode: true } : {}),
                 onRetry: () => {
                   if (streamMetrics) streamMetrics.playInfoRetries += 1;
                 },
@@ -4305,9 +4561,21 @@ class PlayerService {
       this.lastSyncAt = 0;
       this.lastTrackedPositionMs = 0;
 
+      const directPlayEpisodeDecision =
+        playbackSource === "stream" && isDirectPlayEligibleForHlsFallback(streamedSession, queue)
+          ? streamHlsPolicy.decideInitialPlayStrategy({
+              serverUrl,
+              libraryItemId,
+              episodeId,
+            })
+          : null;
       const hlsFallback =
         playbackSource === "stream" && isDirectPlayEligibleForHlsFallback(streamedSession, queue)
           ? {
+              initialTimeoutMs:
+                directPlayEpisodeDecision && !directPlayEpisodeDecision.preferHls
+                  ? directPlayEpisodeDecision.directPlayTimeoutMs
+                  : DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS,
               fetchTranscodedSession: async () => {
                 const transcodedSession = await playbackApi.getEpisodePlayInfo(
                   libraryItemId,
@@ -4381,87 +4649,99 @@ class PlayerService {
       const targetIndex = queue.indexOf(targetTrack);
       const trackPositionMs = Math.max(0, resumePositionMs - targetTrack.startOffsetMs);
       const pausedPrepareStartedAt = Date.now();
-      try {
+      if (hlsFallback) {
+        const outcome = await this.runDirectPlayWithHlsSupervision({
+          track: targetTrack,
+          serverUrl,
+          libraryItemId,
+          episodeId,
+          initialTimeoutMs: hlsFallback.initialTimeoutMs,
+          parentSignal: attempt.controller.signal,
+          actionEpoch,
+          fetchTranscodedSession: hlsFallback.fetchTranscodedSession,
+          runLoad: (signal) =>
+            this.awaitPlaybackStep(
+              this.loadTrack(targetIndex, {
+                initialPositionMs: trackPositionMs,
+                positionIntent: resumePositionIntent,
+                readyTimeoutMs: NATIVE_PREPARE_MAX_TIMEOUT_MS,
+                signal,
+              }),
+              actionEpoch,
+              NATIVE_PREPARE_MAX_TIMEOUT_MS,
+            ).then(() => undefined),
+        });
+        if (outcome.mode === "fallback") {
+          this.playbackTrace(
+            `loadEpisode:hls-fallback ${libraryItemId}:${episodeId} reason=${outcome.reason}`,
+          );
+          if (streamMetrics) {
+            streamMetrics.hlsFallbackTriggered = true;
+            streamMetrics.hlsFallbackReason = outcome.reason;
+            streamMetrics.hlsHedgeWarmed = outcome.hedgeWarmed;
+          }
+          await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
+          this.clearActiveStreamSession(resolvedSessionId);
+          this.closeProvisionalSession(resolvedSessionId);
+          createdStreamSessionId = null;
+          const hlsPlayInfoStartedAt = Date.now();
+          const transcoded = await this.awaitPlaybackStep(
+            outcome.consumeTranscodedSession(),
+            actionEpoch,
+            PLAY_INFO_STAGE_TIMEOUT_MS,
+          );
+          if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
+            this.closeProvisionalSession(transcoded.sessionId);
+            return;
+          }
+          createdStreamSessionId = transcoded.sessionId;
+          resolvedSessionId = transcoded.sessionId;
+          queue = transcoded.queue;
+          durationMs = transcoded.durationMs;
+          if (streamMetrics) {
+            streamMetrics.hlsPlayInfoMs = Math.max(0, Date.now() - hlsPlayInfoStartedAt);
+            streamMetrics.playMethod = transcoded.playMethod;
+          }
+          this.rememberActiveStreamSession(transcoded.session, {
+            libraryItemId,
+            episodeId,
+            ownerId,
+            serverUrl,
+          });
+          playbackStore.getState().actions.setSession({
+            libraryItemId,
+            bookTitle: episodeTitle,
+            secondaryTitle: podcastTitle,
+            episodeId,
+            sessionId: resolvedSessionId,
+            queue,
+            durationMs,
+            chapterIndex,
+          });
+          const hlsTrack = findTrackForPosition(queue, resumePositionMs) ?? queue[0];
+          const hlsIndex = queue.indexOf(hlsTrack);
+          const hlsTrackPositionMs = Math.max(0, resumePositionMs - hlsTrack.startOffsetMs);
+          const remainingPrepareMs = Math.max(
+            15_000,
+            NATIVE_PREPARE_MAX_TIMEOUT_MS - (Date.now() - pausedPrepareStartedAt),
+          );
+          await this.awaitPlaybackStep(
+            this.loadTrack(hlsIndex, {
+              initialPositionMs: hlsTrackPositionMs,
+              positionIntent: resumePositionIntent,
+              readyTimeoutMs: remainingPrepareMs,
+            }),
+            actionEpoch,
+            remainingPrepareMs,
+          );
+        }
+      } else {
         await this.awaitPlaybackStep(
           this.loadTrack(targetIndex, {
             initialPositionMs: trackPositionMs,
             positionIntent: resumePositionIntent,
-            ...(hlsFallback ? { readyTimeoutMs: DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS } : {}),
           }),
           actionEpoch,
-          hlsFallback ? DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS : undefined,
-        );
-      } catch (pausedLoadError) {
-        const fallbackReason = hlsFallback ? resolveHlsFallbackReason(pausedLoadError) : null;
-        if (
-          !hlsFallback ||
-          !fallbackReason ||
-          actionEpoch !== this.playbackActionEpoch ||
-          attempt.controller.signal.aborted ||
-          !this.canUseServer()
-        ) {
-          throw pausedLoadError;
-        }
-        this.playbackTrace(
-          `loadEpisode:hls-fallback ${libraryItemId}:${episodeId} reason=${fallbackReason}`,
-        );
-        if (streamMetrics) {
-          streamMetrics.hlsFallbackTriggered = true;
-          streamMetrics.hlsFallbackReason = fallbackReason;
-        }
-        await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
-        this.clearActiveStreamSession(resolvedSessionId);
-        this.closeProvisionalSession(resolvedSessionId);
-        createdStreamSessionId = null;
-        const hlsPlayInfoStartedAt = Date.now();
-        const transcoded = await this.awaitPlaybackStep(
-          hlsFallback.fetchTranscodedSession(),
-          actionEpoch,
-          PLAY_INFO_STAGE_TIMEOUT_MS,
-        );
-        if (actionEpoch !== this.playbackActionEpoch || attempt.controller.signal.aborted) {
-          this.closeProvisionalSession(transcoded.sessionId);
-          return;
-        }
-        createdStreamSessionId = transcoded.sessionId;
-        resolvedSessionId = transcoded.sessionId;
-        queue = transcoded.queue;
-        durationMs = transcoded.durationMs;
-        if (streamMetrics) {
-          streamMetrics.hlsPlayInfoMs = Math.max(0, Date.now() - hlsPlayInfoStartedAt);
-          streamMetrics.playMethod = transcoded.playMethod;
-        }
-        this.rememberActiveStreamSession(transcoded.session, {
-          libraryItemId,
-          episodeId,
-          ownerId,
-          serverUrl,
-        });
-        playbackStore.getState().actions.setSession({
-          libraryItemId,
-          bookTitle: episodeTitle,
-          secondaryTitle: podcastTitle,
-          episodeId,
-          sessionId: resolvedSessionId,
-          queue,
-          durationMs,
-          chapterIndex,
-        });
-        const hlsTrack = findTrackForPosition(queue, resumePositionMs) ?? queue[0];
-        const hlsIndex = queue.indexOf(hlsTrack);
-        const hlsTrackPositionMs = Math.max(0, resumePositionMs - hlsTrack.startOffsetMs);
-        const remainingPrepareMs = Math.max(
-          15_000,
-          NATIVE_PREPARE_MAX_TIMEOUT_MS - (Date.now() - pausedPrepareStartedAt),
-        );
-        await this.awaitPlaybackStep(
-          this.loadTrack(hlsIndex, {
-            initialPositionMs: hlsTrackPositionMs,
-            positionIntent: resumePositionIntent,
-            readyTimeoutMs: remainingPrepareMs,
-          }),
-          actionEpoch,
-          remainingPrepareMs,
         );
       }
       if (actionEpoch !== this.playbackActionEpoch) return;
@@ -5813,6 +6093,7 @@ class PlayerService {
       positionIntent?: "resume" | "relocate";
       positionCommandId?: string;
       readyTimeoutMs?: number;
+      signal?: AbortSignal;
     },
   ): Promise<"loaded" | "recovered"> {
     const state = playbackStore.getState();
@@ -5841,10 +6122,11 @@ class PlayerService {
     const readyTimeoutMs = options?.readyTimeoutMs ??
       (isStandaloneStream ? canTranscode ? DIRECT_PLAY_HLS_FALLBACK_TIMEOUT_MS : NATIVE_PREPARE_MAX_TIMEOUT_MS : undefined);
     const loadAttempt = isStandaloneStream ? this.beginPlaybackAttempt() : null;
+    const loadSignal = options?.signal ?? this.playbackAttempt?.controller.signal;
     this.transportStale = true;
     try {
       const applied = await this.awaitPlaybackStep(this.engine.load(track, {
-        ...(this.playbackAttempt ? { signal: this.playbackAttempt.controller.signal } : {}),
+        ...(loadSignal ? { signal: loadSignal } : {}),
         initialPositionMs: options?.initialPositionMs ?? 0,
         rate: state.rate,
         pitchCorrectionQuality: settingsStore.getState().pitchCorrectionQuality,
@@ -5898,11 +6180,21 @@ class PlayerService {
       if (loadAttempt) abortPlaybackAttempt(loadAttempt.controller, failure);
       this.transportStale = true;
       if (canRecover()) {
+        const fallbackReason = canTranscode ? resolveHlsFallbackReason(error) : null;
+        if (fallbackReason && state.libraryItemId) {
+          streamHlsPolicy.recordDirectPlayFallback({
+            serverUrl: this.sessionServerUrl,
+            libraryItemId: state.libraryItemId,
+            episodeId: state.episodeId,
+            fileKey: track.source.timingKey,
+            reason: fallbackReason,
+          });
+        }
         this.playbackTrace(`loadTrack:recover index=${index} transcode=${String(canTranscode)}`);
         const outcome = await this.recoverStream({
           startPositionMs: track.startOffsetMs + Math.max(0, options?.initialPositionMs ?? 0),
           positionIntent: options?.positionIntent ?? "resume",
-          forceTranscode: canTranscode && resolveHlsFallbackReason(error) !== null,
+          forceTranscode: fallbackReason !== null,
         });
         if (outcome === "recovered") return "recovered";
         if (outcome === "superseded") throw new PlaybackCancelledError();

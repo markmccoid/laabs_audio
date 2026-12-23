@@ -10,6 +10,7 @@ import {
 } from "../store/device-books-store";
 import { playerService } from "../player/player-service";
 import { playbackStore } from "../player/playback-store";
+import { streamHlsPolicy } from "../player/stream-hls-policy";
 import { waitUntilPlaybackNotPreparing } from "../player/playback-preparation-yield";
 import { recordProgressSyncIntent } from "../progress/progress-sync-intent-store";
 import { recordEpisodeProgressSyncIntent } from "../podcast/episode-progress-intent-store";
@@ -75,6 +76,17 @@ export const useAuthBootstrap = () => {
     const unsubscribe = NetInfo.addEventListener((state) => {
       const online = state.isConnected ?? true;
       setOnlineStatus(online);
+      const details = state.details as
+        | { cellularGeneration?: string | null; ssid?: string | null; bssid?: string | null }
+        | null
+        | undefined;
+      streamHlsPolicy.notifyNetworkStateChanged({
+        type: state.type,
+        isConnected: state.isConnected,
+        cellularGeneration: details?.cellularGeneration ?? null,
+        ssid: details?.ssid ?? null,
+        bssid: details?.bssid ?? null,
+      });
     });
 
     return () => unsubscribe();
