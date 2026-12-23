@@ -1,5 +1,6 @@
 import { AbsApiError } from "@/api/abs-client";
 import { meApi } from "@/api/me-api";
+import { prepareQueuedPositionAcknowledgement } from "@/progress/queued-position-acknowledgement";
 import {
   clearEpisodeProgressSyncIntent,
   listEpisodeProgressSyncIntents,
@@ -9,11 +10,17 @@ import { createEpisodeProgressIntentSynchronizer } from "./episode-progress-sync
 
 const synchronizer = createEpisodeProgressIntentSynchronizer({
   listPending: listEpisodeProgressSyncIntents,
-  updateEpisodeProgress: (intent) =>
-    meApi.updateEpisodeProgress(intent.libraryItemId, intent.episodeId, {
+  updateEpisodeProgress: async (intent, userKey) => {
+    const acknowledgeAccepted = await prepareQueuedPositionAcknowledgement(
+      { ownerId: userKey, libraryItemId: intent.libraryItemId, episodeId: intent.episodeId },
+      { currentTimeSeconds: intent.currentTimeSeconds, isFinished: intent.isFinished },
+    );
+    await meApi.updateEpisodeProgress(intent.libraryItemId, intent.episodeId, {
       currentTime: intent.currentTimeSeconds,
       isFinished: intent.isFinished,
-    }),
+    });
+    await acknowledgeAccepted();
+  },
   clearSynced: (userKey, intent) => {
     clearEpisodeProgressSyncIntent({
       userKey,

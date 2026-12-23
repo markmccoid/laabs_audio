@@ -4,6 +4,30 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `pending` - Clear the "Audiobookshelf unavailable" banner by itself after reconnecting:
+  - Right after airplane mode is turned off, or when returning to the app, a request can fail before the network is usable. That one failure used to leave the banner up, and streamed books unavailable, until you pressed Play or Retry.
+  - Now, while the app is open and the server looks unavailable, the app checks it again on its own: at once when you return to the app or the network changes, otherwise after 1 second and then at longer gaps up to 30 seconds. The banner clears as soon as the server answers.
+  - The banner now waits 5 seconds before it appears, so a short failure does not show it. The "Device offline" banner still appears at once.
+  - Offline listening, bookmarks, and playlist changes that could not be sent because of that failure are sent again when the server answers.
+  Tester focus: no native build needed for this change. Turn on airplane mode, use the app, leave it, turn airplane mode off, and return: the banner should not stay, and offline listening should reach the server without pressing Play. Repeat using Control Center without leaving the app. Stop the server and confirm the banner appears after a few seconds, then start it and confirm the banner clears within about 30 seconds.
+
+- `2026-12-23` `pending` - Stop an old position on the device from replacing newer progress on the server:
+  - Loading or closing a book saves its position on the device. Those saves used to count as new listening even when nothing had moved, so a book you had only opened, or had already synced, could start from its old position and then save that over newer progress from another device.
+  - Now only real changes count: listening, seeking, finishing, or marking a book read or unread. Starting at the server's position counts as already synced.
+  - When the app reconnects and the server accepts your offline listening, that position now counts as synced, for books and podcast episodes. Before, it could still replace newer progress made later on another device.
+  - Opening the app online, or reconnecting, now also sends a position that was saved on the device but never queued: the last stretch when the app was closed while playing offline, and a seek made while paused offline. Before, those stayed on the device and could replace newer progress made later on another device.
+  - Loading a streamed book or episode again while its stream is still open now uses the current server position. Before, it could jump back to where that stream was first opened.
+  - Offline listening and seeking backward still win over the server, as before. If you listen offline on one device and then on another, the first device's offline position still wins when it is used again.
+  - A never-played book that an older iOS version left at the start is ignored. Other books an older version left marked as unsynced can still use the device's position once more.
+  Tester focus: a new native build is needed (`ListeningPositionLedger.swift` and `ListeningPositionStore.kt` changed). Play a book, pause it, open a different book, then listen further in the first book on another device; back in LAABS Audio, confirm it resumes from the newer position, both streamed and downloaded. Listen in airplane mode, restart the app, reconnect, and confirm the offline position is kept. Then listen further on another device and confirm LAABS Audio resumes from there; repeat with a podcast episode. Seek back to the start while offline and confirm the book stays there. Force-close the app while playing in airplane mode, reconnect, open the app without pressing Play, and confirm the server gets the last position; repeat with a seek made while paused.
+
+- `2026-12-23` `pending` - Show playback sooner and sync after Auto Rewind:
+  - With Auto Rewind on, resuming a loaded book now sends the rewound position to the Audiobookshelf server. Before, that sync could be skipped without any error, and the server caught up only at the next pause or regular sync. It runs in the background, so audio does not wait for the server. The app still rewinds and saves the new position on the device first.
+  - Streamed books show as playing, and the full player opens (if that setting is on), as soon as the player reports playing. Before, both waited until the position had visibly moved. The check that audio really started still runs, and seek and skip buttons stay locked until it passes.
+  - If audio is reported as playing but never moves, the error can now appear in the full player instead of on the book page. A start that fails earlier still keeps you on the book page.
+  - Pausing in the first moment of a start no longer counts as an interruption, so the next Play does not rewind.
+  Tester focus: no native build needed. Turn on Auto Rewind, pause a streamed book, then tap Play on a slow connection: audio should resume promptly from the rewound position, and the server should show that position shortly after. Start a streamed and a downloaded book from the book page and confirm the full player opens once, as audio starts. Tap Play then Pause quickly during a start and confirm it stays paused. Start a book with the server unreachable and confirm you stay on the book page with an error.
+
 - `2026-12-23` `pending` - Stop a late seek from acting after a stalled start has timed out:
   - Native iOS: when a book fails to start in time, its unfinished jump to the saved position is now cancelled and fully cleaned up. Before, if that jump finished after the error was shown, it could save a listening position and start playing on its own.
   - The saved listening position is kept, and loading the book again works as usual. Error messages and timeout lengths are unchanged.

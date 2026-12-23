@@ -143,6 +143,32 @@ class ListeningPositionStoreTest {
         assertTrue(store.read(scope)!!.getBoolean("isFinished"))
     }
 
+    private fun unsynced(record: org.json.JSONObject) =
+        record.getLong("sequence") > record.getLong("syncedThroughSequence")
+
+    @Test fun savesThatDoNotMoveKeepTheirSyncState() {
+        val first = assign(targetMs = 0)
+        assertFalse(unsynced(store.capture(first, 0, 5_400_000, "load-confirmed", true)!!))
+        assertFalse(unsynced(store.capture(first, 900, 5_400_000, "periodic")!!))
+        val listened = store.capture(first, 1_800, 5_400_000, "periodic")!!
+        assertTrue(unsynced(listened))
+        assertTrue(unsynced(store.capture(first, 1_800, 5_400_000, "teardown")!!))
+        assertFalse(unsynced(store.acknowledge(scope, listened.getLong("sequence"), "synced")!!))
+        val reloaded = assign(targetMs = 1_800)
+        assertFalse(unsynced(store.capture(reloaded, 2_100, 5_400_000, "load-confirmed", true)!!))
+        assertTrue(unsynced(store.capture(reloaded, 60_000, 5_400_000, "periodic")!!))
+    }
+
+    @Test fun deliberateSeeksAndCommandsAlwaysCountAsUnsynced() {
+        val owned = assign()
+        store.capture(owned, 180_000, 5_400_000, "load-confirmed", true)
+        val command = store.requestSeek(owned, 179_500, "small-rewind")
+        val rewound = store.capture(command, 179_500, 5_400_000, "seek-confirmed", true)!!
+        assertTrue(unsynced(rewound))
+        assertFalse(unsynced(store.acknowledge(scope, rewound.getLong("sequence"), "synced")!!))
+        assertTrue(unsynced(store.set(scope, 0, 5_400_000, false, "unread", "unread-command")))
+    }
+
     @Test fun relocationRetryUsesOriginalTargetAndDoesNotApplySameAutoRewindTwice() {
         val old = assign()
         store.capture(old, 2_700_000, 5_400_000, "periodic", true)

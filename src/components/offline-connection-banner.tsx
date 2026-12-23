@@ -2,7 +2,7 @@ import NetInfo from "@react-native-community/netinfo";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSegments } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { librariesApi } from "../api/libraries-api";
@@ -12,6 +12,9 @@ import { sqliteRefreshCoordinator } from "../data/sqlite/refresh-coordinator";
 import { queryKeys } from "../query/query-keys";
 import { fetchReconciledUserServerState } from "../query/user-server-state-reconcile";
 import { useThemeColors } from "../theme/use-app-theme";
+
+/** Long enough for the automatic check to clear a request that failed while reconnecting. */
+const SERVER_UNAVAILABLE_BANNER_DELAY_MS = 5_000;
 
 export const OfflineConnectionBanner = () => {
   const themeColors = useThemeColors();
@@ -100,7 +103,17 @@ export const OfflineConnectionBanner = () => {
   ]);
 
   const isDeviceOffline = isOnline === false;
-  const isServerUnavailable = isOnline !== false && serverConnectionStatus === "unreachable";
+  const isServerUnreachable = isOnline !== false && serverConnectionStatus === "unreachable";
+  const [hasDelayPassed, setHasDelayPassed] = useState(false);
+  useEffect(() => {
+    if (!isServerUnreachable) return;
+    const timer = setTimeout(() => setHasDelayPassed(true), SERVER_UNAVAILABLE_BANNER_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setHasDelayPassed(false);
+    };
+  }, [isServerUnreachable]);
+  const isServerUnavailable = isServerUnreachable && hasDelayPassed;
   if ((!isDeviceOffline && !isServerUnavailable) || rootSegment === "main-player" || needsSignIn) {
     return null;
   }

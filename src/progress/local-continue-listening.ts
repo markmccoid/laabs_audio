@@ -30,7 +30,13 @@ export type LocalProgressInput = {
   stored: StoredLocalProgress | null;
   native: Pick<
     ListeningPositionRecord,
-    "positionMs" | "durationMs" | "isFinished" | "sequence" | "syncedThroughSequence" | "committedAt"
+    | "positionMs"
+    | "positionRevision"
+    | "durationMs"
+    | "isFinished"
+    | "sequence"
+    | "syncedThroughSequence"
+    | "committedAt"
   > | null;
 };
 
@@ -54,9 +60,7 @@ export const resolveLocalBookProgress = (input: LocalProgressInput): UserBookPro
   const positionMs = native
     ? resolveNativeResumePosition({
         fallbackPositionMs: storedPositionMs,
-        nativePositionMs: native.positionMs,
-        nativeSequence: native.sequence,
-        syncedThroughSequence: native.syncedThroughSequence,
+        nativeResume: native,
         pendingExplicitPositionMs: markedUnread ? 0 : null,
       })
     : markedUnread

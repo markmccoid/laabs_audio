@@ -12,7 +12,7 @@ import { streamHlsPolicy } from "./stream-hls-policy";
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "listener" }));
 jest.mock("../progress/native-listening-position", () => ({
   nativeListeningPosition: { capability: () => "web", checkpoint: jest.fn(async () => null),
-    snapshot: jest.fn(async () => null), get: jest.fn(async () => null) },
+    snapshot: jest.fn(async () => null), get: jest.fn(async () => null), acknowledge: jest.fn(async () => null) },
 }));
 jest.mock("../api/playback-api", () => ({ playbackApi: { getPlayInfo: jest.fn() } }));
 jest.mock("../api/sessions-api", () => ({ sessionsApi: { closeSession: jest.fn(async () => undefined) } }));
@@ -404,6 +404,76 @@ describe("streamed playback from API metadata through retry", () => {
     expect(engine.play).not.toHaveBeenCalled();
   });
 
+  describe("a start whose audio is playing but not yet confirmed", () => {
+    let confirm!: () => void;
+    let fail!: (error: Error) => void;
+    beforeEach(() => {
+      confirm = undefined as never;
+      engine.load.mockResolvedValue({ positionMs: 180_000, loadId: "confirmed", nativeState: "PLAYING" });
+      engine.waitForPlaying.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+        confirm = resolve;
+        fail = reject;
+        pendingReleases.push(resolve);
+      }));
+    });
+    const status = (state: "PLAYING" | "PAUSED") => service.handleStatus({ trackId: null, positionMs: 180_000,
+      durationMs: 7_200_000, state, isPlaying: state === "PLAYING", didJustFinish: false });
+
+    it("shows playing at once and still waits for the movement check", async () => {
+      const starting = track(playerService.requestPlay());
+      await until(() => Boolean(confirm));
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", isPreparingPlayback: true });
+      confirm();
+      await starting;
+      expect(engine.play).not.toHaveBeenCalled();
+      expect(engine.waitForPlaying).toHaveBeenCalledTimes(1);
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", isPreparingPlayback: false });
+    });
+
+    it("ends paused when Pause arrives before confirmation, without recording an interruption", async () => {
+      const interrupted = jest.spyOn(service, "recordListeningInterruptionForState");
+      const sync = jest.spyOn(service, "syncPauseLikeProgress");
+      const starting = track(playerService.requestPlay());
+      await until(() => Boolean(confirm));
+      await playerService.requestPause();
+      await status("PAUSED");
+      await starting;
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "paused", requestedPlaybackState: "paused",
+        isPreparingPlayback: false, error: null });
+      expect(interrupted).not.toHaveBeenCalled();
+      expect(sync).not.toHaveBeenCalled();
+    });
+
+    it("ends paused even when native sends no Pause status", async () => {
+      const starting = track(playerService.requestPlay());
+      await until(() => Boolean(confirm));
+      await playerService.requestPause();
+      await starting;
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "paused", isPreparingPlayback: false });
+    });
+
+    it("stops showing playing when the audio never moves", async () => {
+      engine.waitForPlaying.mockRejectedValue(new Error("Timed out waiting for native playback movement"));
+      const starting = track(playerService.requestPlay());
+      await until(() => Boolean(confirm));
+      fail(new Error("Timed out waiting for native playback movement"));
+      await expect(starting).rejects.toThrow();
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "error", isPreparingPlayback: false,
+        queue: [], positionMs: 180_000 });
+    });
+
+    it("stops showing playing when a recovery attempt fails", async () => {
+      seedRecovery();
+      engine.waitForPlaying.mockRejectedValue(new Error("Timed out waiting for native playback movement"));
+      const recovering = track(playerService.loadBook("book", { autoPlay: true },
+        { recoveryEpoch: service.playbackActionEpoch } as any));
+      await until(() => Boolean(confirm));
+      fail(new Error("Timed out waiting for native playback movement"));
+      await expect(recovering).rejects.toThrow();
+      expect(playbackStore.getState().playbackState).toBe("paused");
+    });
+  });
+
   const seedRecovery = () => {
     playbackStore.getState().actions.setSession({ libraryItemId: "book", bookTitle: "Book", sessionId: "stream-one",
       queue: [{ id: "track", libraryItemId: "book", sessionId: "stream-one", trackIndex: 0,
@@ -604,6 +674,70 @@ describe("streamed playback from API metadata through retry", () => {
     expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", error: null });
   });
 
+  it.each([["book", null], ["podcast episode", "episode"]])(
+    "reloads a %s at the server's position, not the one its reused session was opened with",
+    async (_name, episodeId) => {
+      const { meApi } = require("../api/me-api");
+      jest.spyOn(service, "startFreshServerProgressFetch").mockRestore();
+      const progress = { currentTime: 503, duration: 7200, isFinished: false, lastUpdate: Date.now() };
+      const getProgress = jest.spyOn(meApi, episodeId ? "getEpisodeProgress" : "getProgress")
+        .mockResolvedValue(progress);
+      playbackStore.getState().actions.reset();
+      const opened = { ...session("open-session"), playMethod: 0, currentTime: 1000, updatedAt: Date.now() };
+      playbackStore.getState().actions.setSession({ libraryItemId: "book", episodeId, bookTitle: "Book",
+        sessionId: "open-session", queue: [], durationMs: 7_200_000, chapterIndex: [] });
+      service.rememberActiveStreamSession(opened, {
+        libraryItemId: "book", episodeId, ownerId: "listener", serverUrl: "https://example.com" });
+
+      if (episodeId) await playerService.loadEpisode("book", episodeId, { autoPlay: true });
+      else await playerService.loadBook("book", { autoPlay: true });
+
+      expect(playbackApi.getPlayInfo).not.toHaveBeenCalled();
+      expect(getProgress).toHaveBeenCalledTimes(1);
+      expect(engine.load).toHaveBeenCalledWith(expect.anything(),
+        expect.objectContaining({ initialPositionMs: 503_000 }));
+    },
+  );
+
+  it.each([
+    ["a book from the current position", null, false, 0],
+    ["an episode from its saved position", "episode", true, 0],
+    ["an episode from the server when the device has no saved position", "episode", false, 1],
+  ])("recovers %s when reusing a session", async (_name, episodeId, hasSavedPosition, progressRequests) => {
+    const { meApi } = require("../api/me-api");
+    jest.spyOn(service, "startFreshServerProgressFetch").mockRestore();
+    const getProgress = jest.spyOn(meApi, episodeId ? "getEpisodeProgress" : "getProgress")
+      .mockResolvedValue({ currentTime: 503, duration: 7200, isFinished: false, lastUpdate: Date.now() });
+    const readNativeResume = jest.spyOn(service, "readNativeResume").mockResolvedValue(hasSavedPosition
+      ? { positionMs: 503_000, durationMs: 7_200_000, positionRevision: 1, sequence: 5, syncedThroughSequence: 5, isFinished: false }
+      : null);
+    try {
+      const opened = { ...session("open-session"), playMethod: 0, currentTime: 1000, updatedAt: Date.now() };
+      const { queue } = buildPlaybackQueue(opened as any);
+      const actions = playbackStore.getState().actions;
+      actions.reset();
+      actions.setSession({ libraryItemId: "book", episodeId, bookTitle: "Book", sessionId: "open-session",
+        queue, durationMs: 7_200_000, chapterIndex: [] });
+      actions.setPosition({ positionMs: 503_000, trackPositionMs: 503_000 });
+      actions.setPlaybackState("playing");
+      actions.setRequestedPlaybackState("playing");
+      service.wantedPlayback = true;
+      service.transportStale = true;
+      service.rememberActiveStreamSession(opened, {
+        libraryItemId: "book", episodeId, ownerId: "listener", serverUrl: "https://example.com" });
+
+      await service.recoverStream();
+
+      expect(playbackApi.getPlayInfo).not.toHaveBeenCalled();
+      expect(getProgress).toHaveBeenCalledTimes(progressRequests);
+      expect(engine.load).toHaveBeenCalledTimes(1);
+      expect(engine.load).toHaveBeenCalledWith(expect.anything(),
+        expect.objectContaining({ initialPositionMs: 503_000 }));
+    } finally {
+      readNativeResume.mockRestore();
+    }
+  });
+
   it("reuses the active open stream session on transient recovery attempt 0 before opening a fresh one", async () => {
     const openSession = {
       ...session("reusable-session"),
@@ -618,8 +752,12 @@ describe("streamed playback from API metadata through retry", () => {
     await playerService.requestStart("book");
     expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
 
+    // Recovery knows where to resume, so it must not wait for a progress request.
+    const fetchProgress = jest.mocked(service.startFreshServerProgressFetch);
+    fetchProgress.mockClear();
     await service.recoverStream();
 
+    expect(fetchProgress).not.toHaveBeenCalled();
     expect(playbackApi.getPlayInfo).toHaveBeenCalledTimes(1);
     expect(playbackStore.getState()).toMatchObject({
       playbackState: "playing",
@@ -872,6 +1010,77 @@ describe("streamed playback from API metadata through retry", () => {
         expect(engine.seek.mock.invocationCallOrder[0]).toBeLessThan(engine.play.mock.invocationCallOrder[0]);
         expect(playbackApi.getPlayInfo).not.toHaveBeenCalled();
         expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", positionMs: 179_000, error: null });
+      });
+
+      it.each([["moves", 179_000], ["leaves", 180_000]] as const)(
+        "starts audio without waiting for the server when Auto Rewind %s the position", async (_, toPositionMs) => {
+        jest.mocked(service.runPlaybackFollowUp).mockRestore();
+        jest.mocked(service.syncProgress).mockImplementation(() => new Promise(() => undefined));
+        jest.mocked(service.consumeAutoRewindDecision).mockReturnValue({ status: "applied", interruptionMs: 5_000,
+          thresholdMinutes: 0, rewindSeconds: 1, fromPositionMs: 180_000, toPositionMs,
+          chapterFloorMs: null, commandId: "rewind-1" });
+        await playerService.requestPlay();
+        expect(service.syncProgress).toHaveBeenCalledWith("auto_rewind");
+        expect(engine.play).toHaveBeenCalledTimes(1);
+        expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", positionMs: toPositionMs,
+          playbackControlIntent: null });
+      });
+
+      describe("when a seek's status arrives during the save", () => {
+        const saveReceiptAt = (positionMs: number) => {
+          jest.mocked(service.runPlaybackFollowUp).mockRestore();
+          service.captureNativePosition.mockRestore();
+          const identity = (positionRevision: number, positionSequence: number) => playbackStore.getState()
+            .actions.setListeningIdentity({ ownerId: "listener", playbackGeneration: 1, positionRevision, positionSequence });
+          identity(4, 10);
+          jest.mocked(nativeListeningPosition.checkpoint).mockImplementationOnce(async () => {
+            identity(5, 11);
+            return { ownerId: "listener", libraryItemId: "book", episodeId: null, playbackGeneration: 1,
+              positionRevision: 5, sequence: 11, syncedThroughSequence: 9, positionMs,
+              durationMs: 7_200_000, isFinished: false, committedAt: 1, schemaVersion: 1 } as any;
+          });
+        };
+        const rewindSyncs = () =>
+          service.syncProgress.mock.calls.filter(([reason]: [string]) => reason === "auto_rewind").length;
+
+        it("syncs its own rewind", async () => {
+          saveReceiptAt(179_000);
+          await playerService.requestPlay();
+          expect(rewindSyncs()).toBe(1);
+          expect(engine.play).toHaveBeenCalledTimes(1);
+          expect(engine.load).not.toHaveBeenCalled();
+          expect(playbackStore.getState()).toMatchObject({ playbackState: "playing", positionMs: 179_000,
+            positionRevision: 5 });
+        });
+
+        it("leaves the sync to a newer seek", async () => {
+          saveReceiptAt(90_000);
+          await playerService.requestPlay();
+          expect(rewindSyncs()).toBe(0);
+          expect(engine.play).toHaveBeenCalledTimes(1);
+          expect(engine.load).not.toHaveBeenCalled();
+        });
+
+        it("reports a storage failure instead of rebuilding the stream", async () => {
+          saveReceiptAt(179_000);
+          jest.mocked(nativeListeningPosition.acknowledge).mockRejectedValueOnce(new Error("disk full"));
+          await expect(playerService.requestPlay()).rejects.toBeInstanceOf(PlaybackStorageFailureError);
+          expect(engine.play).not.toHaveBeenCalled();
+          expect(engine.load).not.toHaveBeenCalled();
+          expect(playbackStore.getState()).toMatchObject({ playbackState: "paused", requestedPlaybackState: "paused",
+            error: expect.stringContaining("save your listening position") });
+        });
+      });
+
+      it("still saves the rewound position before audio starts", async () => {
+        let saved!: () => void;
+        service.captureNativePosition.mockImplementationOnce(() => new Promise<void>((resolve) => { saved = resolve; }));
+        const playing = track(playerService.requestPlay());
+        await until(() => Boolean(saved));
+        expect(engine.play).not.toHaveBeenCalled();
+        saved();
+        await playing;
+        expect(engine.play).toHaveBeenCalledTimes(1);
       });
 
       it("reloads the audio when the loaded stream can no longer seek", async () => {

@@ -83,6 +83,8 @@ function createBridge() {
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "listener" }));
 jest.mock("../data/sqlite/overlay-writes", () => ({
   upsertShadowPendingProgressIntent: jest.fn(async () => undefined),
+}));
+jest.mock("../data/sqlite/server-progress-projection", () => ({
   upsertShadowServerProgressProjection: jest.fn(async () => undefined),
 }));
 jest.mock("../api/playback-api", () => ({ playbackApi: { getPlayInfo: jest.fn() } }));
@@ -359,6 +361,61 @@ describe("public player requests through the real audio engine", () => {
     expect(mockBridge.state).toBe("PLAYING");
     expect(playbackStore.getState().positionMs).toBeGreaterThanOrEqual(180_000);
     expect(playbackStore.getState().isPreparingPlayback).toBe(false);
+  });
+
+  describe("when the server may have newer progress", () => {
+    const nativeRecord = (overrides: object) => ({
+      schemaVersion: 1, ownerId: "listener", libraryItemId: "book", episodeId: null,
+      sequence: 2, playbackGeneration: 0, positionRevision: 0, positionMs: 0,
+      durationMs: 7_200_000, reason: "initial-seek-complete", committedAt: Date.now() - 7 * 24 * 60 * 60 * 1000,
+      syncedThroughSequence: 0, projectedThroughSequence: 2, isFinished: false, ...overrides,
+    });
+    const startWith = async (source: string, record: object, serverSeconds: number) => {
+      if (source === "downloaded") jest.mocked(service.resolveDownloadedSession).mockReturnValue(downloaded());
+      jest.mocked(nativeListeningPosition.get).mockResolvedValue(nativeRecord(record) as any);
+      jest.mocked(playbackApi.getPlayInfo).mockResolvedValue({
+        ...session(), currentTime: serverSeconds, startTime: serverSeconds } as any);
+      jest.mocked(service.startFreshServerProgressFetch).mockReturnValue(Promise.resolve({
+        status: "applied", cachedCurrentTimeSeconds: 0, cachedLastUpdate: 0,
+        progress: { libraryItemId: "book", currentTime: serverSeconds, duration: 7200, isFinished: false,
+          lastUpdate: Date.now() },
+      }));
+      jest.mocked(service.runPlaybackFollowUp).mockImplementation((...args: unknown[]) => {
+        if (args[0] === "synced-load-acknowledge") void (args[1] as () => unknown)();
+      });
+      let settled = false;
+      const request = playerService.requestStart("book").finally(() => { settled = true; });
+      await flushUntil(() => settled);
+      await request;
+    };
+    const syncedAcknowledgements = () => jest.mocked(nativeListeningPosition.acknowledge).mock.calls
+      .filter(([, , kind]) => kind === "synced");
+    const expectStartAt = (startTimeMs: number) => expect(AudioPro.play)
+      .toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ startTimeMs }));
+
+    it.each(["streamed", "downloaded"])("ignores an old load of a never-played %s book", async (source) => {
+      await startWith(source, {}, 142);
+      expectStartAt(142_000);
+    });
+
+    it.each(["streamed", "downloaded"])("counts a %s load at the server's position as synced", async (source) => {
+      await startWith(source, { positionMs: 100_000, positionRevision: 1, syncedThroughSequence: 2 }, 142);
+      expectStartAt(142_000);
+      expect(syncedAcknowledgements()).toEqual([
+        [{ ownerId: "listener", libraryItemId: "book", episodeId: null }, mockBridge.generation, "synced"],
+      ]);
+    });
+
+    it.each([
+      ["streamed", "offline listening", { positionMs: 100_000 }, 100_000],
+      ["downloaded", "offline listening", { positionMs: 100_000 }, 100_000],
+      ["streamed", "a seek back to the start", { positionMs: 0, positionRevision: 3 }, 0],
+      ["downloaded", "a seek back to the start", { positionMs: 0, positionRevision: 3 }, 0],
+    ])("keeps unsynced %s listening: %s", async (source, _, record, expectedMs) => {
+      await startWith(source, record, 142);
+      expectStartAt(expectedMs);
+      expect(syncedAcknowledgements()).toEqual([]);
+    });
   });
 
   it("keeps playing when a chapter jump crosses into a later streamed audio file", async () => {
