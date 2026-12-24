@@ -23,6 +23,7 @@ import type {
   PlaybackQueueItem,
   PlaybackSource,
 } from "./types";
+import { clearReliableTimer, setReliableInterval, setReliableTimeout, type ReliableTimer } from "../utils/reliable-timer";
 
 type AudioHeaders = {
   audio?: Record<string, string>;
@@ -144,7 +145,8 @@ export type AudioEngine = {
   }) => Promise<void>;
   // Debug-only snapshot of the underlying engine state.
   getDebugSnapshot: () => Record<string, unknown> | null;
-  unload: () => Promise<void>;
+  /** `keepNowPlaying`: the book failed but stays selected, so leave it on Now Playing for a retry. */
+  unload: (options?: { keepNowPlaying?: boolean }) => Promise<void>;
   setEvents: (events: AudioEngineEvents) => void;
 };
 
@@ -221,7 +223,7 @@ const awaitBounded = <T>(
     const finish = (error?: unknown, value?: T) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeout);
+      clearReliableTimer(timeout);
       signal?.removeEventListener("abort", onAbort);
       if (error !== undefined) reject(error);
       else resolve(value as T);
@@ -229,7 +231,7 @@ const awaitBounded = <T>(
     const onAbort = () =>
       finish(new Error(`${label} was cancelled or superseded`));
     const deadlineAt = Date.now() + timeoutMs;
-    const timeout = setTimeout(
+    const timeout = setReliableTimeout(
       () => finish(new Error(`Timed out waiting for ${label}`)),
       timeoutMs,
     );
@@ -298,11 +300,9 @@ export const createAudioEngine = (): AudioEngine => {
   let currentPlayOptions: Parameters<typeof AudioPro.play>[1];
   type StateWaiter = {
     label: string;
-    timeoutId: ReturnType<typeof setTimeout>;
-    // Timers do not fire in a headless/background CarPlay launch, so the
-    // timeout is ALSO enforced on every incoming event (settleStateWaiters).
-    // Audio events tick at ~1s while anything plays, so an expired waiter is
-    // rejected at the next event instead of hanging forever.
+    timeoutId: ReliableTimer;
+    // Also enforced on every incoming event (settleStateWaiters), so an
+    // expired waiter is rejected even if its timer was suspended.
     deadlineAtMs: number;
     predicate: (event?: AudioProEvent) => boolean;
     resolve: () => void;
@@ -361,8 +361,8 @@ export const createAudioEngine = (): AudioEngine => {
       const finish = (error?: Error) => {
         if (settled) return;
         settled = true;
-        clearInterval(interval);
-        clearTimeout(timeout);
+        clearReliableTimer(interval);
+        clearReliableTimer(timeout);
         sampleMovement = null;
         cancelMovement = null;
         if (error) reject(error);
@@ -435,10 +435,10 @@ export const createAudioEngine = (): AudioEngine => {
           polling = false;
         }
       };
-      const interval = setInterval(() => {
+      const interval = setReliableInterval(() => {
         void poll();
       }, 250);
-      const timeout = setTimeout(
+      const timeout = setReliableTimeout(
         () =>
           finish(new Error("Timed out waiting for native playback movement")),
         Math.max(1, deadlineAt - Date.now()),
@@ -521,12 +521,11 @@ export const createAudioEngine = (): AudioEngine => {
     const pending: StateWaiter[] = [];
     for (const waiter of stateWaiters) {
       if (waiter.predicate(event)) {
-        clearTimeout(waiter.timeoutId);
+        clearReliableTimer(waiter.timeoutId);
         waiter.resolve();
       } else if (now >= waiter.deadlineAtMs) {
-        // Event-driven timeout enforcement — the setTimeout backing this
-        // waiter never fires while the app is backgrounded/headless.
-        clearTimeout(waiter.timeoutId);
+        // Event-driven timeout enforcement, in case the timer was suspended.
+        clearReliableTimer(waiter.timeoutId);
         waiter.reject(
           new Error(
             `Timed out waiting for ${waiter.label} (state=${AudioPro.getState()})`,
@@ -541,7 +540,7 @@ export const createAudioEngine = (): AudioEngine => {
 
   const rejectStateWaiters = (error: Error) => {
     for (const waiter of stateWaiters) {
-      clearTimeout(waiter.timeoutId);
+      clearReliableTimer(waiter.timeoutId);
       waiter.reject(error);
     }
     stateWaiters = [];
@@ -560,7 +559,7 @@ export const createAudioEngine = (): AudioEngine => {
     }
 
     return new Promise<void>((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
+      const timeoutId = setReliableTimeout(() => {
         stateWaiters = stateWaiters.filter(
           (waiter) => waiter.timeoutId !== timeoutId,
         );
@@ -1185,7 +1184,7 @@ export const createAudioEngine = (): AudioEngine => {
       movementController.abort();
       stateWaiters = stateWaiters.filter((waiter) => {
         if (waiter.label !== "playback to start") return true;
-        clearTimeout(waiter.timeoutId);
+        clearReliableTimer(waiter.timeoutId);
         waiter.reject(new Error("Play confirmation cancelled by pause"));
         return false;
       });
@@ -1297,7 +1296,7 @@ export const createAudioEngine = (): AudioEngine => {
         track: AudioPro.getPlayingTrack(),
       };
     },
-    async unload() {
+    async unload(options) {
       movementController.abort();
       ++loadAttempt;
       operationController.abort();
@@ -1314,7 +1313,7 @@ export const createAudioEngine = (): AudioEngine => {
       lastOrder = {};
       requestedSeekTargetMs = null;
       rejectStateWaiters(new Error("Audio engine was unloaded"));
-      AudioPro.clear();
+      AudioPro.clear(options);
       currentTrack = null;
       currentHeaders = undefined;
       currentState = AudioProState.IDLE;

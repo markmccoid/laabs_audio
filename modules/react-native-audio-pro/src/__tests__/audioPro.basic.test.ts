@@ -324,6 +324,14 @@ describe('AudioPro clear functionality', () => {
 		expect(internalStore.getState().setTrackPlaying).toHaveBeenCalledWith(null);
 		expect(internalStore.getState().setVolume).toHaveBeenCalledWith(1.0);
 	});
+
+	it('can leave the track on Now Playing for a retry', () => {
+		jest.clearAllMocks();
+		AudioPro.clear({ keepNowPlaying: true });
+
+		expect(NativeModules.AudioPro.clearKeepingNowPlaying).toHaveBeenCalled();
+		expect(NativeModules.AudioPro.clear).not.toHaveBeenCalled();
+	});
 });
 
 describe('requested playback bridge', () => {

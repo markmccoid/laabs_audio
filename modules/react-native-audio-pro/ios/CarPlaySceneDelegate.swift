@@ -34,6 +34,7 @@ enum CarPlayNotification {
 	static let chapterSelected = Notification.Name("AudioProCarPlayChapterSelected")
 	static let rateSelected = Notification.Name("AudioProCarPlayRateSelected")
 	static let itemIdKey = "id"
+	static let bookKey = "book"
 }
 
 ////////////////////////////////////////////////////////////
@@ -43,6 +44,7 @@ enum CarPlayNotification {
 struct CarPlayBook {
 	let id: String
 	let title: String
+	let author: String?
 	let detail: String?
 	/// Time read/left line rendered under the cover in shelf image rows (iOS 26).
 	let subtitle: String?
@@ -53,6 +55,7 @@ struct CarPlayBook {
 		guard let id = dict["id"] as? String, !id.isEmpty else { return nil }
 		self.id = id
 		self.title = (dict["title"] as? String) ?? "Untitled"
+		self.author = dict["author"] as? String
 		self.detail = dict["detail"] as? String
 		self.subtitle = dict["subtitle"] as? String
 		self.coverUrl = dict["coverUrl"] as? String
@@ -278,6 +281,11 @@ final class CarPlayCoordinator: NSObject {
 	private var pushedShelfTemplate: CPListTemplate?
 	private var chaptersTemplate: CPListTemplate?
 
+	/// Covers in the lists now. The loader's cache can drop one at any time, and offline it can't be
+	/// fetched again.
+	private var shownCovers: [String: UIImage] = [:]
+	private var previouslyShownCovers: [String: UIImage] = [:]
+
 	private let maxRowImages = 8
 	private var isArtworkRefreshScheduled = false
 
@@ -354,7 +362,12 @@ final class CarPlayCoordinator: NSObject {
 		DispatchQueue.main.async {
 			self.hasReceivedShelves = true
 			self.shelves = rawShelves.compactMap { CarPlayShelf($0) }
-			carPlayDebugLog("[CarPlay] setShelves: \(self.shelves.count) shelves")
+			let rowBooks = self.shelves.flatMap { $0.books.prefix(self.maxRowImages) }
+			carPlayDebugLog(
+				"[CarPlay] setShelves: \(self.shelves.count) shelves, \(rowBooks.count) covers, "
+					+ "\(rowBooks.filter { $0.coverUrl == nil }.count) without a URL, "
+					+ "\(rowBooks.filter { $0.coverUrl != nil && self.loadedCover(for: $0) == nil }.count) not loaded"
+			)
 			self.prefetchArtwork()
 			self.refreshTemplates()
 		}
@@ -401,24 +414,16 @@ final class CarPlayCoordinator: NSObject {
 		}
 	}
 
+	/// Stays up until the driver taps OK: a start can fail a minute after the tap.
 	private func presentAlert(_ message: String, on controller: CPInterfaceController) {
-		var alert: CPAlertTemplate?
-		let dismiss = { [weak self, weak controller] in
-			guard let self, let controller, let alert, controller.presentedTemplate === alert else { return }
+		let dismiss = CPAlertAction(title: "OK", style: .default) { [weak self, weak controller] _ in
+			guard let self, let controller else { return }
 			controller.dismissTemplate(animated: true, completion: self.logResult("dismiss alert"))
 		}
-		let template = CPAlertTemplate(
-			titleVariants: [message],
-			actions: [CPAlertAction(title: "OK", style: .default) { _ in dismiss() }]
-		)
-		alert = template
+		let template = CPAlertTemplate(titleVariants: [message], actions: [dismiss])
 		controller.presentTemplate(template, animated: true) { success, error in
 			self.isPresentingAlert = false
 			self.logNavigation("present alert", success, error)
-		}
-		DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
-			dismiss()
-			alert = nil
 		}
 	}
 
@@ -480,6 +485,9 @@ final class CarPlayCoordinator: NSObject {
 	////////////////////////////////////////////////////////////
 
 	private func refreshTemplates() {
+		previouslyShownCovers = shownCovers
+		shownCovers = [:]
+		defer { previouslyShownCovers = [:] }
 		rootTemplate.updateSections(buildRootSections())
 		if hasReceivedShelves && shelves.isEmpty {
 			rootTemplate.emptyViewTitleVariants = ["No books yet"]
@@ -529,7 +537,7 @@ final class CarPlayCoordinator: NSObject {
 			// Tap on an individual cover: play that book.
 			item.listImageRowHandler = { [weak self] _, index, completion in
 				if index < rowBooks.count {
-					self?.selectBook(rowBooks[index].id)
+					self?.selectBook(rowBooks[index])
 				}
 				completion()
 			}
@@ -554,7 +562,7 @@ final class CarPlayCoordinator: NSObject {
 			item.isPlaying = book.isPlaying
 			item.playingIndicatorLocation = .trailing
 			item.handler = { [weak self] _, completion in
-				self?.selectBook(book.id)
+				self?.selectBook(book)
 				completion()
 			}
 			return item
@@ -697,12 +705,12 @@ final class CarPlayCoordinator: NSObject {
 	// MARK: Actions
 	////////////////////////////////////////////////////////////
 
-	private func selectBook(_ bookId: String) {
-		carPlayDebugLog("[CarPlay] book selected: \(bookId)")
+	private func selectBook(_ book: CarPlayBook) {
+		carPlayDebugLog("[CarPlay] book selected: \(book.id)")
 		NotificationCenter.default.post(
 			name: CarPlayNotification.itemSelected,
 			object: nil,
-			userInfo: [CarPlayNotification.itemIdKey: bookId]
+			userInfo: [CarPlayNotification.itemIdKey: book.id, CarPlayNotification.bookKey: book]
 		)
 		showNowPlaying()
 	}
@@ -729,11 +737,18 @@ final class CarPlayCoordinator: NSObject {
 	////////////////////////////////////////////////////////////
 
 	private func coverImage(for book: CarPlayBook, maxSize: CGSize) -> UIImage {
-		if let coverUrl = book.coverUrl,
-		   let cached = CarPlayArtworkLoader.shared.cachedImage(for: coverUrl) {
-			return cached
+		guard let coverUrl = book.coverUrl, let cover = loadedCover(for: book) else {
+			return placeholderImage(maxSize: maxSize)
 		}
-		return placeholderImage(maxSize: maxSize)
+		shownCovers[coverUrl] = cover
+		return cover
+	}
+
+	func loadedCover(for book: CarPlayBook) -> UIImage? {
+		guard let coverUrl = book.coverUrl else { return nil }
+		return CarPlayArtworkLoader.shared.cachedImage(for: coverUrl)
+			?? shownCovers[coverUrl]
+			?? previouslyShownCovers[coverUrl]
 	}
 
 	/// Loads the covers on screen; the rest of a shelf loads when it is opened.

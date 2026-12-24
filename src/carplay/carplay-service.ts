@@ -24,6 +24,7 @@ import {
 } from "./carplay-resume-snapshot";
 import { buildCarPlayRateOptions } from "./carplay-rate-options";
 import { createCarPlaySelection } from "./carplay-selection";
+import { setReliableTimeout } from "../utils/reliable-timer";
 import {
 	buildCarPlayShelves,
 	formatCarPlayTimeLabel,
@@ -64,7 +65,7 @@ const SNAPSHOT_KEY = "carplay-shelves-snapshot-v1";
 // Logged at init so a device capture proves WHICH build is running — a stale
 // install burned a whole hardware test session on 2026-07-03. Bump on every
 // CarPlay-affecting change.
-const CARPLAY_SERVICE_BUILD = "attempt-p-20261223";
+const CARPLAY_SERVICE_BUILD = "attempt-u-20261223";
 
 let initialized = false;
 let isConnected = false;
@@ -321,7 +322,7 @@ const RESUME_SNAPSHOT_WRITE_INTERVAL_MS = 10_000;
 let lastResumeSnapshotWriteAt = 0;
 
 const startSelectedBook = createCarPlaySelection({
-	requestStart: (itemId) => playerService.requestStart(itemId),
+	requestStart: (itemId) => playerService.requestStart(itemId, { keepLoadedOnFailure: true }),
 	isDownloadedBook: (itemId) =>
 		selectHasPlayableBookDownload(deviceBooksStore.getState(), itemId),
 	auth: authStore,
@@ -330,23 +331,24 @@ const startSelectedBook = createCarPlaySelection({
 });
 
 const handleItemSelected = (itemId: string) => {
-	log("book selected", itemId);
+	log("book selected", CARPLAY_SERVICE_BUILD, itemId);
 	void startSelectedBook(itemId);
 };
 
-// Temporary: shows in a device log whether JS timers run while the car is connected. A missing
-// "fired" line means that timer stalled. Remove once playback waits no longer depend on them.
+// Temporary: shows in a device log that reliable timers fire while the phone's screen is off, where
+// plain JS timers don't. Remove once a hardware run with the screen off has confirmed it.
 const TIMER_PROBE_DELAYS_MS = [700, 3_000];
 const probeTimers = () => {
 	const startedAt = Date.now();
 	log("timer probe start", `app=${AppState.currentState}`);
 	TIMER_PROBE_DELAYS_MS.forEach((delayMs) => {
-		setTimeout(() => {
+		const logFired = (kind: string) => () =>
 			log(
-				`timer probe ${delayMs}ms fired after ${Date.now() - startedAt}ms`,
+				`timer probe ${kind} ${delayMs}ms fired after ${Date.now() - startedAt}ms`,
 				`app=${AppState.currentState}`,
 			);
-		}, delayMs);
+		setTimeout(logFired("js"), delayMs);
+		setReliableTimeout(logFired("reliable"), delayMs);
 	});
 };
 

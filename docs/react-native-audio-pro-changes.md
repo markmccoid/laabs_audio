@@ -104,8 +104,8 @@ historical reason for the 2x cap. Apps linked on/after iOS 15 default to `timeDo
 **Fix.**
 - `src/audioPro.ts` `setPlaybackSpeed()`: clamp raised from `Math.min(2.0, speed)` to
   `Math.min(4.0, speed)`; doc comments on `setPlaybackSpeed`/`getPlaybackSpeed` updated. The
-  same change was hand-applied to the built `lib/` output (Metro resolves the module's
-  `react-native` field → `src/`, but Jest and anything using `main` resolves `lib/commonjs/`).
+  same change was hand-applied to the built `lib/` output. (Corrected 2026-12-23: Metro and
+  TypeScript load `lib/` through the `exports` field, not `src/`. See Change 24.)
 - `ios/AudioPro.swift` `play()`: after creating the `AVPlayerItem`, explicitly set
   `item.audioTimePitchAlgorithm = .timeDomain` so rates above 2.0 keep producing pitch-corrected
   audio regardless of linkage defaults. `timeDomain` is Apple's voice-suited algorithm; swap to
@@ -769,3 +769,66 @@ call passed `nil`.
   car disconnected.
 
 **Upgrade check.** Never pass `completion: nil` to a `CPInterfaceController` call.
+
+---
+
+## Change 22 — `wakeAfter`: a timer that works in the car with the phone screen off (iOS)
+
+**Files:** `ios/AudioPro.swift`, `ios/AudioPro.mm`
+**Date:** 2026-12-23
+
+`wakeAfter(delayMs)` returns a promise that resolves from the main queue. JS timers never fire while
+LAABS is open in the car and the phone's screen is off, so playback waits race against this one
+(`src/utils/reliable-timer.ts`). Without the method the helper is a plain `setTimeout`.
+
+**Upgrade check.** Keep the method, or starts in the car lose their timeouts without any error.
+
+---
+
+## Change 23 — Now Playing shows the tapped CarPlay book while it loads (iOS)
+
+**Files:** `ios/AudioPro.swift`, `ios/CarPlaySceneDelegate.swift`
+**Date:** 2026-12-23
+
+Now Playing kept the previous book until the new one's source reached `play()`, and went blank when a
+start failed.
+- A CarPlay tap passes the whole `CarPlayBook`. `pendingBook` is that book while it is the requested
+  target but not loaded. `updateNowPlayingInfoOnMain` and `cleanup` then publish it instead of the
+  loaded track, and skip, seek, next/previous and chapter commands are refused.
+- The loaded track's info waits in `displacedNowPlayingInfo` and comes back if the request returns to
+  that track.
+- The shelf cover stays as artwork until the book's own artwork arrives, or if that fails.
+- `CPAlertTemplate` no longer dismisses itself after 4 s; the driver taps OK.
+- `CarPlayCoordinator` holds on to the covers it is showing, because `NSCache` can drop them.
+
+**Upgrade check.** Write loaded-track metadata through `updateNowPlayingInfo`, or check
+`displacedNowPlayingInfo` first. A direct write would land on the pending book.
+
+---
+
+## Change 24 — A failed book stays on Now Playing (iOS)
+
+**Files:** `ios/AudioPro.swift`, `ios/AudioPro.mm`, `src/audioPro.ts`
+**Date:** 2026-12-23
+
+A stream error cleared Now Playing and removed the remote commands, so the car went blank with no Play
+button.
+- After an error, `cleanup` keeps Now Playing, paused, and the remote commands. It also keeps
+  `displacedNowPlayingInfo`, so a failed start can still return to that book.
+- `clear({ keepNowPlaying: true })` calls the new native `clearKeepingNowPlaying`. It keeps the book only
+  if it is still the requested one. Plain `clear()` empties Now Playing as before.
+- Skip, seek and next/previous are refused while there is no player.
+- iOS holds play/pause presses made while no handler is registered. A CarPlay tap that registers them
+  ignores presses delivered in the next 0.5 s.
+- Play pressed before the tapped book is heard returns `.commandFailed` (`playFromRemoteCommand`).
+  CarPlay shows Pause as soon as Play is pressed, and iOS corrects it only when audio starts or stops, so
+  a reported success left a silent book with a Pause button after a failed start.
+- Every cover is sent as a new image (`newArtwork`): a corner of 2x2 pixels gets a random colour. CarPlay
+  remembers a cover request that failed, under an id iOS makes from the pixels, and then shows no cover
+  for that image. A tap that changes the book before CarPlay has the old cover causes such a failure.
+
+**Rebuild `lib/` after editing `src/`.** The app loads the git-ignored `lib/`, so a change in `src/`
+alone never runs, and Jest does not notice. From `modules/react-native-audio-pro`:
+`PATH="$PWD/../../node_modules/.bin:$PATH" bob build`.
+
+**Upgrade check.** Do not clear Now Playing on `STATE_ERROR`; only an explicit `clear()` may.

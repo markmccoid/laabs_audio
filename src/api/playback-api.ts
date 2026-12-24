@@ -8,6 +8,7 @@ import {
 import { mmkvStorage } from "../store/mmkv-storage";
 import type { AudiobookSession } from "../types/absTypes";
 import { AbsApiError, AbsServerUnavailableError, absClient } from "./abs-client";
+import { clearReliableTimer, setReliableTimeout } from "../utils/reliable-timer";
 
 const DEVICE_ID_STORAGE_KEY = "laabs-device-id";
 const CLIENT_NAME = "LAABS Audio";
@@ -114,10 +115,10 @@ const waitBeforeRetry = (delayMs: number, signal?: AbortSignal) =>
       return;
     }
     const onAbort = () => {
-      clearTimeout(timer);
+      clearReliableTimer(timer);
       reject(signal?.reason ?? new Error("Audiobookshelf request was cancelled"));
     };
-    const timer = setTimeout(() => {
+    const timer = setReliableTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
     }, delayMs);

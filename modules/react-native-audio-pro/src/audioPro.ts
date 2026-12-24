@@ -329,16 +329,19 @@ export const AudioPro = {
 	/**
 	 * Fully reset the player to IDLE state
 	 * Tears down the player instance and removes all media sessions
+	 *
+	 * @param options.keepNowPlaying - Leave the loaded track on Now Playing, paused, for a retry
 	 */
-	clear() {
-		logDebug('AudioPro: clear()');
+	clear(options?: { keepNowPlaying?: boolean }) {
+		logDebug('AudioPro: clear()', options);
 		const { error, setError, setTrackPlaying, setVolume } = internalStore.getState();
 		if (error) {
 			setError(null);
 		}
 		setTrackPlaying(null);
 		setVolume(normalizeVolume(1.0));
-		NativeAudioPro.clear();
+		if (options?.keepNowPlaying) NativeAudioPro.clearKeepingNowPlaying();
+		else NativeAudioPro.clear();
 	},
 
 	/**

@@ -4,6 +4,7 @@ import {
   isAudiobookshelfGatewayUnavailable,
   type ServerConnectionStatus,
 } from "../auth/server-connection";
+import { clearReliableTimer, setReliableTimeout } from "../utils/reliable-timer";
 
 export type AuthProvider = {
   getAccessToken: () => string | null;
@@ -70,7 +71,7 @@ const fetchFromAudiobookshelf = async (
 ) => {
   const { timeoutMs = SERVER_REQUEST_TIMEOUT_MS, ...fetchOptions } = options;
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => {
+  const timeoutId = setReliableTimeout(() => {
     controller.abort(new Error("Audiobookshelf request timed out"));
   }, timeoutMs);
   const abortFromParent = () => controller.abort(fetchOptions.signal?.reason);
@@ -104,7 +105,7 @@ const fetchFromAudiobookshelf = async (
       "SERVER_UNREACHABLE",
     );
   } finally {
-    clearTimeout(timeoutId);
+    clearReliableTimer(timeoutId);
     fetchOptions.signal?.removeEventListener("abort", abortFromParent);
   }
 };

@@ -1,3 +1,5 @@
+import { clearReliableTimer, setReliableTimeout } from "../utils/reliable-timer";
+
 export type AuthTokens = {
   accessToken: string;
   refreshToken: string;
@@ -45,7 +47,7 @@ const LOGOUT_REQUEST_TIMEOUT_MS = 5_000;
 
 const withTimeoutSignal = (signal: AbortSignal | null | undefined, timeoutMs: number) => {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => {
+  const timeoutId = setReliableTimeout(() => {
     controller.abort(new Error("Auth request timed out"));
   }, timeoutMs);
 
@@ -62,7 +64,7 @@ const withTimeoutSignal = (signal: AbortSignal | null | undefined, timeoutMs: nu
   }
 
   const cleanup = () => {
-    clearTimeout(timeoutId);
+    clearReliableTimer(timeoutId);
     signal?.removeEventListener("abort", abortFromParent);
   };
 
