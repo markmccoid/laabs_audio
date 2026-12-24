@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `pending` - Send a seek to the server soon after it is made, also while paused:
+  - Moving the slider, skipping, or jumping to a chapter saved the new position on the device, but the app could mistake the end of its own seek for a newer one and never send it. The server then got it only at the next pause, regular sync, or app launch.
+  - Now the position is sent as soon as the seek is saved, for books and podcast episodes. During quick repeated seeks or skips, a seek that a newer one replaces is not sent.
+  - If the server cannot be reached, the seek is queued. That failed request also starts the automatic server check, so the position is sent when the server answers again, including a seek back to the start.
+  - Seeking and skipping do not wait for the server.
+  Tester focus: no native build needed for this change. Open the app with a downloaded book restored and, without pressing Play, drag the slider: the server should show the new position within a few seconds. Stop only the server, seek back while paused, start the server, and confirm the position arrives within about 30 seconds without pressing Play. Repeat with a podcast episode and with a seek to the very start. Skip several times quickly, with the server running and stopped, and confirm the position does not jump back.
 - `2026-12-23` `86b7143` - Listening stats, and listening time for downloaded books:
   - Listening to downloaded audiobooks and episodes is now recorded on the device and sent to Audiobookshelf. Before, only streamed listening counted. Past downloaded listening cannot be recovered.
   - Book pages show a "Your listening" card after the description, genres and tags. It opens a sheet with position over time, speed, longest session and the session list. Each session shows its start and end position and chapters; tap it for the end time, amount covered, approximate speed and how it played. Every other session is shaded, in light and dark mode, so rows are easier to tell apart.

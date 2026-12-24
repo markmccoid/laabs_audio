@@ -60,10 +60,11 @@ export const queueUnsyncedListening = async (userKey: string): Promise<void> => 
     }
 
     const queued = getPendingProgressSyncIntent(libraryItemId, userKey);
-    if (isQueued(queued && { seconds: queued.currentTime, isFinished: queued.isFinished })) return;
     // The book queue drops a zero it cannot tell from a failed load. This one is a real seek or
-    // restart, so replace the older entry and say so.
+    // restart, so replace the older entry, even one already at zero, and say so.
     const isAtStart = !record.isFinished && currentTimeSeconds < 1;
+    if (isQueued(queued && { seconds: queued.currentTime, isFinished: queued.isFinished }) &&
+        (!isAtStart || queued?.intentKind === "mark_unread")) return;
     if (isAtStart && queued) {
       clearSyncedProgressSyncIntent({ libraryItemId, userKey, syncedThroughUpdatedAt: queued.updatedAt });
     }

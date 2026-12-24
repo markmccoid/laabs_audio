@@ -1,3 +1,4 @@
+import { AppState } from "react-native";
 import { AudioPro } from "react-native-audio-pro";
 import { playbackApi } from "../api/playback-api";
 import { authStore } from "../auth/auth-store";
@@ -9,6 +10,11 @@ import { playerService } from "./player-service";
 import { getPendingProgressSyncIntent } from "../progress/progress-sync-intent-store";
 import { deviceBooksStore } from "../store/device-books-store";
 import { resolvePlaybackControls } from "./playback-controls-policy";
+import { startServerRecovery } from "../auth/server-recovery";
+import { syncPendingEpisodeProgressIntents } from "../podcast/episode-progress-sync-service";
+import { getEpisodeProgressSyncIntent } from "../podcast/episode-progress-intent-store";
+import { queryClient } from "../query/query-client";
+import { queueUnsyncedListening } from "../progress/queue-unsynced-listening";
 
 // This bridge double follows RequestedPlaybackState.swift and AudioPro.swift:
 // accepting desire does not release a source on its own; play() with autoPlay:true
@@ -33,6 +39,9 @@ function createBridge() {
     loadedTarget: undefined as string | undefined,
     revision: 0,
     generation: 0,
+    positionRevision: 1,
+    seekSaves: 0,
+    syncedThroughSequence: null as number | null,
     position: 0,
     sampledAt: Date.now(),
     pending: false,
@@ -45,7 +54,7 @@ function createBridge() {
       return { state: bridge.state, position: bridge.position, duration: 7_200_000,
         trackId: bridge.track?.id ?? null, loadId: bridge.options?.loadId ?? null,
         initialSeekPending: bridge.pending, playbackGeneration: bridge.generation,
-        positionRevision: 1, positionSequence: bridge.generation,
+        positionRevision: bridge.positionRevision, positionSequence: bridge.generation + bridge.seekSaves,
         ownerId: bridge.options?.listeningContext?.ownerId,
         libraryItemId: bridge.options?.listeningContext?.libraryItemId,
         episodeId: bridge.options?.listeningContext?.episodeId ?? null,
@@ -54,6 +63,16 @@ function createBridge() {
     },
     emit(type = "STATE_CHANGED", override = {}) {
       bridge.listener?.({ type, track: bridge.track, payload: { ...bridge.snapshot(), ...override } });
+    },
+    /** AudioPro.swift performSeek: a new revision, then SEEK_COMPLETE and the transport state. */
+    landSeek(positionMs: number) {
+      bridge.syncedThroughSequence ??= bridge.generation + bridge.seekSaves;
+      bridge.position = positionMs;
+      bridge.sampledAt = Date.now();
+      bridge.positionRevision++;
+      bridge.seekSaves++;
+      bridge.emit("SEEK_COMPLETE");
+      bridge.emit();
     },
     ready() {
       bridge.pending = false;
@@ -75,13 +94,20 @@ function createBridge() {
         positionRevision: snapshot.positionRevision,
         positionMs: (bridge.options?.listeningContext?.trackStartOffsetMs ?? 0) + snapshot.position,
         trackPositionMs: snapshot.position, durationMs: snapshot.duration, isFinished: false,
-        committedAt: Date.now(), syncedThroughSequence: snapshot.positionSequence, projectedThroughSequence: 0 };
+        committedAt: Date.now(), evidenceSequence: snapshot.positionSequence,
+        syncedThroughSequence: bridge.syncedThroughSequence ?? snapshot.positionSequence, projectedThroughSequence: 0 };
     },
   };
   return bridge;
 }
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "listener" }));
+jest.mock("../data/sqlite/touched-episodes", () => ({
+  deleteEpisodePendingProgressIntent: jest.fn(async () => undefined),
+  upsertEpisodePendingProgressIntent: jest.fn(async () => undefined),
+  upsertTouchedEpisodeProgress: jest.fn(async () => undefined),
+}));
 jest.mock("../data/sqlite/overlay-writes", () => ({
+  deleteShadowPendingProgressIntent: jest.fn(async () => undefined),
   upsertShadowPendingProgressIntent: jest.fn(async () => undefined),
 }));
 jest.mock("../data/sqlite/server-progress-projection", () => ({
@@ -461,4 +487,137 @@ describe("public player requests through the real audio engine", () => {
     expect(AudioPro.resumeRequested).not.toHaveBeenCalled();
   });
 
+  describe.each([
+    { kind: "book", episodeId: null as string | null, path: "/api/me/progress/book" },
+    { kind: "podcast episode", episodeId: "episode" as string | null, path: "/api/me/progress/book/episode" },
+  ])("moving a restored, unplayed $kind while paused", ({ episodeId, path }) => {
+    const originalAuth = authStore.getState();
+    let serverUp: boolean;
+    let sent: number[];
+    let stopServerRecovery: () => void;
+
+    beforeEach(async () => {
+      serverUp = true;
+      sent = [];
+      // Progress cached by an earlier test would move the start of this one.
+      queryClient.clear();
+      Object.defineProperty(AppState, "currentState", { value: "active", configurable: true });
+      deviceBooksStore.setState({ pendingProgressByUser: {} });
+      authStore.setState({ isOnline: true, serverConnectionStatus: "reachable", activeLibraryUserKey: "listener",
+        storedUserId: "listener", accessTokenExpiresAt: Date.now() + 86_400_000 } as any);
+      jest.spyOn(console, "warn").mockImplementation(() => undefined);
+      jest.spyOn(global, "fetch").mockImplementation((async (url: string, init: any) => {
+        if (!serverUp) throw new Error("Network request failed");
+        if (init?.method === "PATCH" && new URL(url).pathname === path) sent.push(JSON.parse(init.body).currentTime);
+        return { ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
+          text: async () => "{}" };
+      }) as any);
+      jest.mocked(service.runPlaybackFollowUp).mockRestore();
+      jest.mocked(service.resolveDownloadedSession).mockReturnValue(downloaded());
+      jest.mocked(AudioPro.seekTo).mockImplementation((positionMs) => {
+        const bridge = mockBridge;
+        setTimeout(() => bridge.landSeek(positionMs), 5);
+      });
+      // The native save runs on its own queue, so landing events reach JS first.
+      jest.mocked(nativeListeningPosition.checkpoint).mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return mockBridge.checkpoint() as any;
+      });
+      jest.mocked(nativeListeningPosition.get).mockResolvedValue(null);
+      jest.mocked(nativeListeningPosition.acknowledge).mockImplementation((async (_scope: any, sequence: number, kind: string) => {
+        if (kind === "synced") mockBridge.syncedThroughSequence = sequence;
+        return mockBridge.checkpoint();
+      }) as any);
+
+      let restored = false;
+      void playerService.loadBook("book", { autoPlay: false, suppressErrorState: true })
+        .finally(() => { restored = true; });
+      await flushUntil(() => restored);
+      // Episodes use the same seek path; only the identity differs.
+      playbackStore.setState({ episodeId });
+      mockBridge.options.listeningContext.episodeId = episodeId;
+      jest.mocked(nativeListeningPosition.get).mockImplementation(async () => mockBridge.checkpoint() as any);
+      stopServerRecovery = startServerRecovery(async () => serverUp).stop;
+      await jest.advanceTimersByTimeAsync(100);
+      sent = [];
+    });
+    afterEach(() => {
+      stopServerRecovery();
+      jest.mocked(AudioPro.seekTo).mockReset();
+      jest.mocked(nativeListeningPosition.checkpoint).mockImplementation(async () => mockBridge.checkpoint() as any);
+      jest.mocked(nativeListeningPosition.acknowledge).mockImplementation(async () => null);
+      authStore.setState(originalAuth);
+      deviceBooksStore.setState({ pendingProgressByUser: {} });
+    });
+
+    const queued = () => episodeId
+      ? getEpisodeProgressSyncIntent("book", episodeId, "listener")?.currentTimeSeconds
+      : getPendingProgressSyncIntent("book", "listener")?.currentTime;
+    /** The part of useAuthBootstrap that runs when the server becomes usable again. */
+    const flushQueues = async () => {
+      await queueUnsyncedListening("listener");
+      await deviceBooksStore.getState().actions.syncPendingProgress({ userKey: "listener" });
+      await syncPendingEpisodeProgressIntents({ userKey: "listener" });
+    };
+
+    it("sends the new position soon after the seek", async () => {
+      void playerService.seekTo(451_000);
+      await jest.advanceTimersByTimeAsync(1_000);
+      expect(sent).toEqual([451]);
+      expect(queued()).toBeUndefined();
+      expect(mockBridge.checkpoint()!.syncedThroughSequence).toBe(mockBridge.checkpoint()!.sequence);
+      expect(playbackStore.getState()).toMatchObject({ playbackState: "ready", positionMs: 451_000 });
+      expect(mockBridge.state).toBe("PAUSED");
+    });
+
+    it("sends a position reached with the skip buttons", async () => {
+      void playerService.skipBy(30);
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(sent).toEqual([30]);
+    });
+
+    it.each([["forward", 451_000], ["back", 119_000], ["to the start", 0]])(
+      "queues a seek %s when the server is stopped and sends it on recovery", async (_, targetMs) => {
+        void playerService.seekTo(300_000);
+        await jest.advanceTimersByTimeAsync(1_000);
+        sent = [];
+        serverUp = false;
+        void playerService.seekTo(targetMs);
+        await jest.advanceTimersByTimeAsync(1_000);
+        expect(sent).toEqual([]);
+        expect(authStore.getState().serverConnectionStatus).toBe("unreachable");
+        expect(queued()).toBe(targetMs / 1000);
+        serverUp = true;
+        await jest.advanceTimersByTimeAsync(31_000);
+        expect(authStore.getState().serverConnectionStatus).toBe("reachable");
+        void flushQueues();
+        await jest.advanceTimersByTimeAsync(1_000);
+        expect(sent).toEqual([targetMs / 1000]);
+        expect(queued()).toBeUndefined();
+      });
+
+    it("does not send or show an earlier seek again once a newer one has started", async () => {
+      void playerService.seekTo(451_000);
+      await jest.advanceTimersByTimeAsync(6);
+      void playerService.seekTo(600_000);
+      const shown: number[] = [];
+      const unsubscribe = displayedListeningPositionStore.subscribe((state) =>
+        shown.push(state.byLibraryItemId.book.positionMs));
+      await jest.advanceTimersByTimeAsync(1_000);
+      unsubscribe();
+      expect(shown.filter((positionMs) => positionMs < 600_000)).toEqual([]);
+      expect(sent).toEqual([600]);
+    });
+
+    it("does not hold up a seek, or the next one, while the server is slow", async () => {
+      jest.mocked(global.fetch).mockImplementation(() => new Promise(() => undefined));
+      let finished = 0;
+      void playerService.seekTo(451_000).then(() => { finished++; });
+      await jest.advanceTimersByTimeAsync(100);
+      void playerService.seekTo(600_000).then(() => { finished++; });
+      await jest.advanceTimersByTimeAsync(100);
+      expect(finished).toBe(2);
+      expect(queued()).toBe(600);
+    });
+  });
 });
