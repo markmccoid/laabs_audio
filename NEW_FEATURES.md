@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-23` `86b7143` - Listening stats, and listening time for downloaded books:
+  - Listening to downloaded audiobooks and episodes is now recorded on the device and sent to Audiobookshelf. Before, only streamed listening counted. Past downloaded listening cannot be recovered.
+  - Book pages show a "Your listening" card after the description, genres and tags. It opens a sheet with position over time, speed, longest session and the session list. Each session shows its start and end position and chapters; tap it for the end time, amount covered, approximate speed and how it played. Every other session is shaded, in light and dark mode, so rows are easier to tell apart.
+  - Settings > Listening Stats shows the last 7 days, month or year, streaks, books, a calendar, and time-of-day and weekday habits.
+  Tester focus: play a downloaded book for a few minutes, pause, and confirm the time appears once in Audiobookshelf's own listening sessions and in LAABS. Repeat offline, then reconnect. Mark a downloaded book finished and confirm it stays finished. Open a book's sessions and check the positions and chapters against what you listened to. Open Listening Stats for the first time on an account with a long history, then again offline.
+
 - `2026-12-23` `pending` - Clear the "Audiobookshelf unavailable" banner by itself after reconnecting:
   - Right after airplane mode is turned off, or when returning to the app, a request can fail before the network is usable. That one failure used to leave the banner up, and streamed books unavailable, until you pressed Play or Retry.
   - Now, while the app is open and the server looks unavailable, the app checks it again on its own: at once when you return to the app or the network changes, otherwise after 1 second and then at longer gaps up to 30 seconds. The banner clears as soon as the server answers.

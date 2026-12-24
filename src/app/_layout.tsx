@@ -946,6 +946,14 @@ export default function RootLayout() {
                 })}
               />
               <Stack.Screen
+                name="book-listening"
+                options={sheetScreenOptions(themeColors.bg, {
+                  headerShown: true,
+                  headerTitle: "Your Listening",
+                  sheetAllowedDetents: [0.6, 0.95],
+                })}
+              />
+              <Stack.Screen
                 name="book-filter-results"
                 options={sheetScreenOptions(themeColors.surface, {
                   headerShown: true,

@@ -53,6 +53,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useUniwind } from "uniwind";
 import { useShelfBookCardMenuActions } from "../Home/shelf-book-card-menu-shared";
 import BookControls from "./book-controls";
+import { BookListeningCard } from "@/components/listening-stats/book-listening-card";
 import BookDetails from "./book-details";
 import BookImage from "./book-image";
 import BookKeyDetails from "./book-key-details";
@@ -768,6 +769,15 @@ const BookContainer = ({ libraryItemId }: Props) => {
                 isLocalOnly ? undefined : (genre) => openFilterResultsSheet("genre", genre)
               }
               onTagPress={isLocalOnly ? undefined : (tag) => openFilterResultsSheet("tag", tag)}
+            />
+
+            <BookListeningCard
+              libraryItemId={libraryItemId}
+              positionSeconds={progressSeconds}
+              durationSeconds={resolvedDurationSeconds}
+              // `isFinished` stays false while this book is loaded in the player.
+              isFinished={isFinished || Boolean(matchedProgress?.isFinished)}
+              finishedAt={matchedProgress?.finishedAt ?? null}
             />
 
             {/* <DownloadControls

@@ -1,7 +1,7 @@
 import * as SQLite from "expo-sqlite";
 
 const DATABASE_NAME = "laabs-shadow-library.db";
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 export type Db = SQLite.SQLiteDatabase;
 
@@ -675,6 +675,36 @@ CREATE INDEX IF NOT EXISTS idx_alignment_units_time
   ON alignment_units(library_item_id, start_ms);
 CREATE INDEX IF NOT EXISTS idx_alignment_units_resource
   ON alignment_units(library_item_id, resource_index, unit_index);
+
+-- Schema v11: listening sessions behind the listening stats (src/listening-stats).
+-- origin 'local' is downloaded listening the server has not returned yet.
+CREATE TABLE IF NOT EXISTS listening_sessions (
+  user_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  origin TEXT NOT NULL,               -- server | local
+  library_id TEXT,
+  library_item_id TEXT,               -- null on sessions saved by old servers
+  episode_id TEXT,
+  media_type TEXT NOT NULL,           -- book | podcast
+  title TEXT NOT NULL,
+  author TEXT NOT NULL,
+  authors_json TEXT,
+  narrators_json TEXT,
+  genres_json TEXT,
+  duration REAL NOT NULL DEFAULT 0,
+  start_time REAL NOT NULL DEFAULT 0,
+  "current_time" REAL NOT NULL DEFAULT 0,
+  time_listening REAL NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  play_method INTEGER,
+  device_name TEXT,
+  PRIMARY KEY (user_id, session_id)
+);
+CREATE INDEX IF NOT EXISTS idx_listening_sessions_item
+  ON listening_sessions(user_id, library_item_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_listening_sessions_started
+  ON listening_sessions(user_id, media_type, started_at);
 `;
 
 // Additive column migrations. Each runs once per schema fingerprint change and is expected to

@@ -17,6 +17,10 @@ const SettingLayout = () => {
         name="ambient-audio"
         options={{ title: "Ambient Audio", headerTransparent: true }}
       />
+      <Stack.Screen
+        name="listening-stats"
+        options={{ title: "Listening Stats", headerTransparent: true }}
+      />
       <Stack.Screen name="playback" options={{ title: "Playback", headerTransparent: true }} />
       <Stack.Screen name="system" options={{ title: "System", headerTransparent: true }} />
       <Stack.Screen
