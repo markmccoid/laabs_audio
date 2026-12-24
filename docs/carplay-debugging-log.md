@@ -3,6 +3,41 @@
 This tracks CarPlay hardware findings, attempted fixes, and the next logs to capture so fixes do
 not reintroduce earlier regressions.
 
+## 2026-12-23 — No covers, and a hang starting a book on 5G
+
+Reported from the car on 5G: no cover images, and a book that hung on start until some retrying.
+Causes below come from reading the code, not from a capture of that drive.
+
+**Covers.** Every cover on every shelf was requested at once with blocking calls. A failed cover was
+never retried, because JS does not push unchanged shelves again. Saved shelves also hold absolute
+`file://` paths, which iOS invalidates on each app update, so downloaded covers were missing on a
+car-only launch. Now four covers load at a time, the visible ones first, with a 15 s timeout,
+retries after 5/20/60 s, and file paths corrected to the current container.
+
+**Taps.** A tap was dropped while another book was starting, so a hung start blocked every book.
+Each tap now goes straight to `requestStart`, which cancels the start it replaces, and only the
+latest book may show an alert. A streamed book tapped on a cold launch waits for the stored sign-in.
+
+**Crash risk.** CarPlay throws if a navigation call fails without a completion handler. All calls
+now have one, run one at a time, and log failures as `[CarPlay] <change> failed`.
+
+**Still open.** The start itself waits on JS timers, which stall while only CarPlay is in front. The
+`timer probe` lines measure that: `start` with no matching `fired` line means the timer stalled.
+Build marker: `attempt-p-20261223`.
+
+**Hardware result (CarPlay Simulator, iPhone, cellular, launched from the car).** Shelves reached
+CarPlay about 0.1 s after connecting, no cover failed (most came from saved copies), and three
+streamed starts played in 4 to 5 s each. Neither timer probe fired in the 34 s before the capture
+ended, with `app=active`: JS timers do not run while only the car screen is open. Not yet tested:
+a second tap while the first book is loading, double taps, and disconnecting.
+
+What to look for in the next capture:
+
+- `cover failed local=… status=… errorCode=…`: why a cover is missing. Status 401 or 403 means the
+  server wants a token for covers, which CarPlay does not send.
+- `timer probe 700ms fired after …ms app=…`, and the 3000 ms one, with the phone locked and unlocked.
+- `requestStart result accepted latest <id>` for the last book tapped.
+
 ## 2026-07-22 — Compact cycling playback-rate button
 
 The custom Now Playing rate image now draws its complete label and cycles directly through
@@ -358,21 +393,19 @@ Use three DOWNLOADED books A/B/C with different saved rates if possible.
 [CarPlay][JS] trace loadBook:session-resolved <id> kind=downloaded tracks=<n>
 [CarPlay][JS] trace loadBook:track-loaded <id> track=<i> rate=<r>
 [CarPlay][JS] trace loadBook:play-result <id> state=playing
-[CarPlay][JS] requestStart result accepted attempt 0
+[CarPlay][JS] requestStart result accepted latest <id>
 [CarPlay] nowPlaying rates playback=<r> default=<r>
 ```
 
 Failure signatures:
 
-- Repeated `requestStart result ignored attempt N` with no `trace intent:stale-cleared` →
-  something is holding the intent; check the last `trace loadBook:*` line before the stall.
+- `book selected` with no `requestStart result` or `requestStart failed` after it → the start is
+  hung; check the last `trace loadBook:*` line and the `timer probe` lines.
 - `trace loadBook:error <id> <message>` → the load path failed; the message says where.
 - `trace loadBook:play-result … state=paused|loading` → engine started but never reached
   playing (watchdog/fallback territory).
 - Healthy trace but rate label wrong → check the nearest `nowPlaying rates … default=` value;
   if it is correct, the issue is CarPlay-side label rendering.
-- `[CarPlay] selection retries exhausted <id>` → the retry window closed before the gate
-  cleared.
 
 ## Useful phone logs
 
@@ -452,7 +485,7 @@ Expected log sequence:
 [CarPlay] emit ITEM_SELECTED (hasListeners=1)
 [CarPlay] event ITEM_SELECTED
 [CarPlay] book selected <book B id>
-[CarPlay] requestStart result accepted attempt 0
+[CarPlay] requestStart result accepted latest <book B id>
 ```
 
 Interpretation:
@@ -460,8 +493,7 @@ Interpretation:
 - Missing native `book selected`: CarPlay row/cover tap did not hit the intended item.
 - Native `book selected` present but missing `emit ITEM_SELECTED`: NotificationCenter bridge issue.
 - `emit ITEM_SELECTED` present but missing JS `event ITEM_SELECTED`: RN event bridge/listener issue.
-- JS event present but `requestStart result ignored` repeats until failure: playback-control intent
-  is not clearing after book A starts.
+- JS event present but no `requestStart result`: the start is hung (see the failure signatures above).
 - `accepted` present but Now Playing stays on A: player transition/load path issue after
   `requestStart`.
 

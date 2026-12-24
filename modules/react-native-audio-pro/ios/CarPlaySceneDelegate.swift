@@ -107,47 +107,128 @@ struct CarPlayRateOption {
 ////////////////////////////////////////////////////////////
 
 /// Loads and caches cover images (local file:// paths or remote URLs), resized
-/// for CarPlay list cells. Completion is always delivered on the main thread.
+/// for CarPlay list cells. Main thread only; `onImageLoaded` fires there too.
+///
+/// Remote covers share a phone connection with the audio, so only a few load at
+/// once and a failed one is retried: JS does not push unchanged shelves again.
 final class CarPlayArtworkLoader {
 	static let shared = CarPlayArtworkLoader()
+	var onImageLoaded: (() -> Void)?
+
+	private struct Request {
+		let urlString: String
+		let url: URL
+		let maxSize: CGSize
+		var attempt = 0
+	}
+
 	private let cache = NSCache<NSString, UIImage>()
-	private var inFlight = Set<String>()
+	/// Queued, loading, or waiting to retry.
+	private var requested = Set<String>()
+	/// Refused by the server (missing cover, not authorized): not retried until reconnect.
+	private var refused = Set<String>()
+	private var queue: [Request] = []
+	private var activeCount = 0
+	private let maxConcurrent = 4
+	private let retryDelays: [TimeInterval] = [5, 20, 60]
+	private let session: URLSession = {
+		let configuration = URLSessionConfiguration.default
+		configuration.timeoutIntervalForRequest = 15
+		// Start as soon as a connection returns instead of failing in a dead zone.
+		configuration.waitsForConnectivity = true
+		configuration.timeoutIntervalForResource = 60
+		// Cover URLs are versioned, so a stored copy is never stale.
+		configuration.requestCachePolicy = .returnCacheDataElseLoad
+		return URLSession(configuration: configuration)
+	}()
 	private init() {}
 
 	func cachedImage(for urlString: String) -> UIImage? {
 		cache.object(forKey: urlString as NSString)
 	}
 
-	func load(_ urlString: String, maxSize: CGSize, onLoaded: @escaping () -> Void) {
-		if cache.object(forKey: urlString as NSString) != nil { return }
-		if inFlight.contains(urlString) { return }
-		guard let url = URL(string: urlString) else { return }
-		inFlight.insert(urlString)
+	func allowRefusedCovers() {
+		refused.removeAll()
+	}
 
-		let finish: (UIImage?) -> Void = { [weak self] image in
-			DispatchQueue.main.async {
-				guard let self = self else { return }
-				self.inFlight.remove(urlString)
-				if let image = image {
-					self.cache.setObject(image, forKey: urlString as NSString)
-					onLoaded()
+	func load(_ urlString: String, maxSize: CGSize) {
+		guard cachedImage(for: urlString) == nil,
+			  !requested.contains(urlString),
+			  !refused.contains(urlString),
+			  let url = URL(string: urlString) else { return }
+		requested.insert(urlString)
+		queue.append(Request(urlString: urlString, url: url, maxSize: maxSize))
+		startNext()
+	}
+
+	private func startNext() {
+		while activeCount < maxConcurrent, !queue.isEmpty {
+			let request = queue.removeFirst()
+			activeCount += 1
+			if request.url.isFileURL {
+				DispatchQueue.global(qos: .userInitiated).async {
+					let data = try? Data(contentsOf: Self.currentFileURL(request.url))
+					self.finish(request, data: data, status: 0, error: nil)
 				}
-			}
-		}
-
-		DispatchQueue.global(qos: .userInitiated).async {
-			let data: Data?
-			if url.isFileURL {
-				data = try? Data(contentsOf: url)
 			} else {
-				data = try? Data(contentsOf: url) // remote fetch off-main; simple + cached
+				session.dataTask(with: request.url) { data, response, error in
+					let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+					self.finish(request, data: data, status: status, error: error)
+				}.resume()
 			}
-			guard let data = data, let raw = UIImage(data: data) else {
-				finish(nil)
-				return
-			}
-			finish(Self.resize(raw, to: maxSize))
 		}
+	}
+
+	/// Runs off the main thread, so decoding and resizing stay off it too.
+	private func finish(_ request: Request, data: Data?, status: Int, error: Error?) {
+		let isSuccess = request.url.isFileURL || (error == nil && (200..<300).contains(status))
+		let image = isSuccess
+			? data.flatMap { UIImage(data: $0) }.map { Self.resize($0, to: request.maxSize) }
+			: nil
+		DispatchQueue.main.async {
+			self.activeCount -= 1
+			if let image {
+				self.requested.remove(request.urlString)
+				self.cache.setObject(image, forKey: request.urlString as NSString)
+				self.onImageLoaded?()
+			} else {
+				self.handleFailure(request, status: status, error: error)
+			}
+			self.startNext()
+		}
+	}
+
+	private func handleFailure(_ request: Request, status: Int, error: Error?) {
+		let isRefused = request.url.isFileURL
+			|| (error == nil && (400..<500).contains(status) && status != 408 && status != 429)
+		let willRetry = !isRefused && request.attempt < retryDelays.count
+		// The cache policy ignores age, so a stored error would hide this cover for good.
+		session.configuration.urlCache?.removeCachedResponse(for: URLRequest(url: request.url))
+		// Never log the URL: it can carry the access token.
+		carPlayDebugLog(
+			"[CarPlay] cover failed local=\(request.url.isFileURL) status=\(status) "
+				+ "errorCode=\((error as NSError?)?.code ?? 0) attempt=\(request.attempt + 1) willRetry=\(willRetry)"
+		)
+		guard willRetry else {
+			requested.remove(request.urlString)
+			if isRefused { refused.insert(request.urlString) }
+			return
+		}
+		DispatchQueue.main.asyncAfter(deadline: .now() + retryDelays[request.attempt]) {
+			var retry = request
+			retry.attempt += 1
+			self.queue.append(retry)
+			self.startNext()
+		}
+	}
+
+	/// The saved shelves hold absolute paths, but iOS moves the app's container on every update.
+	private static func currentFileURL(_ url: URL) -> URL {
+		guard !FileManager.default.fileExists(atPath: url.path),
+			  let range = url.path.range(of: "/Documents/"),
+			  let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+		else { return url }
+		return documents.appendingPathComponent(String(url.path[range.upperBound...]))
 	}
 
 	private static func resize(_ image: UIImage, to maxSize: CGSize) -> UIImage {
@@ -198,6 +279,14 @@ final class CarPlayCoordinator: NSObject {
 	private var chaptersTemplate: CPListTemplate?
 
 	private let maxRowImages = 8
+	private var isArtworkRefreshScheduled = false
+
+	// CarPlay throws if a navigation call fails without a completion handler, and
+	// quick taps can ask for a second change while the first is still animating.
+	private var navigationStartedAt: Date?
+	/// CarPlay should always report back; don't block navigation forever if it doesn't.
+	private let navigationTimeout: TimeInterval = 2
+	private var isPresentingAlert = false
 
 	private override init() {
 		super.init()
@@ -211,6 +300,10 @@ final class CarPlayCoordinator: NSObject {
 		carPlayDebugLog("[CarPlay] scene connected (hasShelves=\(shelves.isEmpty ? 0 : 1))")
 		interfaceController = controller
 		isConnected = true
+		navigationStartedAt = nil
+		isPresentingAlert = false
+		CarPlayArtworkLoader.shared.allowRefusedCovers()
+		CarPlayArtworkLoader.shared.onImageLoaded = { [weak self] in self?.scheduleArtworkRefresh() }
 
 		let nowPlaying = CPNowPlayingTemplate.shared
 		nowPlaying.isAlbumArtistButtonEnabled = false
@@ -222,7 +315,7 @@ final class CarPlayCoordinator: NSObject {
 		rootTemplate.updateSections(buildRootSections())
 		rootTemplate.emptyViewTitleVariants = ["Loading your books…"]
 		rootTemplate.emptyViewSubtitleVariants = ["Open LAABS on your phone if this persists"]
-		controller.setRootTemplate(rootTemplate, animated: false, completion: nil)
+		controller.setRootTemplate(rootTemplate, animated: false, completion: logResult("set root"))
 
 		// If JS never reports in (e.g. a Debug build with no Metro reachable,
 		// or a JS boot failure), replace the eternal spinner-message with an
@@ -239,8 +332,10 @@ final class CarPlayCoordinator: NSObject {
 		NotificationCenter.default.post(name: CarPlayNotification.connected, object: nil)
 	}
 
-	func disconnect() {
+	func disconnect(_ controller: CPInterfaceController) {
 		carPlayDebugLog("[CarPlay] scene disconnected")
+		// A quick reconnect may already have replaced this one.
+		guard controller === interfaceController else { return }
 		CPNowPlayingTemplate.shared.remove(self)
 		interfaceController = nil
 		isConnected = false
@@ -288,29 +383,96 @@ final class CarPlayCoordinator: NSObject {
 
 	func showAlert(_ message: String) {
 		DispatchQueue.main.async {
-			guard let controller = self.interfaceController else { return }
-			let alert = CPAlertTemplate(
-				titleVariants: [message],
-				actions: [CPAlertAction(title: "OK", style: .default) { _ in
-					controller.dismissTemplate(animated: true, completion: nil)
-				}]
-			)
-			controller.presentTemplate(alert, animated: true, completion: nil)
-			DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak controller] in
-				if controller?.presentedTemplate === alert {
-					controller?.dismissTemplate(animated: true, completion: nil)
+			guard let controller = self.interfaceController, !self.isPresentingAlert else { return }
+			self.isPresentingAlert = true
+			// CarPlay allows one presented template, so a newer message replaces the old one.
+			guard controller.presentedTemplate != nil else {
+				self.presentAlert(message, on: controller)
+				return
+			}
+			controller.dismissTemplate(animated: false) { success, error in
+				self.logNavigation("replace alert", success, error)
+				guard success else {
+					self.isPresentingAlert = false
+					return
 				}
+				self.presentAlert(message, on: controller)
 			}
 		}
 	}
 
-	/// Push the system Now Playing screen (no-op if it is already on top).
+	private func presentAlert(_ message: String, on controller: CPInterfaceController) {
+		var alert: CPAlertTemplate?
+		let dismiss = { [weak self, weak controller] in
+			guard let self, let controller, let alert, controller.presentedTemplate === alert else { return }
+			controller.dismissTemplate(animated: true, completion: self.logResult("dismiss alert"))
+		}
+		let template = CPAlertTemplate(
+			titleVariants: [message],
+			actions: [CPAlertAction(title: "OK", style: .default) { _ in dismiss() }]
+		)
+		alert = template
+		controller.presentTemplate(template, animated: true) { success, error in
+			self.isPresentingAlert = false
+			self.logNavigation("present alert", success, error)
+		}
+		DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+			dismiss()
+			alert = nil
+		}
+	}
+
+	/// Show the system Now Playing screen (no-op if it is already on top).
 	func showNowPlaying() {
 		DispatchQueue.main.async {
 			guard let controller = self.interfaceController else { return }
-			if controller.topTemplate === CPNowPlayingTemplate.shared { return }
-			controller.pushTemplate(CPNowPlayingTemplate.shared, animated: true, completion: nil)
+			let nowPlaying = CPNowPlayingTemplate.shared
+			if controller.topTemplate === nowPlaying { return }
+			// CarPlay's own Now Playing button can leave it lower in the stack; pushing it again fails.
+			if controller.templates.contains(where: { $0 === nowPlaying }) {
+				self.navigate("return to now playing") {
+					controller.pop(to: nowPlaying, animated: true, completion: $0)
+				}
+			} else {
+				self.push(nowPlaying, "now playing", on: controller)
+			}
 		}
+	}
+
+	////////////////////////////////////////////////////////////
+	// MARK: Navigation
+	////////////////////////////////////////////////////////////
+
+	private typealias NavigationCompletion = (Bool, Error?) -> Void
+
+	private func logNavigation(_ name: String, _ success: Bool, _ error: Error?) {
+		guard !success || error != nil else { return }
+		carPlayDebugLog("[CarPlay] \(name) failed: \(error?.localizedDescription ?? "no error given")")
+	}
+
+	private func logResult(_ name: String) -> NavigationCompletion {
+		{ [weak self] success, error in self?.logNavigation(name, success, error) }
+	}
+
+	/// Runs one stack change at a time; a tap made during the animation is dropped.
+	@discardableResult
+	private func navigate(_ name: String, _ change: (@escaping NavigationCompletion) -> Void) -> Bool {
+		if let startedAt = navigationStartedAt, Date().timeIntervalSince(startedAt) < navigationTimeout {
+			carPlayDebugLog("[CarPlay] skipped \(name): another screen change is in progress")
+			return false
+		}
+		let startedAt = Date()
+		navigationStartedAt = startedAt
+		change { [weak self] success, error in
+			if self?.navigationStartedAt == startedAt { self?.navigationStartedAt = nil }
+			self?.logNavigation(name, success, error)
+		}
+		return true
+	}
+
+	@discardableResult
+	private func push(_ template: CPTemplate, _ name: String, on controller: CPInterfaceController) -> Bool {
+		navigate("push \(name)") { controller.pushTemplate(template, animated: true, completion: $0) }
 	}
 
 	////////////////////////////////////////////////////////////
@@ -523,7 +685,7 @@ final class CarPlayCoordinator: NSObject {
 					userInfo: [CarPlayNotification.itemIdKey: chapter.id]
 				)
 				// Return to Now Playing after choosing a chapter.
-				self?.interfaceController?.popTemplate(animated: true, completion: nil)
+				self?.leaveChapters()
 				completion()
 			}
 			return item
@@ -545,13 +707,21 @@ final class CarPlayCoordinator: NSObject {
 		showNowPlaying()
 	}
 
+	private func leaveChapters() {
+		// A second quick tap must not pop Now Playing as well.
+		guard let controller = interfaceController, let chaptersTemplate,
+			  controller.topTemplate === chaptersTemplate else { return }
+		navigate("leave chapters") { controller.popTemplate(animated: true, completion: $0) }
+	}
+
 	private func pushShelf(_ shelfId: String) {
 		guard let controller = interfaceController,
 			  let shelf = shelves.first(where: { $0.id == shelfId }) else { return }
 		let template = CPListTemplate(title: shelf.title, sections: buildShelfSections(shelf))
+		guard push(template, "shelf", on: controller) else { return }
 		pushedShelfId = shelfId
 		pushedShelfTemplate = template
-		controller.pushTemplate(template, animated: true, completion: nil)
+		loadArtwork(for: shelf.books)
 	}
 
 	////////////////////////////////////////////////////////////
@@ -566,23 +736,29 @@ final class CarPlayCoordinator: NSObject {
 		return placeholderImage(maxSize: maxSize)
 	}
 
+	/// Loads the covers on screen; the rest of a shelf loads when it is opened.
 	private func prefetchArtwork() {
-		let size = rowImageMaxSize
-		var needsRefreshScheduled = false
+		if let openShelf = shelves.first(where: { $0.id == pushedShelfId }) {
+			loadArtwork(for: openShelf.books)
+		}
 		for shelf in shelves {
-			for book in shelf.books {
-				guard let coverUrl = book.coverUrl else { continue }
-				if CarPlayArtworkLoader.shared.cachedImage(for: coverUrl) != nil { continue }
-				CarPlayArtworkLoader.shared.load(coverUrl, maxSize: size) { [weak self] in
-					guard let self = self, !needsRefreshScheduled else { return }
-					needsRefreshScheduled = true
-					// Coalesce: rebuild once shortly after loads start landing.
-					DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-						needsRefreshScheduled = false
-						self.refreshTemplates()
-					}
-				}
-			}
+			loadArtwork(for: Array(shelf.books.prefix(maxRowImages)))
+		}
+	}
+
+	private func loadArtwork(for books: [CarPlayBook]) {
+		for coverUrl in books.compactMap(\.coverUrl) {
+			CarPlayArtworkLoader.shared.load(coverUrl, maxSize: rowImageMaxSize)
+		}
+	}
+
+	/// Coalesces covers that land close together into one rebuild.
+	private func scheduleArtworkRefresh() {
+		guard !isArtworkRefreshScheduled else { return }
+		isArtworkRefreshScheduled = true
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+			self.isArtworkRefreshScheduled = false
+			self.refreshTemplates()
 		}
 	}
 
@@ -611,8 +787,8 @@ extension CarPlayCoordinator: CPNowPlayingTemplateObserver {
 		DispatchQueue.main.async {
 			guard let controller = self.interfaceController, !self.chapters.isEmpty else { return }
 			let template = CPListTemplate(title: "Chapters", sections: self.buildChapterSections())
+			guard self.push(template, "chapters", on: controller) else { return }
 			self.chaptersTemplate = template
-			controller.pushTemplate(template, animated: true, completion: nil)
 		}
 	}
 }
@@ -643,8 +819,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
 	func templateApplicationScene(
 		_ templateApplicationScene: CPTemplateApplicationScene,
-		didDisconnect interfaceController: CPInterfaceController
+		didDisconnectInterfaceController interfaceController: CPInterfaceController
 	) {
-		CarPlayCoordinator.shared.disconnect()
+		CarPlayCoordinator.shared.disconnect(interfaceController)
 	}
 }
