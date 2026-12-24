@@ -59,6 +59,7 @@ RCT_EXTERN_METHOD(seekBack:(double)amount)
 RCT_EXTERN_METHOD(setPlaybackSpeed:(double)speed)
 RCT_EXTERN_METHOD(setVolume:(double)volume)
 RCT_EXTERN_METHOD(clear)
+RCT_EXTERN_METHOD(clearKeepingNowPlaying)
 RCT_EXTERN_METHOD(getListeningPosition:(NSDictionary *)scope withResolver:(RCTPromiseResolveBlock)resolve withRejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(getPlaybackSnapshot:(RCTPromiseResolveBlock)resolve withRejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(checkpointListeningPosition:(NSString *)reason withResolver:(RCTPromiseResolveBlock)resolve withRejecter:(RCTPromiseRejectBlock)reject)
@@ -78,6 +79,9 @@ RCT_EXTERN_METHOD(ambientSeekTo:(double)positionMs)
 RCT_EXTERN_METHOD(carPlaySetShelves:(NSArray *)shelves)
 RCT_EXTERN_METHOD(carPlaySetChapters:(NSArray *)chapters)
 RCT_EXTERN_METHOD(carPlaySetRates:(NSArray *)rates)
+RCT_EXTERN_METHOD(wakeAfter:(double)delayMs
+                  withResolver:(RCTPromiseResolveBlock)resolve
+                  withRejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(carPlayLog:(NSString *)message)
 RCT_EXTERN_METHOD(carPlayShowAlert:(NSString *)message)
 RCT_EXTERN_METHOD(carPlayGetStatus:(RCTPromiseResolveBlock)resolve

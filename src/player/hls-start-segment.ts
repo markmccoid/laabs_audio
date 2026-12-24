@@ -1,3 +1,5 @@
+import { clearReliableTimer, setReliableTimeout } from "../utils/reliable-timer";
+
 /**
  * Make sure the server has the HLS segment a stream is about to start from.
  *
@@ -49,11 +51,11 @@ export const buildHlsSegmentUrl = (playlistUrl: string | undefined, segment: num
 const pause = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
     const finish = () => {
-      clearTimeout(timer);
+      clearReliableTimer(timer);
       signal?.removeEventListener("abort", finish);
       resolve();
     };
-    const timer = setTimeout(finish, ms);
+    const timer = setReliableTimeout(finish, ms);
     signal?.addEventListener("abort", finish, { once: true });
   });
 
@@ -66,7 +68,7 @@ const requestSegmentStatus = async (
 ): Promise<number | null> => {
   const controller = new AbortController();
   const abort = () => controller.abort();
-  const timer = setTimeout(abort, timeoutMs);
+  const timer = setReliableTimeout(abort, timeoutMs);
   signal?.addEventListener("abort", abort, { once: true });
   try {
     const response = await fetchImpl(url, { method: "HEAD", cache: "no-store", signal: controller.signal });
@@ -74,7 +76,7 @@ const requestSegmentStatus = async (
   } catch {
     return null;
   } finally {
-    clearTimeout(timer);
+    clearReliableTimer(timer);
     signal?.removeEventListener("abort", abort);
   }
 };

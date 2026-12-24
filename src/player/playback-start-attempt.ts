@@ -1,3 +1,5 @@
+import { clearReliableTimer, setReliableTimeout, type ReliableTimer } from "../utils/reliable-timer";
+
 // Stage-aware budgets for streamed playback start (ADR-0007).
 // Keeping per-stage budgets separate prevents slow session metadata from
 // starving native media preparation, while preserving bounded worst-case failure.
@@ -123,20 +125,20 @@ export const withPlaybackStartTimeout = async <T>(
   signal?: AbortSignal,
   timeoutError: Error = new StreamedPlaybackStartFailureError(),
 ): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReliableTimer | undefined;
   let abort: (() => void) | undefined;
   try {
     return await Promise.race([
       promise,
       new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(timeoutError), Math.max(0, timeoutMs));
+        timer = setReliableTimeout(() => reject(timeoutError), Math.max(0, timeoutMs));
         abort = () => reject(playbackAbortReason(signal));
         if (signal?.aborted) abort();
         else signal?.addEventListener("abort", abort, { once: true });
       }),
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer) clearReliableTimer(timer);
     if (abort) signal?.removeEventListener("abort", abort);
   }
 };

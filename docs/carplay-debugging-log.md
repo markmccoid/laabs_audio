@@ -21,21 +21,141 @@ latest book may show an alert. A streamed book tapped on a cold launch waits for
 **Crash risk.** CarPlay throws if a navigation call fails without a completion handler. All calls
 now have one, run one at a time, and log failures as `[CarPlay] <change> failed`.
 
-**Still open.** The start itself waits on JS timers, which stall while only CarPlay is in front. The
-`timer probe` lines measure that: `start` with no matching `fired` line means the timer stalled.
-Build marker: `attempt-p-20261223`.
+**Timers.** Build `attempt-p-20261223` only measured JS timers, with the `timer probe` lines.
 
 **Hardware result (CarPlay Simulator, iPhone, cellular, launched from the car).** Shelves reached
 CarPlay about 0.1 s after connecting, no cover failed (most came from saved copies), and three
 streamed starts played in 4 to 5 s each. Neither timer probe fired in the 34 s before the capture
-ended, with `app=active`: JS timers do not run while only the car screen is open. Not yet tested:
-a second tap while the first book is loading, double taps, and disconnecting.
+ended, with `app=active`. The phone's screen had turned off 3 s before the launch.
 
-What to look for in the next capture:
+**Fix for the timers (build `attempt-q-20261223`).** React Native drives JS timers from the phone's
+display while the app is active. CarPlay keeps LAABS active with the phone's screen off, and then no
+timer fires. So no timeout, retry delay, poll or fallback to HLS in the start path could fire,
+and a slow or stalled start hung. Those waits now use `src/utils/reliable-timer.ts`, which also asks
+native for a wake-up (`AudioPro.wakeAfter`) and takes whichever comes first. It covers
+`player-service.ts`, `audio-engine.ts`, the start helpers beside them, `playback-api.ts`,
+`auth-fetch.ts` and `auth-service.ts`. New waits in those paths must use it too.
 
+Other code still uses plain timers or `requestAnimationFrame` and stalls in the car: the network and
+server recovery in `src/auth/`, catalog and overlay refreshes, sidecar sync, and the sleep timer
+poll.
+
+**Second hardware run (same setup, build `attempt-q`, phone screen ON).** Plain JS timers fired on
+time, so the phone's screen decides it, not a car-only launch. This run therefore does not show the
+fix working. It does show:
+
+- A second book tapped 2.5 s into the first one's load replaced it at once and played. Its direct
+  stream was dropped after 6 s for HLS, and it was playing 8.5 s after the tap.
+- In airplane mode, requests got no answer for about 20 s. A progress request was ended by its 15 s
+  timeout. The book tapped meanwhile waited, then played by itself 22 s after the tap, once the
+  network was back. No alert, because the answer came before the 25 s request limit.
+- iOS never reported the network as gone, because the VPN kept the path "satisfied".
+- No navigation, cover or start failure was logged.
+
+- Now Playing kept the old book's title and cover until the server answered, and the controls acted on
+  it: a skip pressed during the wait moved the old book.
+
+**Third hardware run (build `attempt-q`, airplane mode left on).** A book tapped at 22:59:10 failed
+after 54 s (two 25 s request limits). The alert closed itself 4 s later. The failure also unloaded the
+old book and emptied Now Playing, so it had no title or cover, and the next book tapped started from
+that empty screen. No shelf cover was requested or logged as failed, so the missing covers in the
+report were most likely Now Playing's; the log could not rule out the shelves.
+
+**Fix (build `attempt-r-20261223`).**
+
+- Now Playing shows the tapped book's title, author and shelf cover at once. Skip, seek, next/previous
+  and chapter picks are ignored until it loads.
+- If the start fails before the new book replaces the old one, the old book comes back, paused
+  (`requestStart(id, { keepLoadedOnFailure: true })`, used only by CarPlay). Otherwise the failed book
+  stays on screen and Play retries it.
+- The alert stays until the driver taps OK.
+- Shelf covers on screen are kept even if the image cache drops them, and `setShelves` logs how many
+  covers have no URL or are not loaded.
+
+**Fourth hardware run (build `attempt-r`, phone screen off, app already running).** From the log
+`carplay-20261223-231654.log`:
+
+- Reconnecting pushed 6 shelves and 38 covers, none missing.
+- The 3000 ms `reliable` timer fired after 3202 ms with the phone's screen off. No `js` timer line was
+  logged at all.
+- Each tapped book's title and cover were on Now Playing within about 0.15 s, online and offline.
+- A start with no network failed after 33 s (DNS error -1003). The alert stayed until it was dismissed
+  8 s later.
+- **Fault 1.** The old book came back, then Now Playing went blank 0.5 s later. The old book's own
+  stream had failed on the same dead network, and native error teardown cleared Now Playing and removed
+  the remote commands.
+- **Fault 2.** A downloaded book tapped next loaded but stayed paused until Play was pressed. Pause had
+  been pressed 6 s earlier on the blank screen. With no handler registered, iOS held it and delivered it
+  1 ms after the tap registered the handlers again.
+
+**Fix (build `attempt-s-20261223`).**
+
+- A native error keeps the book on Now Playing, paused, with Play available. A failed start or recovery
+  does too (`engine.unload({ keepNowPlaying: true })`). Closing a book still clears the screen.
+- Play on a book whose stream failed while paused now loads a fresh stream. Before, native had no
+  player to start and JS did not know.
+- Play/pause presses delivered within 0.5 s of a tap that had to register the handlers are ignored.
+
+**Fifth hardware run (expected build `attempt-s`; the log does not show it).** From the logs
+`carplay-20261223-232857.log` and `carplay-20261223-233027.log`, phone screen off for the offline part:
+
+- Offline start of a streamed book: alert after 34 s, shown until dismissed. The old book came back
+  paused with its title, and stayed.
+- A downloaded book tapped next started without pressing Play, in under 0.5 s.
+- That book, "Micropractice", was missing its large cover (`artworkImage (null)` at 23:31:26), although
+  LAABS had sent it. The sixth run explains why.
+- With no connection from the first request, both 25 s play requests ran out: 54 s until the alert.
+  With the connection lost mid-request it was 34 s. iOS adds up to about 7% to these waits.
+- **Fault.** Play was pressed while a book loaded. When that start failed, the old book came back with a
+  Pause button and no sound, for 8 s, until Pause was pressed. CarPlay switches the button as soon as
+  Play is pressed. iOS still said `Paused`, because it follows the audio, not the published rate.
+
+**Fix (build `attempt-t-20261223`).** Play pressed while the tapped book loads
+returns `.commandFailed`, so CarPlay is no longer told that it worked.
+
+**Sixth hardware run (build `attempt-t`).** From the log `carplay-20261223-234345.log`:
+
+- Play pressed five times while two books loaded: each time `CommandFailed`, then the Play button again.
+- Both failed starts showed the alert after 32 s, and the old book came back paused.
+- The failed book, tapped again once online, played after 2.4 s.
+- Play on the returned streamed book started at once. Its stream had not died, so it was not reloaded.
+- **Fault.** The returned downloaded book had no cover, also after Play. The tap opened Now Playing, and
+  CarPlay asked for the old book's 480 px cover. The book changed before it got an answer (`Got nil items
+  for artwork request`). CarPlay cached that as "no cover" under the artwork id and reused it. A cover it
+  had already loaded at that size is not affected.
+
+A simulator test showed that the artwork id depends only on the pixels: a new object or an unchanged
+redraw keeps it, and one changed pixel gives a new id.
+
+**Fix (build `attempt-u-20261223`).**
+
+- Each load, and each return after a failed start, sends the cover with a recoloured corner, so CarPlay
+  asks again.
+- Play keeps returning `.commandFailed` until the tapped book is heard. Before, it reported success once
+  the player existed, so a failure while buffering could still leave a wrong Pause button.
+- The build is now logged with each `book selected` line from JavaScript.
+
+**Manual check, 2026-12-24 (expected build `attempt-u`; no log was captured).** Mark ran both tests by
+hand and reported that everything came back good:
+
+- Missing cover: after a failed offline start, the downloaded book returns paused with its cover, and
+  keeps it after Play.
+- Dead stream: a streamed book whose stream died offline carries on once the connection is back.
+
+Still untested: a failure while buffering.
+
+What to look for in the next capture, with the phone's screen off (`Screen On: 0` in the log):
+
+- After a failed start, no `No available artwork catalog to load for song title (null)`.
+- Play after the network returns starts the old book (`loadBook:start` with its id).
+- A downloaded book tapped after a failed start plays without pressing Play.
+- Play pressed while a book loads: `status=CommandFailed`, then `Showing play button`, also after the
+  start fails.
+- After a failed start, `new artworkImage` is an image, not `(null)`, even if `Got nil items for artwork
+  request` appeared at the tap.
+- `setShelves: … not loaded` is 0 after a failed start. If covers are missing anyway, note which screen.
 - `cover failed local=… status=… errorCode=…`: why a cover is missing. Status 401 or 403 means the
   server wants a token for covers, which CarPlay does not send.
-- `timer probe 700ms fired after …ms app=…`, and the 3000 ms one, with the phone locked and unlocked.
 - `requestStart result accepted latest <id>` for the last book tapped.
 
 ## 2026-07-22 — Compact cycling playback-rate button

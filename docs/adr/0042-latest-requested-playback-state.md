@@ -19,6 +19,7 @@ Immediate Cancel loading symbols flash during quick transitions, and ignoring op
 - Native lock-screen, headphone, and CarPlay commands must honor the same semantics while JavaScript is backgrounded: explicit commands set state, and toggles flip the latest request.
 - Play/Pause symbols remain visible without activity indicators. One app-level “Still loading audio…” toast appears after three seconds of waiting for requested playback, once per continuous wait. Pause suppresses it; playback, failure, or replacement dismisses it.
 - Failure after Pause leaves persistent preparation error feedback, available Play, and preserved confirmed progress without a popup. Existing bounded attempts and fresh-source retry remain required.
+- A CarPlay start that fails before replacing the loaded book returns to that book, paused, instead of keeping the failed one selected: the driver has an alert, and the shelves to retry from.
 - Headphone disconnection requires explicit Play to resume. Temporary interruption resumes only with OS permission and no subsequent user Pause. Preparation cannot override interruption conditions.
 
 See [the agreed UX design](../playback-controls-ux-design.md) for scenarios and the implementation outline.

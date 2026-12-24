@@ -6,6 +6,7 @@ import { playbackStore } from "./playback-store";
 import { displayedListeningPositionStore } from "../progress/displayed-listening-position";
 import { authStore } from "../auth/auth-store";
 import { mmkvStorage } from "../store/mmkv-storage";
+import { clearReliableTimer } from "../utils/reliable-timer";
 
 let mockListener: ((event: any) => void) | null = null;
 jest.mock("../progress/native-listening-position", () => ({
@@ -214,7 +215,7 @@ describe("streamed interruption safety contracts", () => {
     expect(pause).toHaveBeenCalledTimes(1);
     expect(playbackStore.getState().playbackState).toBe("paused");
     expect(playbackStore.getState().playbackControlIntent?.id).not.toBe("old-start");
-    clearTimeout(service.playbackControlIntentClearTimeout);
+    clearReliableTimer(service.playbackControlIntentClearTimeout);
     playbackStore.getState().actions.setPlaybackControlIntent(null);
   });
 
