@@ -1,9 +1,17 @@
 internal import Expo
 import React
 import UIKit
+import os.log
 
 // Copied over Expo's template `ios/<App>/SceneDelegate.swift` by plugins/with-carplay.js on
 // prebuild. Edit this file, not the generated one.
+
+/// os_log, not NSLog, which device log captures don't show. Same stream as CarPlaySceneDelegate.
+private let carPlayOSLog = OSLog(subsystem: "laabs.carplay", category: "CarPlayDBG")
+
+private func carPlayLog(_ message: String) {
+  os_log("%{public}@", log: carPlayOSLog, type: .default, message)
+}
 
 /// Owns the app's single React Native root.
 ///
@@ -24,7 +32,7 @@ final class LAABSReactRuntime: NSObject {
     guard let provider = UIApplication.shared.delegate as? ExpoReactNativeFactoryProvider,
       let factory = provider.reactNativeFactory,
       let delegate = factory.delegate else {
-      NSLog("[CarPlay] LAABSReactRuntime: no React Native factory; JS not started")
+      carPlayLog("[CarPlay] LAABSReactRuntime: no React Native factory; JS not started")
       return
     }
     hasStarted = true
@@ -41,7 +49,7 @@ final class LAABSReactRuntime: NSObject {
     let rootViewController = delegate.createRootViewController()
     delegate.setRootView(rootView, toRootViewController: rootViewController)
     detachedRootViewController = rootViewController
-    NSLog("[CarPlay] LAABSReactRuntime: started React Native without a phone window")
+    carPlayLog("[CarPlay] LAABSReactRuntime: started React Native without a phone window")
   }
 
   private static var widgetPlayTask: UIBackgroundTaskIdentifier = .invalid
@@ -146,7 +154,7 @@ class SceneDelegate: ExpoAppSceneDelegate {
     (UIApplication.shared.delegate as? ExpoReactNativeFactoryProvider)?.window = window
     window.rootViewController = rootViewController
     window.makeKeyAndVisible()
-    NSLog("[CarPlay] SceneDelegate: adopted running React Native root into phone scene")
+    carPlayLog("[CarPlay] SceneDelegate: adopted running React Native root into phone scene")
 
     // JS is already running, so links that open the phone UI go through the warm-link path.
     if !connectionOptions.urlContexts.isEmpty {

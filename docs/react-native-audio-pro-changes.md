@@ -748,3 +748,24 @@ had just started. That forced JS to download every remote cover with a blocking 
 
 **Upgrade check.** Never reintroduce `onError`/`cleanup()` on the artwork path; JS no longer
 pre-validates artwork (`audio-engine.ts`).
+
+---
+
+## Change 21 — CarPlay navigation can't throw; covers load in small batches and retry (iOS)
+
+**File:** `ios/CarPlaySceneDelegate.swift`
+**Date:** 2026-12-23
+
+CarPlay throws an exception when a navigation call fails and has no completion handler, and every
+call passed `nil`.
+- Every call has a completion handler that logs failures.
+- Pushes and pops run one at a time (`navigate`), so a quick second tap can't push Now Playing twice
+  or pop two screens. A change CarPlay never reports back on stops blocking after 2 s.
+- A new alert replaces the one on screen instead of being presented on top of it.
+- `CarPlayArtworkLoader` loads four covers at a time through `URLSession`, retries failures after
+  5/20/60 s, and corrects saved `file://` paths after an app update moves the container.
+- The scene delegate's disconnect method had the wrong Swift name (`didDisconnect` instead of
+  `didDisconnectInterfaceController`), so iOS never called it and nothing was cleaned up when the
+  car disconnected.
+
+**Upgrade check.** Never pass `completion: nil` to a `CPInterfaceController` call.

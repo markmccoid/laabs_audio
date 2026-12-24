@@ -1,4 +1,4 @@
-import { NativeEventEmitter, NativeModules, Platform } from "react-native";
+import { AppState, NativeEventEmitter, NativeModules, Platform } from "react-native";
 import type { UserBookProgress } from "../api/me-api";
 import { authStore } from "../auth/auth-store";
 import type { HomeShelf } from "../hooks/use-home-shelves";
@@ -23,6 +23,7 @@ import {
 	type CarPlayResumeRecord,
 } from "./carplay-resume-snapshot";
 import { buildCarPlayRateOptions } from "./carplay-rate-options";
+import { createCarPlaySelection } from "./carplay-selection";
 import {
 	buildCarPlayShelves,
 	formatCarPlayTimeLabel,
@@ -63,7 +64,7 @@ const SNAPSHOT_KEY = "carplay-shelves-snapshot-v1";
 // Logged at init so a device capture proves WHICH build is running — a stale
 // install burned a whole hardware test session on 2026-07-03. Bump on every
 // CarPlay-affecting change.
-const CARPLAY_SERVICE_BUILD = "attempt-o-20260722";
+const CARPLAY_SERVICE_BUILD = "attempt-p-20261223";
 
 let initialized = false;
 let isConnected = false;
@@ -73,7 +74,7 @@ let lastPushedChaptersJson = "";
 
 const log = (...args: unknown[]) => {
 	console.log("[CarPlay]", ...args);
-	// Mirror into the device syslog via native NSLog: console.log never
+	// Mirror into the device log via native os_log: console.log never
 	// reaches the phone's log in Release builds, which left hardware tests
 	// blind on the JS side. Visible in Console.app / idevicesyslog as
 	// "[CarPlay][JS] …".
@@ -316,89 +317,37 @@ const pushAfterSnapshot = () => {
 // Event handling
 ////////////////////////////////////////////////////////////
 
-// requestStart is gated by playerService's playback-control intent: while a
-// prior action is settling — including the FULL load of a previously selected
-// book (seconds, when streaming) — it returns {status:"ignored"}. In the car
-// that must not dead-end: remember the latest selection and retry until the
-// gate clears. A newer tap supersedes an older pending one.
-let pendingSelectionId: string | null = null;
-let pendingSelectionAttempt = 0;
-let pendingSelectionBusy = false;
-let lastSelectionAttemptAt = 0;
-const SELECTION_RETRY_MS = 700;
-// A competing start can legitimately hold the playback-control intent for up
-// to the 20s streamed-start timeout; the retry window must outlast it (and the
-// player-service stale-intent recovery at ~22s) or a tap made while another
-// book is still starting dead-ends into an alert. 40 × 700ms ≈ 28s.
-const SELECTION_MAX_ATTEMPTS = 40;
 const RESUME_SNAPSHOT_WRITE_INTERVAL_MS = 10_000;
 let lastResumeSnapshotWriteAt = 0;
 
+const startSelectedBook = createCarPlaySelection({
+	requestStart: (itemId) => playerService.requestStart(itemId),
+	isDownloadedBook: (itemId) =>
+		selectHasPlayableBookDownload(deviceBooksStore.getState(), itemId),
+	auth: authStore,
+	showAlert: (message) => NativeModules.AudioPro?.carPlayShowAlert?.(message),
+	log,
+});
+
 const handleItemSelected = (itemId: string) => {
 	log("book selected", itemId);
-	// A fresh tap supersedes any pending selection and restarts its budget.
-	pendingSelectionId = itemId;
-	pendingSelectionAttempt = 0;
-	void runPendingSelection(itemId);
+	void startSelectedBook(itemId);
 };
 
-// Timer-free retry driver. setTimeout does NOT fire in a headless/background
-// CarPlay launch (verified on hardware 2026-07-03), so retries are also driven
-// by playbackStore updates — native progress events tick the store at ~1 Hz
-// while audio plays, giving an event-driven clock. Called from the store
-// subscription in initCarPlayService.
-const maybeRetryPendingSelection = () => {
-	if (!pendingSelectionId || pendingSelectionBusy) return;
-	if (Date.now() - lastSelectionAttemptAt < SELECTION_RETRY_MS) return;
-	void runPendingSelection(pendingSelectionId);
-};
-
-const isDownloadedBook = (itemId: string) =>
-	selectHasPlayableBookDownload(deviceBooksStore.getState(), itemId);
-
-const showStartFailureAlert = (itemId: string) => {
-	const message = isDownloadedBook(itemId)
-		? "Couldn't start this book"
-		: "Open LAABS on your phone to stream this book";
-	NativeModules.AudioPro?.carPlayShowAlert?.(message);
-};
-
-const runPendingSelection = async (itemId: string) => {
-	if (pendingSelectionId !== itemId) return; // superseded by a newer tap
-	if (pendingSelectionBusy) return;
-	pendingSelectionBusy = true;
-	lastSelectionAttemptAt = Date.now();
-	const attempt = pendingSelectionAttempt;
-	try {
-		const result = await playerService.requestStart(itemId);
-		if (pendingSelectionId !== itemId) return; // superseded while awaiting
-		log("requestStart result", result.status, `attempt ${attempt}`);
-		if (result.status === "ignored") {
-			pendingSelectionAttempt = attempt + 1;
-			if (attempt < SELECTION_MAX_ATTEMPTS) {
-				// Foreground path — in headless launches this timer never fires
-				// and maybeRetryPendingSelection (store-tick driven) takes over.
-				setTimeout(() => {
-					maybeRetryPendingSelection();
-				}, SELECTION_RETRY_MS);
-			} else {
-				log("selection retries exhausted", itemId);
-				pendingSelectionId = null;
-				showStartFailureAlert(itemId);
-			}
-			return;
-		}
-		pendingSelectionId = null;
-		if (result.status !== "accepted" && result.status !== "already_satisfied") {
-			showStartFailureAlert(itemId);
-		}
-	} catch (error) {
-		log("requestStart failed", error);
-		pendingSelectionId = null;
-		showStartFailureAlert(itemId);
-	} finally {
-		pendingSelectionBusy = false;
-	}
+// Temporary: shows in a device log whether JS timers run while the car is connected. A missing
+// "fired" line means that timer stalled. Remove once playback waits no longer depend on them.
+const TIMER_PROBE_DELAYS_MS = [700, 3_000];
+const probeTimers = () => {
+	const startedAt = Date.now();
+	log("timer probe start", `app=${AppState.currentState}`);
+	TIMER_PROBE_DELAYS_MS.forEach((delayMs) => {
+		setTimeout(() => {
+			log(
+				`timer probe ${delayMs}ms fired after ${Date.now() - startedAt}ms`,
+				`app=${AppState.currentState}`,
+			);
+		}, delayMs);
+	});
 };
 
 const handleChapterSelected = (chapterId: number) => {
@@ -432,6 +381,7 @@ export const initCarPlayService = () => {
 				isConnected = true;
 				// Force a fresh push — the native side starts empty on connect.
 				pushAfterSnapshot();
+				probeTimers();
 				break;
 			case "DISCONNECTED":
 				isConnected = false;
@@ -457,14 +407,13 @@ export const initCarPlayService = () => {
 				log("CarPlay already connected at JS startup");
 				isConnected = true;
 				pushAfterSnapshot();
+				probeTimers();
 			}
 		})
 		.catch(() => {});
 
 	// Keep playing indicators + chapters in sync with the player, headless or not.
 	playbackStore.subscribe((state, prevState) => {
-		// Headless retry clock: store updates tick at ~1 Hz during playback.
-		maybeRetryPendingSelection();
 		const now = Date.now();
 		if (
 			state.libraryItemId &&

@@ -51,7 +51,7 @@ Hydration never ran.
 | 4 | Persisted slice doesn't help | `auth-store.ts` `partialize` (end of file) | Only `activeLibraryId/Name/UserKey` + `storedUserId` are zustand-persisted — **serverUrl and tokens are intentionally excluded** (secrets live in SecureStore, session metadata in MMKV `abs.sessions`) |
 | 5 | User taps a non-downloaded book | `src/player/player-service.ts:527` (Attempt F preflight) | `playbackApi.getPlayInfo()` → `absClient` → `authFetch` |
 | 6 | The guard that throws | `src/api/auth-fetch.ts:90–92` | `provider.getServerUrl()` returns `null` → `AuthUnavailableError("Missing server URL", "MISSING_SERVER_URL")` |
-| 7 | UX fallback | `src/carplay/carplay-service.ts:328` | Alert: "Open LAABS on your phone to stream this book" (current playback stays intact since Attempt F) |
+| 7 | UX fallback | `src/carplay/carplay-selection.ts` | Alert naming the cause: sign in on the phone, no connection, or server unreachable (current playback stays intact since Attempt F) |
 
 Two guards *pass* by luck of their defaults, which is why the failure is specifically
 `MISSING_SERVER_URL`:
