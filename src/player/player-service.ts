@@ -146,6 +146,7 @@ import { ListeningTimeTracker } from "@/progress/listening-time-tracker";
 import { localListeningRecorder } from "@/listening-stats/local-listening-recorder";
 import { uploadLocalListening } from "@/listening-stats/local-listening-upload";
 import type { PitchCorrectionQuality, PlaybackQueueItem } from "./types";
+import { clearReliableTimer, setReliableTimeout, type ReliableTimer } from "../utils/reliable-timer";
 
 const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const PAUSE_SYNC_DEDUPE_WINDOW_MS = 2000;
@@ -172,6 +173,11 @@ const PLAY_METHOD_TRANSCODE = 2;
 /** Native could not land on the start position, although the stream itself opened. */
 const isIncompleteSeekFailure = (error: unknown) =>
   error instanceof Error && /seek did not complete/i.test(error.message);
+
+/** Native lost its player. A failed position save also reports ERROR, but must not be rebuilt over. */
+const isRecoverableTransportFailure = (status: { state?: AudioEngineStatus["state"]; reason?: string }) =>
+  status.state === "ERROR" && !status.reason?.includes("storage") &&
+  status.reason !== "listening-position-save-failed" && status.reason !== "position-save-failed";
 
 const isDirectPlayEligibleForHlsFallback = (
   session: Pick<AudiobookSession, "playMethod" | "audioTracks"> | null | undefined,
@@ -312,14 +318,14 @@ export type BookmarkRelocationUndoToken = {
 const secondsToMs = (value: number) => Math.max(0, Math.round(value * 1000));
 const msToSeconds = (value: number) => Math.max(0, Math.floor(value / 1000));
 const raceWithTimeout = <T>(request: Promise<T>, timeoutMs: number): Promise<T | null> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: ReliableTimer | undefined;
   return Promise.race([
     request,
     new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), timeoutMs);
+      timer = setReliableTimeout(() => resolve(null), timeoutMs);
     }),
   ]).finally(() => {
-    if (timer) clearTimeout(timer);
+    if (timer) clearReliableTimer(timer);
   });
 };
 const clampPlaybackRate = (rate: number) => {
@@ -416,7 +422,7 @@ type ActiveStreamSessionRecord = {
 // Orchestrates playback between the UI, store, and audio engine.
 class PlayerService {
   private playbackActionEpoch = 0;
-  private playbackAttempt: { epoch: number; controller: AbortController; deadline: number; timer: ReturnType<typeof setTimeout>; detach: () => void } | null = null;
+  private playbackAttempt: { epoch: number; controller: AbortController; deadline: number; timer: ReliableTimer; detach: () => void } | null = null;
 
   private beginPlaybackAttempt(
     signal?: AbortSignal,
@@ -430,7 +436,7 @@ class PlayerService {
     const attempt = {
       epoch: this.playbackActionEpoch, controller,
       deadline: Date.now() + timeoutMs,
-      timer: setTimeout(() => abortPlaybackAttempt(controller, new StreamedPlaybackStartFailureError()), timeoutMs),
+      timer: setReliableTimeout(() => abortPlaybackAttempt(controller, new StreamedPlaybackStartFailureError()), timeoutMs),
       detach: () => signal?.removeEventListener("abort", abort),
     };
     this.playbackAttempt = attempt;
@@ -439,7 +445,7 @@ class PlayerService {
 
   private finishPlaybackAttempt(attempt = this.playbackAttempt) {
     if (!attempt) return;
-    clearTimeout(attempt.timer);
+    clearReliableTimer(attempt.timer);
     attempt.detach();
     if (this.playbackAttempt === attempt) this.playbackAttempt = null;
   }
@@ -539,7 +545,7 @@ class PlayerService {
   private playbackRequestRevision = 0;
   private transportAbort = new AbortController();
   private preparation: {
-    libraryItemId: string; episodeId: string | null; promise: Promise<void>;
+    libraryItemId: string; episodeId: string | null; promise: Promise<void>; keepLoadedOnFailure: boolean;
   } | null = null;
   private activePreparationTarget: {
     libraryItemId: string; episodeId: string | null; explicitlyRequested: boolean;
@@ -586,7 +592,15 @@ class PlayerService {
     }
     const accepted = this.beginPlaybackControlIntent({ kind: requestedState === "playing" ? "play" : "pause",
       libraryItemId: state.libraryItemId, episodeId: state.episodeId, requestedAudibleState: requestedState });
-    if (accepted.status === "accepted" && state.playbackState === requestedState) this.finishPlaybackControlIntent(accepted.intentId);
+    if (accepted.status !== "accepted") return;
+    if (state.playbackState === requestedState) this.finishPlaybackControlIntent(accepted.intentId);
+    if (requestedState !== "playing") return;
+    // A stream that failed while paused stays on Now Playing with no native player behind it.
+    const epoch = this.playbackActionEpoch;
+    const snapshot = await withPlaybackStartTimeout(this.engine.getPlaybackSnapshot?.() ?? Promise.resolve(null), 2_000).catch(() => null);
+    if (epoch !== this.playbackActionEpoch || !snapshot || !isRecoverableTransportFailure(snapshot)) return;
+    await this.recoverStream();
+    this.finishPlaybackControlIntent(accepted.intentId);
   }
 
   private async awaitTransportStep<T>(
@@ -617,10 +631,10 @@ class PlayerService {
   private initialized = false;
   private localStreamFallbackInFlight = false;
   private playbackStartAttemptId = 0;
-  private playbackControlIntentClearTimeout: ReturnType<typeof setTimeout> | null = null;
+  private playbackControlIntentClearTimeout: ReliableTimer | null = null;
   private pendingSkipBurst: SkipBurst | null = null;
-  private skipBurstSettleTimeout: ReturnType<typeof setTimeout> | null = null;
-  private skipBurstMaxTimeout: ReturnType<typeof setTimeout> | null = null;
+  private skipBurstSettleTimeout: ReliableTimer | null = null;
+  private skipBurstMaxTimeout: ReliableTimer | null = null;
   private skipSeekInFlight: Promise<void> | null = null;
   /** Counts started seeks, so a finished one can tell whether a newer one replaced it. */
   private seekSerial = 0;
@@ -911,14 +925,14 @@ class PlayerService {
     return new Promise<void>((resolve) => {
       if (settled() || signal.aborted) { resolve(); return; }
       const finish = () => {
-        clearTimeout(timer);
+        clearReliableTimer(timer);
         unsubscribeAuth();
         unsubscribePlayback();
         signal.removeEventListener("abort", finish);
         resolve();
       };
       const check = () => { if (settled()) finish(); };
-      const timer = setTimeout(finish, Math.max(0, timeoutMs));
+      const timer = setReliableTimeout(finish, Math.max(0, timeoutMs));
       const unsubscribeAuth = authStore.subscribe(check);
       const unsubscribePlayback = playbackStore.subscribe(check);
       signal.addEventListener("abort", finish, { once: true });
@@ -965,7 +979,7 @@ class PlayerService {
     this.transportStale = true;
     this.closeProvisionalSession(sessionId);
     this.clearActiveStreamSession();
-    await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
+    await withPlaybackStartTimeout(this.engine.unload({ keepNowPlaying: true }), 2_000).catch(() => undefined);
   }
 
   /**
@@ -988,7 +1002,7 @@ class PlayerService {
     this.streamRecoveryInFlight = true;
     const current = () => epoch === this.playbackActionEpoch && !controller.signal.aborted &&
       ownerId === resolveListeningOwnerKey(itemId) && this.wantedPlayback;
-    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    let deadlineTimer: ReliableTimer | undefined;
     const aborted = new Promise<never>((_, reject) => {
       controller.signal.addEventListener("abort", () => {
         reject(new Error("Stream recovery cancelled or timed out"));
@@ -997,13 +1011,13 @@ class PlayerService {
     // Waiting for the network has its own limit; this bounds only active work. It is also
     // checked by native monotonic heartbeats when JS timers were suspended.
     const disarmBackstop = () => {
-      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (deadlineTimer) clearReliableTimer(deadlineTimer);
       deadlineTimer = undefined;
       if (this.recoveryAbort === controller) this.recoveryMonotonicDeadline = null;
     };
     const armBackstop = async () => {
       disarmBackstop();
-      deadlineTimer = setTimeout(() => controller.abort(), STREAM_RECOVERY_BACKSTOP_MS);
+      deadlineTimer = setReliableTimeout(() => controller.abort(), STREAM_RECOVERY_BACKSTOP_MS);
       const snapshot = await Promise.race([nativeListeningPosition.snapshot(), aborted]);
       this.recoveryMonotonicDeadline = snapshot?.monotonicTimeMs != null
         ? snapshot.monotonicTimeMs + STREAM_RECOVERY_BACKSTOP_MS : null;
@@ -1164,7 +1178,7 @@ class PlayerService {
     requestedAudibleState: "playing" | "paused";
   }): PlaybackControlResult {
     if (this.playbackControlIntentClearTimeout) {
-      clearTimeout(this.playbackControlIntentClearTimeout);
+      clearReliableTimer(this.playbackControlIntentClearTimeout);
       this.playbackControlIntentClearTimeout = null;
     }
 
@@ -1177,7 +1191,7 @@ class PlayerService {
       requestedAudibleState: payload.requestedAudibleState,
       startedAt: Date.now(),
     });
-    this.playbackControlIntentClearTimeout = setTimeout(() => {
+    this.playbackControlIntentClearTimeout = setReliableTimeout(() => {
       this.playbackControlIntentClearTimeout = null;
       this.reconcilePlaybackDeadline();
     }, PLAYBACK_CONTROL_INTENT_STALE_MS);
@@ -1202,7 +1216,7 @@ class PlayerService {
   private clearPlaybackControlIntent(intentId: string) {
     const activeIntent = playbackStore.getState().playbackControlIntent;
     if (activeIntent?.id === intentId) {
-      if (this.playbackControlIntentClearTimeout) clearTimeout(this.playbackControlIntentClearTimeout);
+      if (this.playbackControlIntentClearTimeout) clearReliableTimer(this.playbackControlIntentClearTimeout);
       this.playbackControlIntentClearTimeout = null;
       playbackStore.getState().actions.setPlaybackControlIntent(null);
     }
@@ -1226,11 +1240,11 @@ class PlayerService {
 
   private clearSkipBurstTimers() {
     if (this.skipBurstSettleTimeout) {
-      clearTimeout(this.skipBurstSettleTimeout);
+      clearReliableTimer(this.skipBurstSettleTimeout);
       this.skipBurstSettleTimeout = null;
     }
     if (this.skipBurstMaxTimeout) {
-      clearTimeout(this.skipBurstMaxTimeout);
+      clearReliableTimer(this.skipBurstMaxTimeout);
       this.skipBurstMaxTimeout = null;
     }
   }
@@ -1256,16 +1270,16 @@ class PlayerService {
     if (!burst) return;
 
     if (this.skipBurstSettleTimeout) {
-      clearTimeout(this.skipBurstSettleTimeout);
+      clearReliableTimer(this.skipBurstSettleTimeout);
     }
-    this.skipBurstSettleTimeout = setTimeout(() => {
+    this.skipBurstSettleTimeout = setReliableTimeout(() => {
       this.skipBurstSettleTimeout = null;
       void this.flushPendingSkipBurst();
     }, SKIP_BURST_SETTLE_MS);
 
     if (!this.skipBurstMaxTimeout) {
       const remainingMaxMs = Math.max(0, SKIP_BURST_MAX_MS - (Date.now() - burst.startedAt));
-      this.skipBurstMaxTimeout = setTimeout(() => {
+      this.skipBurstMaxTimeout = setReliableTimeout(() => {
         this.skipBurstMaxTimeout = null;
         void this.flushPendingSkipBurst();
       }, remainingMaxMs);
@@ -1328,7 +1342,7 @@ class PlayerService {
     let lastPositionMs = initialTrackPositionMs;
 
     while (Date.now() - startedAt < LOCAL_PLAYBACK_PROGRESS_TIMEOUT_MS) {
-      await new Promise((resolve) => setTimeout(resolve, LOCAL_PLAYBACK_PROGRESS_POLL_INTERVAL_MS));
+      await new Promise<void>((resolve) => setReliableTimeout(resolve, LOCAL_PLAYBACK_PROGRESS_POLL_INTERVAL_MS));
       const positionMs = await this.engine.getPositionMs();
       lastPositionMs = positionMs;
       if (positionMs >= initialTrackPositionMs + LOCAL_PLAYBACK_PROGRESS_MIN_DELTA_MS) {
@@ -1346,7 +1360,7 @@ class PlayerService {
     if (this.initialized) return;
     this.initialized = true;
     if (this.playbackControlIntentClearTimeout) {
-      clearTimeout(this.playbackControlIntentClearTimeout);
+      clearReliableTimer(this.playbackControlIntentClearTimeout);
       this.playbackControlIntentClearTimeout = null;
     }
     playbackStore.getState().actions.setPlaybackControlIntent(null);
@@ -2217,6 +2231,22 @@ class PlayerService {
         return;
       }
       if (error instanceof PlaybackStorageFailureError) { this.closeProvisionalSession(createdStreamSessionId); throw error; }
+      // A stale transport no longer holds the store's book, so there would be nothing to go back to.
+      if (controlledPreparation && this.preparation?.keepLoadedOnFailure && !tornDownExistingPlayback && !this.transportStale) {
+        const loaded = playbackStore.getState();
+        if (loaded.libraryItemId && loaded.libraryItemId !== libraryItemId && loaded.queue.length) {
+          if (streamMetrics) {
+            this.logStreamStartMetrics("failed", streamMetrics, {
+              stage: streamFailureStage,
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          }
+          this.closeProvisionalSession(createdStreamSessionId);
+          if (loaded.playbackState === "playing" || loaded.playbackState === "loading") loaded.actions.setPlaybackState("paused");
+          this.publishPlaybackRequest("paused", { libraryItemId: loaded.libraryItemId, episodeId: loaded.episodeId });
+          throw error;
+        }
+      }
       if (!tornDownExistingPlayback && existingState.queue.length && !controlledPreparation) {
         this.closeProvisionalSession(createdStreamSessionId);
         if (suppressErrorState) return;
@@ -2345,15 +2375,15 @@ class PlayerService {
     let settled = false;
     let grantedProgressGrace = false;
     let currentTimeoutMs = payload.initialTimeoutMs;
-    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-    let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+    let deadlineTimer: ReliableTimer | undefined;
+    let hedgeTimer: ReliableTimer | undefined;
     const hedgeState: {
       warmed: Promise<{ ok: true; value: StreamStartSession } | { ok: false; error: unknown }> | null;
     } = { warmed: null };
 
     const cleanupTimers = () => {
-      if (deadlineTimer) clearTimeout(deadlineTimer);
-      if (hedgeTimer) clearTimeout(hedgeTimer);
+      if (deadlineTimer) clearReliableTimer(deadlineTimer);
+      if (hedgeTimer) clearReliableTimer(hedgeTimer);
       deadlineTimer = undefined;
       hedgeTimer = undefined;
       payload.parentSignal?.removeEventListener("abort", onParentAbort);
@@ -2367,10 +2397,10 @@ class PlayerService {
     };
 
     const scheduleDeadline = (timeoutMs: number) => {
-      if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (deadlineTimer) clearReliableTimer(deadlineTimer);
       if (settled || directPlayAbort.signal.aborted) return;
       const remaining = Math.max(0, startedAt + timeoutMs - Date.now());
-      deadlineTimer = setTimeout(() => {
+      deadlineTimer = setReliableTimeout(() => {
         if (settled || directPlayAbort.signal.aborted) return;
         if (!grantedProgressGrace && this.engine.hasPreparationProgress?.()) {
           grantedProgressGrace = true;
@@ -2400,7 +2430,7 @@ class PlayerService {
     };
     const scheduleHedge = (delayMs: number, onDue: () => void) => {
       const latestMs = Math.max(0, currentTimeoutMs - 500);
-      hedgeTimer = setTimeout(onDue, Math.max(0, startedAt + Math.min(delayMs, latestMs) - Date.now()));
+      hedgeTimer = setReliableTimeout(onDue, Math.max(0, startedAt + Math.min(delayMs, latestMs) - Date.now()));
     };
     scheduleHedge(HLS_HEDGE_WARMUP_DELAY_MS, () => {
       const moovSizeBytes = streamHlsPolicy.getStoredRecord(
@@ -2948,7 +2978,7 @@ class PlayerService {
     // Permanent native evidence includes intentional backward revisions. Never
     // choose a larger cache position over a committed native receipt.
     const preservedPositionMs = record?.positionMs ?? payload.currentTimeMs;
-    await withPlaybackStartTimeout(this.engine.unload(), 2_000).catch(() => undefined);
+    await withPlaybackStartTimeout(this.engine.unload({ keepNowPlaying: true }), 2_000).catch(() => undefined);
     if (epoch !== this.playbackActionEpoch) return;
     playbackStore.getState().actions.resetAfterFailedStart({
       libraryItemId: payload.libraryItemId,
@@ -4582,7 +4612,8 @@ class PlayerService {
   }
 
   private async requestTarget(libraryItemId: string, episodeId: string | null,
-    options?: { episodeTitle?: string | null; podcastTitle?: string | null }, fromNative = false): Promise<PlaybackControlResult> {
+    options?: { episodeTitle?: string | null; podcastTitle?: string | null }, fromNative = false,
+    keepLoadedOnFailure = false): Promise<PlaybackControlResult> {
     invalidateBookmarkRelocationUndo();
     this.clearStaleServerUnreachable();
     const state = playbackStore.getState();
@@ -4606,7 +4637,7 @@ class PlayerService {
     const accepted = this.beginPlaybackControlIntent({ kind: "start", libraryItemId, episodeId, requestedAudibleState: "playing" });
     if (accepted.status !== "accepted") return accepted;
     state.actions.setIsPreparingPlayback(true);
-    const preparation = { libraryItemId, episodeId, promise: Promise.resolve() };
+    const preparation = { libraryItemId, episodeId, promise: Promise.resolve(), keepLoadedOnFailure };
     this.preparation = preparation;
     preparation.promise = Promise.resolve().then(async () => {
       if (this.preparation !== preparation) return;
@@ -4629,8 +4660,12 @@ class PlayerService {
     }
   }
 
-  async requestStart(libraryItemId: string): Promise<PlaybackControlResult> {
-    return this.requestTarget(libraryItemId, null);
+  /**
+   * By default a failed start leaves the new book selected, so Play retries it. With
+   * `keepLoadedOnFailure`, a start that fails before replacing the loaded book leaves that one, paused.
+   */
+  async requestStart(libraryItemId: string, options?: { keepLoadedOnFailure?: boolean }): Promise<PlaybackControlResult> {
+    return this.requestTarget(libraryItemId, null, undefined, false, options?.keepLoadedOnFailure);
   }
 
   async requestStartEpisode(libraryItemId: string, episodeId: string,
@@ -6854,9 +6889,7 @@ class PlayerService {
     if (this.recoveryMonotonicDeadline !== null && status.monotonicTimeMs != null &&
         status.monotonicTimeMs >= this.recoveryMonotonicDeadline) this.recoveryAbort?.abort();
 
-    if (status.reason === "stalled" || status.reason === "media_services_reset" ||
-        (status.state === "ERROR" && !status.reason?.includes("storage") &&
-          status.reason !== "listening-position-save-failed" && status.reason !== "position-save-failed")) {
+    if (status.reason === "stalled" || status.reason === "media_services_reset" || isRecoverableTransportFailure(status)) {
       this.runPlaybackFollowUp("stream-recovery", () => this.recoverStream());
     }
 

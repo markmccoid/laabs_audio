@@ -21,6 +21,7 @@ import {
   PlaybackStorageFailureError,
 } from "./playback-start-attempt";
 import type { PlaybackSource } from "./types";
+import { clearReliableTimer, setReliableTimeout } from "../utils/reliable-timer";
 
 /**
  * - `slow_direct_play`: remembered for the current network only.
@@ -426,7 +427,7 @@ export const probeMp4MoovLayout = async (
   const onParentAbort = () => controller.abort();
   if (options?.signal?.aborted) return null;
   options?.signal?.addEventListener("abort", onParentAbort, { once: true });
-  const timer = setTimeout(() => controller.abort(), options?.timeoutMs ?? MP4_PROBE_TIMEOUT_MS);
+  const timer = setReliableTimeout(() => controller.abort(), options?.timeoutMs ?? MP4_PROBE_TIMEOUT_MS);
 
   try {
     const head = await fetchMp4Range(source, 0, MP4_PROBE_HEAD_BYTES, fetchImpl, controller.signal);
@@ -466,7 +467,7 @@ export const probeMp4MoovLayout = async (
   } catch {
     return null;
   } finally {
-    clearTimeout(timer);
+    clearReliableTimer(timer);
     options?.signal?.removeEventListener("abort", onParentAbort);
   }
 };

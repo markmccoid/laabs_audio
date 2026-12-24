@@ -8,6 +8,7 @@ import { playerService } from "./player-service";
 import { buildPlaybackQueue } from "./queue";
 import { PlaybackStorageFailureError } from "./playback-start-attempt";
 import { streamHlsPolicy } from "./stream-hls-policy";
+import { clearReliableTimer } from "../utils/reliable-timer";
 
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "listener" }));
 jest.mock("../progress/native-listening-position", () => ({
@@ -61,6 +62,7 @@ describe("streamed playback from API metadata through retry", () => {
     playbackStore.getState().actions.setListeningIdentity({ ownerId: "listener" });
     service.cancelStreamRecovery();
     service.wantedPlayback = false;
+    service.transportStale = false;
     service.temporaryPlaybackSession = null;
     engine = { load: jest.fn(async () => ({ positionMs: 180_000, loadId: "confirmed" })),
       play: jest.fn(async () => undefined), pause: jest.fn(async () => undefined),
@@ -79,7 +81,7 @@ describe("streamed playback from API metadata through retry", () => {
     await Promise.allSettled(requests);
     service.cancelStreamRecovery();
     service.finishPlaybackAttempt();
-    clearTimeout(service.playbackControlIntentClearTimeout);
+    clearReliableTimer(service.playbackControlIntentClearTimeout);
     jest.restoreAllMocks();
   });
 
@@ -377,8 +379,60 @@ describe("streamed playback from API metadata through retry", () => {
     await expect(playerService.requestStart("metadata-missing-book")).rejects.toMatchObject({ name: "StreamedPlaybackStartFailureError" });
     expect(playbackStore.getState()).toMatchObject({ libraryItemId: "metadata-missing-book", requestedPlaybackState: "paused",
       queue: [], playbackState: "error", isPreparingPlayback: false, positionMs: 0, error: expect.any(String) });
-    expect(engine.unload).toHaveBeenCalled();
+    expect(engine.unload).toHaveBeenCalledWith({ keepNowPlaying: true });
     expect(engine.play).not.toHaveBeenCalled();
+  });
+
+  it("can go back to the loaded book, paused, when a start fails before replacing it", async () => {
+    seedLoaded("playing");
+    jest.mocked(playbackApi.getPlayInfo).mockRejectedValueOnce(new Error("metadata unavailable"));
+    await expect(playerService.requestStart("other-book", { keepLoadedOnFailure: true })).rejects.toThrow();
+    expect(playbackStore.getState()).toMatchObject({ libraryItemId: "book", sessionId: "loaded-session", positionMs: 180_000,
+      playbackState: "paused", requestedPlaybackState: "paused", isPreparingPlayback: false, error: null });
+    expect(engine.setRequestedPlaybackState).toHaveBeenLastCalledWith("paused", "book");
+    expect(engine.unload).not.toHaveBeenCalled();
+    await until(() => !playbackStore.getState().playbackControlIntent);
+    await playerService.requestPlay();
+    expect(engine.load).not.toHaveBeenCalled();
+    expect(playbackStore.getState()).toMatchObject({ libraryItemId: "book", playbackState: "playing" });
+  });
+
+  it("Play in the car reloads the kept book when its own stream failed too", async () => {
+    seedLoaded("playing");
+    service.recoveryFailedEpoch = -1;
+    jest.mocked(playbackApi.getPlayInfo).mockRejectedValueOnce(new Error("metadata unavailable"));
+    await expect(playerService.requestStart("other-book", { keepLoadedOnFailure: true })).rejects.toThrow();
+    engine.getPlaybackSnapshot = jest.fn(async () => ({ state: "ERROR", reason: "item-failed" }));
+    await service.handleNativePlaybackRequest("playing");
+    expect(playbackApi.getPlayInfo).toHaveBeenLastCalledWith("book", expect.anything());
+    expect(engine.load).toHaveBeenCalledTimes(1);
+    expect(engine.load.mock.calls[0][1].initialPositionMs).toBe(180_000);
+    expect(playbackStore.getState()).toMatchObject({ libraryItemId: "book", playbackState: "playing",
+      requestedPlaybackState: "playing", positionMs: 180_000, playbackControlIntent: null });
+  });
+
+  it.each([
+    ["a healthy paused player", { state: "PAUSED", reason: "user-pause" }],
+    ["a failed position save", { state: "ERROR", reason: "position-save-failed" }],
+  ])("system Play does not reload the stream after %s", async (_name, snapshot) => {
+    seedLoaded("paused");
+    service.recoveryFailedEpoch = -1;
+    engine.getPlaybackSnapshot = jest.fn(async () => snapshot);
+    await service.handleNativePlaybackRequest("playing");
+    expect(playbackApi.getPlayInfo).not.toHaveBeenCalled();
+    expect(engine.load).not.toHaveBeenCalled();
+  });
+
+  it("keeps the failed book selected when an earlier start already abandoned the loaded one", async () => {
+    seedLoaded("playing");
+    const pending = metadata("abandoned-session");
+    jest.mocked(playbackApi.getPlayInfo).mockReturnValueOnce(pending.result)
+      .mockRejectedValueOnce(new Error("metadata unavailable"));
+    const first = track(playerService.requestStart("first-book", { keepLoadedOnFailure: true })).catch((error) => error);
+    await until(() => jest.mocked(playbackApi.getPlayInfo).mock.calls.length === 1);
+    await expect(playerService.requestStart("second-book", { keepLoadedOnFailure: true })).rejects.toThrow();
+    await first;
+    expect(playbackStore.getState()).toMatchObject({ libraryItemId: "second-book", queue: [], playbackState: "error" });
   });
 
   it("reports missing audio after metadata succeeds and retries with a fresh source at saved progress", async () => {

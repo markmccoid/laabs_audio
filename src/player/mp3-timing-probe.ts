@@ -18,6 +18,7 @@
 import { Platform } from "react-native";
 import { createMMKV } from "react-native-mmkv";
 import type { PlaybackSource } from "./types";
+import { clearReliableTimer, setReliableTimeout } from "../utils/reliable-timer";
 
 export type Mp3Classification =
   | { kind: "need-more"; offset: number }
@@ -183,7 +184,7 @@ const fetchRange = async (
 
 const probe = async (source: PlaybackSource, deps: Required<Pick<ProbeDeps, "fetchImpl" | "timeoutMs">>): Promise<{ precise: boolean; reason: string; definitive: boolean }> => {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), deps.timeoutMs);
+  const timer = setReliableTimeout(() => controller.abort(), deps.timeoutMs);
   try {
     const head = await fetchRange(source, 0, FIRST_RANGE_BYTES, deps.fetchImpl, controller.signal);
     if (!head) return { precise: false, reason: "server did not honour the range request", definitive: false };
@@ -202,7 +203,7 @@ const probe = async (source: PlaybackSource, deps: Required<Pick<ProbeDeps, "fet
   } catch (error) {
     return { precise: false, reason: `probe failed: ${error instanceof Error ? error.message : String(error)}`, definitive: false };
   } finally {
-    clearTimeout(timer);
+    clearReliableTimer(timer);
   }
 };
 

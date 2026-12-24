@@ -74,6 +74,15 @@ class AudioPro: RCTEventEmitter {
 	private var currentPlaybackSpeed: Float = 1.0
 	private var currentTrack: NSDictionary?
 	private var lastArtworkUrl: URL?
+	/// The last book tapped in the car, until it plays.
+	private var tappedBook: CarPlayBook?
+	/// The loaded track's Now Playing info, kept while the tapped book is shown in its place.
+	private var displacedNowPlayingInfo: [String: Any]?
+	/// The tapped book's small cover, made once per tap so that redrawing Now Playing does not reload it.
+	private var tappedBookArtwork: MPMediaItemArtwork?
+	private var isTappedBookHeard = false
+	/// Set by a tap in the car while no play/pause handlers exist. See `isQueuedBeforeTap`.
+	private var ignoreQueuedCommandsUntil: TimeInterval = 0
 	private var lastPublishedCarPlayDefaultPlaybackRate: Float?
 	// Mirrors the rate presets JS pushes via carPlaySetRates. CarPlay's
 	// CPNowPlayingPlaybackRateButton only renders a real "N×" label when
@@ -434,11 +443,19 @@ class AudioPro: RCTEventEmitter {
 
 	@objc private func handleCarPlayItemSelected(_ notification: Notification) {
 		guard let itemId = notification.userInfo?[CarPlayNotification.itemIdKey] as? String else { return }
+		tappedBook = notification.userInfo?[CarPlayNotification.bookKey] as? CarPlayBook
+		tappedBookArtwork = nil
+		isTappedBookHeard = itemId == requestedPlayback.loadedTargetId && player?.timeControlStatus == .playing
+		if !isRemoteCommandCenterSetup {
+			ignoreQueuedCommandsUntil = ProcessInfo.processInfo.systemUptime + 0.5
+		}
 		sendCarPlayEvent(["type": "ITEM_SELECTED", "itemId": itemId])
+		if let pendingBook { showPendingBook(pendingBook) }
 	}
 
 	@objc private func handleCarPlayChapterSelected(_ notification: Notification) {
-		guard let chapterId = notification.userInfo?[CarPlayNotification.itemIdKey] as? Int else { return }
+		// Until the tapped book loads, the chapters are still the previous book's.
+		guard let chapterId = notification.userInfo?[CarPlayNotification.itemIdKey] as? Int, pendingBook == nil else { return }
 		sendCarPlayEvent(["type": "CHAPTER_SELECTED", "chapterId": chapterId])
 	}
 
@@ -466,6 +483,17 @@ class AudioPro: RCTEventEmitter {
 			refreshCarPlayPlaybackRateCommand(values)
 		}
 		CarPlayCoordinator.shared.setRates(parsed)
+	}
+
+	/// Resolves after the delay. JS timers stop while the app is open in the car and the phone's
+	/// screen is off; this one runs on the main queue (src/utils/reliable-timer.ts).
+	@objc(wakeAfter:withResolver:withRejecter:)
+	func wakeAfter(
+		_ delayMs: Double,
+		withResolver resolve: @escaping RCTPromiseResolveBlock,
+		withRejecter reject: @escaping RCTPromiseRejectBlock
+	) {
+		DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delayMs) / 1000) { resolve(nil) }
 	}
 
 	@objc(carPlayLog:)
@@ -1305,6 +1333,7 @@ class AudioPro: RCTEventEmitter {
     }
     private func playPrepared(track: NSDictionary, options: NSDictionary) {
         isPreparingLoad = false
+        displacedNowPlayingInfo = nil
         lastLoadOptions = options
         let loadStartNow = ProcessInfo.processInfo.systemUptime
         loadStartedAt = loadStartNow
@@ -1406,7 +1435,9 @@ class AudioPro: RCTEventEmitter {
 			// Clear the prior cover when switching to a different artwork URI (or none) so a
 			// failed/slow fetch never leaves the previous book's cover on Now Playing.
 			if artworkUrl == nil || artworkUrl != self.lastArtworkUrl {
-				nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
+				// The small CarPlay cover stands in until this book's own artwork arrives.
+				let tappedBook = self.tappedBook.flatMap { $0.id == self.requestedPlayback.loadedTargetId ? $0 : nil }
+				nowPlayingInfo[MPMediaItemPropertyArtwork] = tappedBook.flatMap(self.carPlayArtwork(for:))
 				self.lastArtworkUrl = nil
 			}
 			if let album = album {
@@ -1550,19 +1581,21 @@ class AudioPro: RCTEventEmitter {
 				self?.log("Artwork unavailable; continuing without it")
 				DispatchQueue.main.async {
 					guard let self, self.loadSerial == artworkLoadSerial else { return }
-					var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
-					currentInfo.removeValue(forKey: MPMediaItemPropertyArtwork)
+					// The previous book's cover was already cleared when this load began.
 					self.lastArtworkUrl = nil
-					MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
 				}
 				return
 			}
-			let mpmArtwork = MPMediaItemArtwork(boundsSize: image.size, requestHandler: { _ in image })
+			let mpmArtwork = Self.newArtwork(from: image)
 			DispatchQueue.main.async {
 				guard let self, self.loadSerial == artworkLoadSerial else { return }
+				self.lastArtworkUrl = artworkUrl
+				if self.displacedNowPlayingInfo != nil {
+					self.displacedNowPlayingInfo?[MPMediaItemPropertyArtwork] = mpmArtwork
+					return
+				}
 				var currentInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
 				currentInfo[MPMediaItemPropertyArtwork] = mpmArtwork
-				self.lastArtworkUrl = artworkUrl
 				MPNowPlayingInfoCenter.default().nowPlayingInfo = currentInfo
 			}
 		}
@@ -1771,6 +1804,8 @@ class AudioPro: RCTEventEmitter {
             self.publishRequestedPlayback()
             if state == "paused" || self.requestedPlayback.targetId != self.requestedPlayback.loadedTargetId {
                 self.pauseRequested()
+            } else if self.displacedNowPlayingInfo != nil {
+                self.refreshNowPlayingInfoForCurrentConfiguration()
             }
         }
     }
@@ -1800,7 +1835,7 @@ class AudioPro: RCTEventEmitter {
 			self.stopTimer()
 			self.sendPausedStateEvent()
 			self.updateNowPlayingInfo(
-				time: self.player?.currentTime().seconds ?? 0,
+				time: self.player?.currentTime().seconds,
 				rate: 0,
 				playbackState: .paused
 			)
@@ -1890,11 +1925,20 @@ class AudioPro: RCTEventEmitter {
 		resetInternal(STATE_IDLE)
 	}
 
+	/// clear() for a start or stream that failed while its book stays selected: Now Playing keeps
+	/// showing that book, paused, so Play can retry it.
+	@objc(clearKeepingNowPlaying)
+	func clearKeepingNowPlaying() {
+		log("Clear called, keeping Now Playing")
+		resetInternal(STATE_IDLE, keepNowPlaying: true)
+	}
+
 	/// Shared internal function that performs the teardown and emits the correct state.
 	/// Used by both clear() and error transitions.
 	/// - Parameter finalState: The state to emit after resetting (IDLE or ERROR)
-    private func resetInternal(_ finalState: String) {
-        if !Thread.isMainThread { runOnMain { self.resetInternal(finalState) }; return }
+	/// - Parameter keepNowPlaying: Keep the loaded book on Now Playing if it is still the requested one
+    private func resetInternal(_ finalState: String, keepNowPlaying: Bool = false) {
+        if !Thread.isMainThread { runOnMain { self.resetInternal(finalState, keepNowPlaying: keepNowPlaying) }; return }
         loadSerial += 1
         let resetSerial = loadSerial
         shouldBePlaying = false
@@ -1903,10 +1947,10 @@ class AudioPro: RCTEventEmitter {
         captureListeningPosition(reason: finalState == STATE_ERROR ? "player-error" : "teardown") { result in
             if case .failure(let error) = result { self.savingFailed(error, generation: self.listeningLease?.generation); return }
             guard self.loadSerial == resetSerial else { return }
-            self.resetAfterCheckpoint(finalState)
+            self.resetAfterCheckpoint(finalState, keepNowPlaying: keepNowPlaying)
         }
     }
-    private func resetAfterCheckpoint(_ finalState: String) {
+    private func resetAfterCheckpoint(_ finalState: String, keepNowPlaying: Bool) {
         captureEnabled = false
         isPreparingLoad = false
         initialSeekPending = false
@@ -1930,7 +1974,7 @@ class AudioPro: RCTEventEmitter {
 
 		// Release resources and remove observers
 		// We've already cleared currentTrack, so we don't need to do it again in cleanup
-		cleanup(emitStateChange: false, clearTrack: false)
+		cleanup(emitStateChange: false, clearTrack: false, keepNowPlaying: keepNowPlaying)
 
 		// Emit the final state
 		// Explicitly pass nil as the track parameter to ensure the state is emitted consistently
@@ -1941,7 +1985,8 @@ class AudioPro: RCTEventEmitter {
 	/// This is used when switching tracks or recovering from an error.
 	/// - Parameter emitStateChange: Whether to emit a STOPPED state change event (default: true)
 	/// - Parameter clearTrack: Whether to clear the currentTrack (default: true)
-	@objc func cleanup(emitStateChange: Bool = true, clearTrack: Bool = true) {
+	/// - Parameter keepNowPlaying: Keep the loaded book on Now Playing if it is still the requested one
+	@objc func cleanup(emitStateChange: Bool = true, clearTrack: Bool = true, keepNowPlaying: Bool = false) {
 		log("Cleanup", "emitStateChange:", emitStateChange, "clearTrack:", clearTrack)
 
         listeningTimer?.invalidate(); listeningTimer = nil
@@ -2004,6 +2049,19 @@ class AudioPro: RCTEventEmitter {
 		// Clear the now playing info and remote control events
 		DispatchQueue.main.async {
 			self.lastArtworkUrl = nil
+			// After an error the loaded book is still selected in JS, so a failed start can return to it.
+			if !self.isInErrorState { self.displacedNowPlayingInfo = nil }
+			// Loading, or failed with nothing to go back to: keep its title, cover and Play button.
+			if let pendingBook = self.pendingBook {
+				self.showPendingBook(pendingBook)
+				return
+			}
+			// Without this, a stream that dies on a lost network blanks the car screen and removes Play.
+			let isRequestedBook = self.requestedPlayback.loadedTargetId == self.requestedPlayback.targetId
+			if self.isInErrorState || (keepNowPlaying && isRequestedBook) {
+				self.updateNowPlayingInfo(rate: 0, playbackState: .paused)
+				return
+			}
 			MPNowPlayingInfoCenter.default().nowPlayingInfo = [:]
 			UIApplication.shared.endReceivingRemoteControlEvents()
 			self.removeRemoteTransportControls()
@@ -2266,6 +2324,7 @@ class AudioPro: RCTEventEmitter {
         sendStateEvent(state: state, track: currentTrack)
         updateNowPlayingInfo(rate: state == STATE_PLAYING ? player.rate : 0, playbackState: state == STATE_PLAYING ? .playing : .paused)
         if state == STATE_PLAYING { startProgressTimer() } else { stopTimer() }
+        if state == STATE_PLAYING && tappedBook?.id == requestedPlayback.loadedTargetId { isTappedBookHeard = true }
         if ((state == STATE_PLAYING && (!isCurrentTrackRemote || hasObservedMovementForLoad)) || (state == STATE_PAUSED && !requestedPlayback.playing)),
            let artworkTask = deferredArtworkTask {
             deferredArtworkTask = nil
@@ -2546,6 +2605,55 @@ class AudioPro: RCTEventEmitter {
 		cleanup(emitStateChange: false)
 	}
 
+	/// The tapped book while it is requested but not loaded. Now Playing then belongs to it, while any
+	/// loaded track is still the previous book.
+	private var pendingBook: CarPlayBook? {
+		guard let tappedBook else { return nil }
+		if let targetId = requestedPlayback.targetId, targetId != tappedBook.id { return nil }
+		let isLoaded = player != nil && currentTrack != nil && requestedPlayback.loadedTargetId == tappedBook.id
+		return isLoaded ? nil : tappedBook
+	}
+
+	private func carPlayArtwork(for book: CarPlayBook) -> MPMediaItemArtwork? {
+		if tappedBookArtwork == nil {
+			tappedBookArtwork = CarPlayCoordinator.shared.loadedCover(for: book).map(Self.newArtwork(from:))
+		}
+		return tappedBookArtwork
+	}
+
+	/// CarPlay remembers a cover request that failed, and shows no cover whenever that image returns. A
+	/// request fails when the book changes before CarPlay has the cover. iOS identifies a cover by its
+	/// pixels, so colour a corner, hidden by the rounded corners, to make CarPlay ask again.
+	private static func newArtwork(from image: UIImage) -> MPMediaItemArtwork {
+		let format = UIGraphicsImageRendererFormat()
+		format.scale = image.scale
+		format.preferredRange = .standard
+		let marked = UIGraphicsImageRenderer(size: image.size, format: format).image { context in
+			image.draw(at: .zero)
+			let channel = { CGFloat.random(in: 0...1) }
+			UIColor(red: channel(), green: channel(), blue: channel(), alpha: 1).setFill()
+			context.fill(CGRect(x: 0, y: 0, width: 2 / image.scale, height: 2 / image.scale))
+		}
+		return MPMediaItemArtwork(boundsSize: marked.size, requestHandler: { _ in marked })
+	}
+
+	private func showPendingBook(_ book: CarPlayBook) {
+		let center = MPNowPlayingInfoCenter.default()
+		if displacedNowPlayingInfo == nil, currentTrack != nil {
+			displacedNowPlayingInfo = center.nowPlayingInfo
+		}
+		var info: [String: Any] = [
+			MPMediaItemPropertyTitle: book.title,
+			MPNowPlayingInfoPropertyPlaybackRate: 0,
+			MPNowPlayingInfoPropertyDefaultPlaybackRate: currentPlaybackSpeed,
+		]
+		info[MPMediaItemPropertyArtist] = book.author
+		info[MPMediaItemPropertyArtwork] = carPlayArtwork(for: book)
+		center.nowPlayingInfo = info
+		center.playbackState = .paused
+		setupRemoteTransportControls()
+	}
+
 	/// Updates Now Playing Info with specified parameters, preserving existing values.
 	/// Always writes on the main thread: MPNowPlayingInfoCenter writes from a
 	/// background thread (the RN bridge queue, for JS-initiated pause/resume)
@@ -2588,7 +2696,17 @@ class AudioPro: RCTEventEmitter {
 		track: NSDictionary?,
 		playbackState: MPNowPlayingPlaybackState?
 	) {
-		var nowPlayingInfo = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
+		if let pendingBook {
+			showPendingBook(pendingBook)
+			return
+		}
+		var nowPlayingInfo = displacedNowPlayingInfo ?? MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [String: Any]()
+		if displacedNowPlayingInfo != nil,
+		   let artwork = nowPlayingInfo[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork,
+		   let cover = artwork.image(at: artwork.bounds.size) {
+			nowPlayingInfo[MPMediaItemPropertyArtwork] = Self.newArtwork(from: cover)
+		}
+		displacedNowPlayingInfo = nil
 		let previousDefaultRate = lastPublishedCarPlayDefaultPlaybackRate
 
 		nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = rate
@@ -2783,15 +2901,17 @@ class AudioPro: RCTEventEmitter {
 			UIApplication.shared.beginReceivingRemoteControlEvents()
 		}
 
+		// Skip, seek and next/previous do nothing while the tapped book loads (they would move the
+		// previous one) or after a failure left no player.
 		// Register command targets as before (disabling just hides/prevents UI, targets are safe to always register)
 		commandCenter.skipForwardCommand.addTarget { [weak self] event in
-			guard let self = self, let skipEvent = event as? MPSkipIntervalCommandEvent else { return .commandFailed }
+			guard let self = self, self.canMovePosition, let skipEvent = event as? MPSkipIntervalCommandEvent else { return .commandFailed }
 			self.seekForward(amount: skipEvent.interval * 1000.0)
 			return .success
 		}
 
 		commandCenter.skipBackwardCommand.addTarget { [weak self] event in
-			guard let self = self, let skipEvent = event as? MPSkipIntervalCommandEvent else { return .commandFailed }
+			guard let self = self, self.canMovePosition, let skipEvent = event as? MPSkipIntervalCommandEvent else { return .commandFailed }
 			self.seekBack(amount: skipEvent.interval * 1000.0)
 			return .success
 		}
@@ -2801,13 +2921,12 @@ class AudioPro: RCTEventEmitter {
 		// button state (e.g. CarPlay Now Playing) otherwise gets a dead button —
 		// its tap routes to the "wrong" command, which then refuses to act.
 		commandCenter.playCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            self.resume()
-			return .success
+            guard let self, !self.isQueuedBeforeTap else { return .commandFailed }
+            return self.playFromRemoteCommand()
 		}
 
 		commandCenter.pauseCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
+            guard let self, !self.isQueuedBeforeTap else { return .commandFailed }
             self.pause()
 			return .success
 		}
@@ -2815,7 +2934,7 @@ class AudioPro: RCTEventEmitter {
 		// Magic Tap Support: Toggle Play/Pause command
 		// This enables VoiceOver Magic Tap (two-finger double-tap) functionality
 		commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
-			guard let self else { return .commandFailed }
+			guard let self, !self.isQueuedBeforeTap else { return .commandFailed }
 
 			self.log("Magic Tap (togglePlayPause) triggered")
 
@@ -2826,22 +2945,21 @@ class AudioPro: RCTEventEmitter {
 				return .success
 			} else if self.currentTrack != nil || self.requestedPlayback.targetId != nil {
 				// Has track but paused → resume
-				self.resume()
 				self.log("Magic Tap: Resumed")
-				return .success
+				return self.playFromRemoteCommand()
 			}
 
 			return .commandFailed
 		}
 
 		commandCenter.nextTrackCommand.addTarget { [weak self] _ in
-			guard let self = self else { return .commandFailed }
+			guard let self = self, self.canMovePosition else { return .commandFailed }
 			self.sendEvent(type: self.EVENT_TYPE_REMOTE_NEXT, track: self.currentTrack, payload: ["state": self.lastEmittedState])
 			return .success
 		}
 
 		commandCenter.previousTrackCommand.addTarget { [weak self] _ in
-			guard let self = self else { return .commandFailed }
+			guard let self = self, self.canMovePosition else { return .commandFailed }
 			self.sendEvent(type: self.EVENT_TYPE_REMOTE_PREV, track: self.currentTrack, payload: ["state": self.lastEmittedState])
 			return .success
 		}
@@ -2863,7 +2981,7 @@ class AudioPro: RCTEventEmitter {
 		}
 
 		commandCenter.changePlaybackPositionCommand.addTarget { [weak self] event in
-			guard let self = self, let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+			guard let self = self, self.canMovePosition, let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
 				return .commandFailed
 			}
 			self.seekTo(position: positionEvent.positionTime * 1000)
@@ -2881,6 +2999,24 @@ class AudioPro: RCTEventEmitter {
 		}
 
 		isRemoteCommandCenterSetup = true
+	}
+
+	private var canMovePosition: Bool { player != nil && pendingBook == nil }
+
+	/// CarPlay shows its Pause button as soon as Play is pressed, and iOS corrects it only when audio
+	/// starts or stops. So Play must not report success until the tapped book is heard: if that book then
+	/// fails, the previous one comes back paused but with a Pause button. The request itself still counts.
+	private func playFromRemoteCommand() -> MPRemoteCommandHandlerStatus {
+		let isPending = pendingBook != nil
+		let isUnheard = tappedBook != nil && tappedBook?.id == requestedPlayback.targetId && !isTappedBookHeard
+		if !isPending || !requestedPlayback.playing { resume() }
+		return isPending || isUnheard ? .commandFailed : .success
+	}
+
+	/// iOS holds play/pause presses while no handler is registered, and delivers them the moment one is.
+	/// A tap in the car registers the handlers, so an old Pause would stop the book just tapped.
+	private var isQueuedBeforeTap: Bool {
+		ProcessInfo.processInfo.systemUptime < ignoreQueuedCommandsUntil
 	}
 
 	private func removeRemoteTransportControls() {

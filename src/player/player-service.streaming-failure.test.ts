@@ -1,3 +1,4 @@
+import { NativeModules } from "react-native";
 import { nativeListeningPosition } from "../progress/native-listening-position";
 import { playbackApi } from "../api/playback-api";
 import { sessionsApi } from "../api/sessions-api";
@@ -5,6 +6,7 @@ import { playbackStore } from "./playback-store";
 import { playerService } from "./player-service";
 import { PLAYBACK_CONTROL_INTENT_STALE_MS } from "./playback-control-intent";
 import { StreamedPlaybackStartFailureError, PlaybackStorageFailureError } from "./playback-start-attempt";
+import { clearReliableTimer } from "../utils/reliable-timer";
 
 jest.mock("../auth/listening-owner", () => ({ resolveListeningOwnerKey: () => "owner-1" }));
 jest.mock("../api/playback-api", () => ({ playbackApi: { getPlayInfo: jest.fn(), getEpisodePlayInfo: jest.fn() } }));
@@ -56,7 +58,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   service.cancelStreamRecovery();
-  if (service.playbackControlIntentClearTimeout) clearTimeout(service.playbackControlIntentClearTimeout);
+  clearReliableTimer(service.playbackControlIntentClearTimeout);
   playbackStore.getState().actions.reset();
   jest.restoreAllMocks();
   jest.useRealTimers();
@@ -96,6 +98,25 @@ it("bounds a hanging resume and exposes enabled retry after its deadline", async
   await jest.advanceTimersByTimeAsync(22_350);
   await failure;
   expect(playbackStore.getState()).toMatchObject({ queue: [], playbackControlIntent: null, playbackState: "error", positionMs: 45_000 });
+});
+
+it("bounds a hanging resume when JS timers never fire, as in the car with the phone screen off", async () => {
+  const fakeSetTimeout = global.setTimeout;
+  const audioPro = NativeModules.AudioPro;
+  NativeModules.AudioPro = {
+    wakeAfter: (delayMs: number) => new Promise<void>((resolve) => fakeSetTimeout(() => resolve(), delayMs)),
+  };
+  jest.spyOn(global, "setTimeout").mockImplementation((() => 0) as unknown as typeof setTimeout);
+  try {
+    seed();
+    engine.waitForPlaying.mockImplementation(never);
+    const failure = expect(playerService.requestPlay()).rejects.toBeInstanceOf(StreamedPlaybackStartFailureError);
+    await jest.advanceTimersByTimeAsync(22_350);
+    await failure;
+    expect(playbackStore.getState()).toMatchObject({ queue: [], playbackControlIntent: null, playbackState: "error" });
+  } finally {
+    NativeModules.AudioPro = audioPro;
+  }
 });
 
 it("keeps native backward revision instead of a larger derived position on failure", async () => {
