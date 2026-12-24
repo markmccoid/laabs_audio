@@ -338,6 +338,7 @@ export const clearShadowDatabase = () =>
     await db.execAsync(`
       DROP VIEW IF EXISTS effective_progress;
       DROP TABLE IF EXISTS timing_logs;
+      DROP TABLE IF EXISTS listening_sessions;
       DROP TABLE IF EXISTS library_catalog_fts;
       DROP TABLE IF EXISTS item_detail_snapshots;
       DROP TABLE IF EXISTS user_favorites;

@@ -17,6 +17,7 @@ const BOOK_UTILITY_SHEETS = new Set([
   "book-bookmark-detail",
   "book-addbookmark",
   "book-series",
+  "book-listening",
   "book-filter-results",
   "imported-book-edit",
 ]);
