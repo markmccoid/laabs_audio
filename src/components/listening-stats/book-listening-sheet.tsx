@@ -2,11 +2,10 @@ import { useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { ListeningSessionRow } from "@/data/sqlite/listening-sessions-repository";
+import { useGetItemDetails } from "@/hooks/abs-data-hooks";
 import {
   formatDays,
   formatListeningTime,
-  formatShortDate,
   speakListeningTime,
 } from "@/listening-stats/format-listening";
 import {
@@ -15,50 +14,15 @@ import {
   sessionListeningSeconds,
 } from "@/listening-stats/listening-stats";
 import { useBookListeningSessions } from "@/listening-stats/use-listening-stats";
+import type { SessionChapter } from "@/listening-stats/session-details";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { describeBookOutcome } from "./book-listening-card";
 import { PositionChart } from "./position-chart";
+import { SessionRow } from "./session-row";
 import { SectionHeading, StatsCard, StatValue } from "./stat-pieces";
 
 const COLLAPSED_SESSION_COUNT = 5;
-
-const SessionRow = ({ session, isLast }: { session: ListeningSessionRow; isLast: boolean }) => {
-  const themeColors = useThemeColors();
-  const started = new Date(session.startedAt);
-  const seconds = sessionListeningSeconds(session);
-  const when = `${formatShortDate(started)}, ${started.toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  })}`;
-  return (
-    <View
-      accessible
-      accessibilityLabel={[when, speakListeningTime(seconds), session.deviceName]
-        .filter(Boolean)
-        .join(", ")}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 12,
-        paddingVertical: 10,
-        borderBottomWidth: isLast ? 0 : 1,
-        borderBottomColor: themeColors.border,
-      }}
-    >
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ color: themeColors.text, fontSize: 15 }}>{when}</Text>
-        {session.deviceName ? (
-          <Text numberOfLines={1} style={{ color: themeColors.textMuted, fontSize: 12 }}>
-            {session.deviceName}
-          </Text>
-        ) : null}
-      </View>
-      <Text style={{ color: themeColors.text, fontSize: 15, fontVariant: ["tabular-nums"] }}>
-        {formatListeningTime(seconds)}
-      </Text>
-    </View>
-  );
-};
+const NO_CHAPTERS: SessionChapter[] = [];
 
 export const BookListeningSheet = () => {
   const themeColors = useThemeColors();
@@ -74,6 +38,8 @@ export const BookListeningSheet = () => {
   const positionSeconds = Number(params.positionSeconds) || 0;
   const isFinished = params.isFinished === "1";
   const { sessions, readError } = useBookListeningSessions(params.libraryItemId);
+  const { data: itemDetails } = useGetItemDetails(params.libraryItemId);
+  const chapters = itemDetails?.media?.chapters ?? NO_CHAPTERS;
   const [showsAll, setShowsAll] = useState(false);
 
   const stats = useMemo(
@@ -158,12 +124,21 @@ export const BookListeningSheet = () => {
             <View style={{ gap: 10 }}>
               <SectionHeading>Sessions</SectionHeading>
               <StatsCard>
-                <View style={{ marginVertical: -10 }}>
+                {/* Row shading reaches the card's edges, inside its 1pt border. */}
+                <View
+                  style={{
+                    margin: -14,
+                    borderRadius: 17,
+                    borderCurve: "continuous",
+                    overflow: "hidden",
+                  }}
+                >
                   {visibleSessions.map((session, index) => (
                     <SessionRow
                       key={session.id}
                       session={session}
-                      isLast={index === visibleSessions.length - 1}
+                      chapters={chapters}
+                      isShaded={index % 2 === 1}
                     />
                   ))}
                 </View>

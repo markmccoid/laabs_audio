@@ -4,7 +4,7 @@ import { addDays, dateFromDayKey, dayKey, daysBetween, startOfDay } from "./list
 /** Less than this in a day (an accidental tap on Play) does not make it a listening day. */
 export const MIN_LISTENING_DAY_SECONDS = 60;
 const MIN_PLAUSIBLE_SPEED = 0.5;
-const MAX_PLAUSIBLE_SPEED = 4;
+export const MAX_PLAUSIBLE_SPEED = 4;
 const MIN_DAYS_FOR_PROJECTION = 3;
 const MAX_PROJECTION_DAYS = 365;
 
