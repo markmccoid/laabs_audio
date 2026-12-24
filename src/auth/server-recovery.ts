@@ -1,4 +1,5 @@
 import { AppState } from "react-native";
+import { clearReliableTimer, setReliableTimeout, type ReliableTimer } from "../utils/reliable-timer";
 import { authService } from "./auth-service";
 import { authStore } from "./auth-store";
 import { canUseAudiobookshelfServer, isAudiobookshelfGatewayUnavailable } from "./server-connection";
@@ -24,7 +25,7 @@ const pingServer = async (serverUrl: string, signal: AbortSignal) => {
  * server is marked unreachable, keep checking it.
  */
 export const startServerRecovery = (ping: typeof pingServer = pingServer) => {
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let timer: ReliableTimer | null = null;
   let probe: AbortController | null = null;
   let failures = 0;
   let recoveredAt = 0;
@@ -41,23 +42,23 @@ export const startServerRecovery = (ping: typeof pingServer = pingServer) => {
     );
   };
   const cancel = () => {
-    if (timer) clearTimeout(timer);
+    clearReliableTimer(timer);
     timer = null;
     probe?.abort();
     probe = null;
   };
   const schedule = () => {
-    timer = setTimeout(check, RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length - 1)]);
+    timer = setReliableTimeout(check, RETRY_DELAYS_MS[Math.min(failures, RETRY_DELAYS_MS.length - 1)]);
   };
   const check = async () => {
     cancel();
     if (!shouldCheck()) return;
     const controller = new AbortController();
     probe = controller;
-    const timeout = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+    const timeout = setReliableTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
     const serverUrl = authStore.getState().serverUrl as string;
     const answered = await ping(serverUrl, controller.signal).catch(() => false);
-    clearTimeout(timeout);
+    clearReliableTimer(timeout);
     // Replaced by a newer check, or no longer needed.
     if (probe !== controller) return;
     probe = null;

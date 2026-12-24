@@ -1,3 +1,4 @@
+import { AbsApiError } from "@/api/abs-client";
 import { createEmptyUserServerState, meApi, type UserServerState } from "@/api/me-api";
 import { authStore } from "@/auth/auth-store";
 import { hasUnsyncedListening, resolveNativeResumePosition } from "@/player/listening-position-policy";
@@ -201,5 +202,59 @@ describe("a book seek back sent on reconnect", () => {
     await cases[0].flush();
     respond(serverState(1541, 2_000));
     expect((await refresh).progressByLibraryItemId["book-a"].currentTime).toBe(1300);
+  });
+});
+
+describe("sending an old queued position with no cached server progress", () => {
+  const queuedAt = 1_000_000;
+  const queueInterval = () =>
+    deviceBooksStore.setState({
+      pendingProgressByUser: {
+        [ownerId]: {
+          "book-a": { libraryItemId: "book-a", currentTime: 100, duration: 9000, isFinished: false,
+            updatedAt: queuedAt, trigger: "sync:interval" } as never,
+        },
+      },
+    });
+  const flush = () => deviceBooksStore.getState().actions.syncPendingProgress({ userKey: ownerId });
+  const pending = () => deviceBooksStore.getState().pendingProgressByUser[ownerId]?.["book-a"] ?? null;
+  let send: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    queryClient.clear();
+    authStore.setState({ status: "authenticated", isOnline: true, activeLibraryUserKey: ownerId,
+      storedUserId: ownerId, serverUrl: "https://abs-a.test" });
+    native.capability.mockReturnValue("unavailable" as never);
+    send = jest.spyOn(meApi, "updateProgress").mockResolvedValue(undefined as never);
+    queueInterval();
+  });
+
+  it("drops it when the server has newer listening further ahead", async () => {
+    jest.spyOn(meApi, "getProgress").mockResolvedValue({ currentTime: 500, lastUpdate: queuedAt + 1 } as never);
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(pending()).toBeNull();
+  });
+
+  it("sends a seek back that is newer than the server's position", async () => {
+    jest.spyOn(meApi, "getProgress").mockResolvedValue({ currentTime: 500, lastUpdate: queuedAt - 1 } as never);
+    await flush();
+    expect(send).toHaveBeenCalledWith("book-a", { currentTime: 100, isFinished: false });
+    expect(pending()).toBeNull();
+  });
+
+  it("sends it when the server has no progress for the book", async () => {
+    jest.spyOn(meApi, "getProgress").mockRejectedValue(new AbsApiError("Not found", 404));
+    await flush();
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps it for later when the server cannot be asked", async () => {
+    jest.spyOn(meApi, "getProgress").mockRejectedValue(new Error("Network request failed"));
+    await flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(pending()).not.toBeNull();
   });
 });

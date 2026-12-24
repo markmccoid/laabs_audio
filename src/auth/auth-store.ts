@@ -106,7 +106,7 @@ const getUserKey = (userId: string | null | undefined) => userId?.trim() || null
 
 let refreshPromise: Promise<string | null> | null = null;
 // Single-flight guard for hydrateFromStorage: the headless CarPlay bootstrap
-// (src/carplay/carplay-init.ts) and useAuthBootstrap's effect can both call it
+// (src/carplay/carplay-init.ts) and the session runtime can both call it
 // around startup; concurrent runs would interleave their set()s. Later calls
 // (e.g. on hasOfflineContent changes) still re-hydrate once the prior run
 // finishes. See docs/carplay-cold-start-streaming.md.

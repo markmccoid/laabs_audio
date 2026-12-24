@@ -47,7 +47,7 @@ This document describes the current Authentication, Access Mode, Library Resolut
 
 ## Startup Flow
 
-1. `useAuthBootstrap` calls auth hydration.
+1. `carplay-init` and the session runtime call auth hydration.
 2. `auth-store` reads credentials and tokens.
 3. Download availability is provided by device state.
 4. `AuthStatus` is computed.

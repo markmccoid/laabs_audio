@@ -54,15 +54,12 @@ import { playbackStore, usePlaybackStore } from "../player/playback-store";
 import { configureRevenueCat } from "../purchases/revenuecat";
 import { settingsStore } from "../store/settings-store";
 import { initializeTranscribeAfterDownloadWatcher } from "../transcription/book-transcription";
-import { SleepTimerCoordinator } from "../player/sleep-timer-coordinator";
 import { FIVE_MINUTES_MS, queryClient } from "../query/query-client";
 import { queryKeys } from "../query/query-keys";
 import { clearSessionQueryCache } from "../query/session-query-cache";
 import { fetchReconciledUserServerState } from "../query/user-server-state-reconcile";
-import {
-  getPersistedQueryCacheSizeBytes,
-  mmkvQueryPersister,
-} from "../store/mmkv-query-persister";
+import { savedQueriesPersister } from "../query/saved-queries-persister";
+import { getPersistedQueryCacheSizeBytes } from "../store/mmkv-query-persister";
 import {
   useApplyAccentThemeOverrides,
   useNavigationTheme,
@@ -295,7 +292,7 @@ export default function RootLayout() {
   // Persist only queries that opt-in via `meta.persist`
   const persistOptions = useMemo(
     () => ({
-      persister: mmkvQueryPersister,
+      persister: savedQueriesPersister,
       maxAge: Infinity,
       dehydrateOptions: {
         shouldDehydrateQuery: (query: {
@@ -757,7 +754,6 @@ export default function RootLayout() {
           <PlaybackLoadingToastCoordinator />
           <OfflineConnectionBanner />
           <SessionSignInBanner />
-          <SleepTimerCoordinator />
           <AmbientCoordinator />
           <CarPlayShelfPublisher />
           <LibraryActivationOverlay />

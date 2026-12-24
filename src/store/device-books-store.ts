@@ -902,6 +902,16 @@ const getCachedProgressForLibraryItem = (
 const shouldProtectProgressFloorForQueueTrigger = (trigger?: string | null) =>
   Boolean(trigger && PROGRESS_FLOOR_QUEUE_TRIGGERS.has(trigger));
 
+/** Null when the server has no progress for the book. Other failures throw. */
+const fetchServerProgressOrNull = async (libraryItemId: string) => {
+  try {
+    return await meApi.getProgress(libraryItemId);
+  } catch (error) {
+    if (error instanceof AbsApiError && error.status === 404) return null;
+    throw error;
+  }
+};
+
 const ensureUserServerStateIsPersisted = (userKey: string) => {
   queryClient.setQueryDefaults(queryKeys.userServerState(userKey), {
     meta: { persist: true },
@@ -1913,13 +1923,29 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
           for (const queuedProgress of queuedEntries) {
             await waitUntilPlaybackNotPreparing();
             try {
+              const cachedProgress = getCachedProgressForLibraryItem(
+                userKey,
+                queuedProgress.libraryItemId,
+              );
               let knownCurrentTimeSeconds = Math.max(
                 0,
-                Math.floor(
-                  getCachedProgressForLibraryItem(userKey, queuedProgress.libraryItemId)
-                    ?.currentTime ?? 0,
-                ),
+                Math.floor(cachedProgress?.currentTime ?? 0),
               );
+
+              // The phone UI restores the cache, so a launch from the car has none. Ask the server
+              // before sending an old position, or it could undo newer listening elsewhere.
+              if (
+                !cachedProgress &&
+                !queuedProgress.isFinished &&
+                shouldProtectProgressFloorForQueueTrigger(queuedProgress.trigger)
+              ) {
+                const serverProgress = await fetchServerProgressOrNull(
+                  queuedProgress.libraryItemId,
+                );
+                if (serverProgress && serverProgress.lastUpdate > queuedProgress.updatedAt) {
+                  knownCurrentTimeSeconds = Math.max(0, Math.floor(serverProgress.currentTime));
+                }
+              }
 
               if (
                 !queuedProgress.isFinished &&

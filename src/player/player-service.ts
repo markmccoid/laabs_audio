@@ -2273,6 +2273,9 @@ class PlayerService {
         }));
       }
       if (state.libraryItemId === libraryItemId && !state.queue.length && state.playbackState === "error" && !createdStreamSessionId) {
+        // Native ignores Play while it still wants this start, so a failed retry has to give that up too.
+        this.markPlaybackFailure(error as Error);
+        this.publishPlaybackRequest("paused", { libraryItemId, episodeId: null });
         if (suppressErrorState) { state.actions.setPlaybackState("idle"); state.actions.setError(null); return; }
         throw error;
       }
@@ -5297,6 +5300,9 @@ class PlayerService {
         }));
       }
       if (state.libraryItemId === libraryItemId && !state.queue.length && state.playbackState === "error" && !createdStreamSessionId) {
+        // Native ignores Play while it still wants this start, so a failed retry has to give that up too.
+        this.markPlaybackFailure(error as Error);
+        this.publishPlaybackRequest("paused", { libraryItemId, episodeId });
         if (suppressErrorState) { state.actions.setPlaybackState("idle"); state.actions.setError(null); return; }
         throw error;
       }

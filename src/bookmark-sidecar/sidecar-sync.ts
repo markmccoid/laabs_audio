@@ -5,6 +5,7 @@ import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import { playbackStore } from "@/player/playback-store";
 import { deviceBooksStore, type LocalBookmarkRecord } from "@/store/device-books-store";
 import type { LibraryItem } from "@/types/absTypes";
+import { clearReliableTimer, setReliableTimeout, type ReliableTimer } from "@/utils/reliable-timer";
 import { AppState } from "react-native";
 import {
   audioFingerprintsMatch,
@@ -647,7 +648,7 @@ export const replaceServerBookmarks = (libraryItemId: string, scope: string) =>
 // ---------------------------------------------------------------------------
 // Change tracking and flushing
 
-let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushTimer: ReliableTimer | null = null;
 let flushing: Promise<void> | null = null;
 
 export const flushBookmarkSidecars = async () => {
@@ -667,8 +668,8 @@ export const flushBookmarkSidecars = async () => {
 };
 
 const scheduleFlush = () => {
-  if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = setTimeout(() => {
+  clearReliableTimer(flushTimer);
+  flushTimer = setReliableTimeout(() => {
     flushTimer = null;
     void flushBookmarkSidecars();
   }, FLUSH_DEBOUNCE_MS);
@@ -749,10 +750,10 @@ export const startBookmarkSidecarSync = () => {
   // A load's pull waits until the item stops loading, so its item-details GET and
   // Companion fetch don't compete with the stream for the first audio bytes.
   let deferredPullItemId: string | null = null;
-  let deferredPullTimer: ReturnType<typeof setTimeout> | null = null;
+  let deferredPullTimer: ReliableTimer | null = null;
   const clearDeferredPull = () => {
     deferredPullItemId = null;
-    if (deferredPullTimer) clearTimeout(deferredPullTimer);
+    clearReliableTimer(deferredPullTimer);
     deferredPullTimer = null;
   };
   const runDeferredPull = () => {
@@ -776,7 +777,7 @@ export const startBookmarkSidecarSync = () => {
       if (state.libraryItemId && isPlaybackLoadActive(state)) {
         deferredPullItemId = state.libraryItemId;
         // Never later than this, even if the load stalls.
-        deferredPullTimer = setTimeout(runDeferredPull, PLAYBACK_LOAD_PULL_DELAY_CAP_MS);
+        deferredPullTimer = setReliableTimeout(runDeferredPull, PLAYBACK_LOAD_PULL_DELAY_CAP_MS);
       } else {
         pullPlayingItem(state.libraryItemId);
       }
@@ -803,7 +804,7 @@ export const startBookmarkSidecarSync = () => {
     unsubscribePlayback();
     clearDeferredPull();
     appStateSubscription.remove();
-    if (flushTimer) clearTimeout(flushTimer);
+    clearReliableTimer(flushTimer);
     stopTracking = null;
   };
   return stopTracking;

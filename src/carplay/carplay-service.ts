@@ -65,7 +65,7 @@ const SNAPSHOT_KEY = "carplay-shelves-snapshot-v1";
 // Logged at init so a device capture proves WHICH build is running — a stale
 // install burned a whole hardware test session on 2026-07-03. Bump on every
 // CarPlay-affecting change.
-const CARPLAY_SERVICE_BUILD = "attempt-u-20261223";
+const CARPLAY_SERVICE_BUILD = "attempt-w-20261224";
 
 let initialized = false;
 let isConnected = false;
@@ -366,7 +366,7 @@ const handleRateSelected = (rate: number) => {
 	});
 };
 
-export const initCarPlayService = () => {
+export const initCarPlayService = ({ onConnected }: { onConnected: () => void }) => {
 	if (initialized || Platform.OS !== "ios") return;
 	const native = NativeModules.AudioPro;
 	if (!native) {
@@ -375,15 +375,20 @@ export const initCarPlayService = () => {
 	}
 	initialized = true;
 
+	const handleConnected = () => {
+		isConnected = true;
+		// Force a fresh push — the native side starts empty on connect.
+		pushAfterSnapshot();
+		onConnected();
+		probeTimers();
+	};
+
 	const emitter = new NativeEventEmitter(native);
 	emitter.addListener(CARPLAY_EVENT_NAME, (event: CarPlayEvent) => {
 		log("event", event.type);
 		switch (event.type) {
 			case "CONNECTED":
-				isConnected = true;
-				// Force a fresh push — the native side starts empty on connect.
-				pushAfterSnapshot();
-				probeTimers();
+				handleConnected();
 				break;
 			case "DISCONNECTED":
 				isConnected = false;
@@ -407,12 +412,21 @@ export const initCarPlayService = () => {
 		.then((status: { connected?: boolean } | undefined) => {
 			if (status?.connected) {
 				log("CarPlay already connected at JS startup");
-				isConnected = true;
-				pushAfterSnapshot();
-				probeTimers();
+				handleConnected();
 			}
 		})
 		.catch(() => {});
+
+	// Shows in a device log that the car notices the network and the server coming and going.
+	authStore.subscribe((state, prevState) => {
+		if (
+			state.isOnline === prevState.isOnline &&
+			state.serverConnectionStatus === prevState.serverConnectionStatus
+		) {
+			return;
+		}
+		log("connection", `online=${state.isOnline}`, `server=${state.serverConnectionStatus}`);
+	});
 
 	// Keep playing indicators + chapters in sync with the player, headless or not.
 	playbackStore.subscribe((state, prevState) => {
@@ -422,6 +436,8 @@ export const initCarPlayService = () => {
 			// A zero position carries no resume information and would clobber a
 			// good snapshot: setSession zeroes positionMs before the resume seek.
 			state.positionMs > 0 &&
+			// Nor does a start that failed: nothing is loaded, so its title and cover are missing.
+			state.durationMs > 0 &&
 			(state.positionMs !== prevState.positionMs ||
 				state.durationMs !== prevState.durationMs ||
 				state.libraryItemId !== prevState.libraryItemId) &&

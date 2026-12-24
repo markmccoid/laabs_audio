@@ -3,6 +3,66 @@
 This tracks CarPlay hardware findings, attempted fixes, and the next logs to capture so fixes do
 not reintroduce earlier regressions.
 
+## 2026-12-24 — Network handling when the car starts the app
+
+Build `attempt-w-20261224`. Found by reading the code.
+
+**Cause.** The network listener, server recovery, sign-in refresh and sending of saved progress all
+lived in the `useAuthBootstrap` hook. A launch from the car never mounts the phone UI, so none of it
+ran: `isOnline` stayed `null`, and progress saved offline waited for the phone UI to open.
+
+**Fix.**
+
+- That work moved to `src/auth/session-runtime.ts`, which has no React in it. A CarPlay connection
+  starts it, and so does the phone UI. Only the first start does anything.
+- Its waits, server recovery, sidecar sync and `waitUntilPlaybackNotPreparing` use reliable timers.
+- `yieldToNextFrame` continues after 100 ms without a frame, so catalog and overlay refreshes finish
+  with the phone's screen off.
+- The sleep timer moved out of React too (`src/player/sleep-timer-runtime.ts`). Playback position
+  updates drive it, and those come from native code.
+- The phone UI restores the cached server progress that guards against sending an old position. Without
+  that cache, an automatic position is now checked against the server first.
+- In the car that cache holds only the books played there. When the phone UI opened, it replaced the
+  full saved copy. `savedQueriesPersister` now combines the two as the phone UI restores. The saved copy
+  is deliberately not loaded in the car: it can be old, and would switch off the server check above.
+
+**Hardware run, 2026-12-24 (build `attempt-v`, capture `carplay-20261224-094721.log`).** Mark reported:
+
+- Progress saved offline reached the server without opening the phone app. Passed.
+- The sleep timer paused the book with the phone's screen off. Passed.
+- After airplane mode went off, Play on Now Playing did nothing, and the shelf showed the book as
+  "Untitled" with no cover. Tapping it there played it. This happened before the capture began.
+
+The capture shows a launch from the car with no phone window. The book was tapped offline at 09:47:41,
+Wi-Fi was back by 09:48:28, the server was `reachable` at 09:48:30, and the book played at 09:48:33. The
+VPN was on (`utun4`), so `online` stayed `true` and there was no early "No connection" alert. Reliable
+timers fired on time. Plain JS timers waited 43 s.
+
+**Cause, from the code (build `attempt-w`).**
+
+- Dead Play button: when a book failed to start twice in a row, the second failure left the request at
+  "playing". Native passes Play on only if it isn't already wanted, so it ignored every later press. A
+  failed retry now sets the request back to paused.
+- "Untitled": a failed start leaves a position but no title, cover or duration, and that was written
+  over the book on the shelf. Shelves now ignore playback with no duration.
+
+**Hardware run, 2026-12-24 (build `attempt-w`, capture `carplay-20261224-100128.log`, VPN off).**
+
+- `online` followed airplane mode, and a book tapped offline failed within 0.1 s with an alert.
+- Play pressed only after the connection was back: playing 2.5 s later.
+- Play pressed twice while offline: each press started a new attempt. Before this build the second one
+  would have been ignored. After the connection was back, Play had the book playing 2.4 s later.
+
+LAABS was already running when this capture began, so it does not show a launch from the car.
+
+**What to look for in the next capture**, launched from the car with the phone's screen off:
+
+- `[CarPlay][JS] connection online=true server=…` soon after connecting.
+- `connection online=false` when the network drops, unless a VPN is on: a VPN keeps iOS reporting a
+  connection. Then `online=true`, and `server=reachable` once the server answers.
+- Settings > Progress Logs: a `queue_sync` entry (`reconnect_flush`) from before the phone app opened.
+- A sleep timer set on the phone pauses the book in the car at its end time.
+
 ## 2026-12-23 — No covers, and a hang starting a book on 5G
 
 Reported from the car on 5G: no cover images, and a book that hung on start until some retrying.
@@ -36,9 +96,8 @@ native for a wake-up (`AudioPro.wakeAfter`) and takes whichever comes first. It 
 `player-service.ts`, `audio-engine.ts`, the start helpers beside them, `playback-api.ts`,
 `auth-fetch.ts` and `auth-service.ts`. New waits in those paths must use it too.
 
-Other code still uses plain timers or `requestAnimationFrame` and stalls in the car: the network and
-server recovery in `src/auth/`, catalog and overlay refreshes, sidecar sync, and the sleep timer
-poll.
+The network and server recovery, catalog and overlay refreshes, sidecar sync and the sleep timer still
+stalled in the car after this build. See 2026-12-24 above.
 
 **Second hardware run (same setup, build `attempt-q`, phone screen ON).** Plain JS timers fired on
 time, so the phone's screen decides it, not a car-only launch. This run therefore does not show the

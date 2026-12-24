@@ -1,4 +1,5 @@
 import type { SQLiteBindValue } from "expo-sqlite";
+import { setReliableTimeout } from "@/utils/reliable-timer";
 import type { Db } from "./shadow-db-core";
 import type { ActiveLibraryContext } from "./shadow-scope";
 
@@ -24,7 +25,20 @@ export const createId = (prefix: string) =>
 export const boolToInt = (value: boolean | null | undefined) => (value ? 1 : 0);
 export const sqliteBool = (value: unknown) => Number(value ?? 0) === 1;
 
-export const yieldToNextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const FRAME_WAIT_LIMIT_MS = 100;
+
+/** Lets the UI draw. No frames come while the phone's screen is off, so it never waits long. */
+export const yieldToNextFrame = () =>
+  new Promise<void>((resolve) => {
+    const limit = setReliableTimeout(() => {
+      cancelAnimationFrame(frame);
+      resolve();
+    }, FRAME_WAIT_LIMIT_MS);
+    const frame = requestAnimationFrame(() => {
+      limit.cancel();
+      resolve();
+    });
+  });
 
 export const getCount = async (db: Db, source: string, params: BindValues = []) => {
   const rows = await db.getAllAsync<CountRow>(source, params);

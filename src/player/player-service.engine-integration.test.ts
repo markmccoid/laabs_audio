@@ -113,7 +113,7 @@ jest.mock("../data/sqlite/overlay-writes", () => ({
 jest.mock("../data/sqlite/server-progress-projection", () => ({
   upsertShadowServerProgressProjection: jest.fn(async () => undefined),
 }));
-jest.mock("../api/playback-api", () => ({ playbackApi: { getPlayInfo: jest.fn() } }));
+jest.mock("../api/playback-api", () => ({ playbackApi: { getPlayInfo: jest.fn(), getEpisodePlayInfo: jest.fn() } }));
 jest.mock("../api/sessions-api", () => ({ sessionsApi: { closeSession: jest.fn(async () => undefined) } }));
 jest.mock("../progress/native-listening-position", () => ({ nativeListeningPosition: {
   capability: () => "native", snapshot: jest.fn(async () => mockBridge.snapshot()),
@@ -487,6 +487,40 @@ describe("public player requests through the real audio engine", () => {
     expect(AudioPro.resumeRequested).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { kind: "book", episodeId: null as string | null },
+    { kind: "podcast episode", episodeId: "episode" as string | null },
+  ])("starts a $kind from the car's Play button after it failed to start twice", async ({ episodeId }) => {
+    const play = episodeId ? playbackApi.getEpisodePlayInfo : playbackApi.getPlayInfo;
+    jest.mocked(play).mockRejectedValue(new Error("Audiobookshelf server is unreachable"));
+    // AudioPro.swift playFromRemoteCommand: while the book is not loaded, Play is passed on only if
+    // it is not already wanted.
+    const pressPlay = () => {
+      if (mockBridge.desired === "playing") return;
+      mockBridge.desired = "playing";
+      mockBridge.revision++;
+      mockBridge.emit("REQUESTED_PLAYBACK_STATE_CHANGED");
+    };
+    const settle = async (attempts: number) => {
+      await flushUntil(() => jest.mocked(play).mock.calls.length >= attempts);
+      await jest.advanceTimersByTimeAsync(60_000);
+      await flushUntil(() => !playbackStore.getState().isPreparingPlayback);
+    };
+
+    const outcome = (episodeId ? playerService.requestStartEpisode("book", episodeId)
+      : playerService.requestStart("book")).then(() => null, (error) => error);
+    await settle(1);
+    expect(await outcome).toBeInstanceOf(Error);
+    pressPlay();
+    await settle(jest.mocked(play).mock.calls.length + 1);
+    expect(playbackStore.getState()).toMatchObject({ playbackState: "error", requestedPlaybackState: "paused" });
+
+    const attemptsOffline = jest.mocked(play).mock.calls.length;
+    jest.mocked(play).mockResolvedValue(session() as any);
+    pressPlay();
+    await flushUntil(() => jest.mocked(play).mock.calls.length > attemptsOffline);
+  });
+
   describe.each([
     { kind: "book", episodeId: null as string | null, path: "/api/me/progress/book" },
     { kind: "podcast episode", episodeId: "episode" as string | null, path: "/api/me/progress/book/episode" },
@@ -553,7 +587,7 @@ describe("public player requests through the real audio engine", () => {
     const queued = () => episodeId
       ? getEpisodeProgressSyncIntent("book", episodeId, "listener")?.currentTimeSeconds
       : getPendingProgressSyncIntent("book", "listener")?.currentTime;
-    /** The part of useAuthBootstrap that runs when the server becomes usable again. */
+    /** The part of the session runtime that runs when the server becomes usable again. */
     const flushQueues = async () => {
       await queueUnsyncedListening("listener");
       await deviceBooksStore.getState().actions.syncPendingProgress({ userKey: "listener" });
