@@ -14,7 +14,11 @@ export const describeAlsoSignedOut = (session: RememberedSessionRecord) => {
     .rememberedSessions.filter(
       (other) => other.userId === session.userId && other.key !== session.key,
     )
-    .map(getSessionDisplayName);
+    // The address tells them apart: they often have the same name.
+    .map(
+      (other) =>
+        `${getSessionDisplayName(other)} at ${other.serverUrl.replace(/^https?:\/\//i, "")}`,
+    );
   return names.length > 0
     ? `This also signs out ${names.join(", ")}, which is the same user. `
     : "";
