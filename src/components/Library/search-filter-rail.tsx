@@ -51,7 +51,11 @@ const withAlpha = (hexColor: string, alpha: number) => {
   return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
 };
 
-export const SearchFilterRail = () => {
+type SearchFilterRailProps = {
+  dismissKeyboard: () => void;
+};
+
+export const SearchFilterRail = ({ dismissKeyboard }: SearchFilterRailProps) => {
   const themeColors = useThemeColors();
   const { theme } = useUniwind();
   const isDark = theme === "dark";
@@ -111,7 +115,12 @@ export const SearchFilterRail = () => {
         ? themeColors.text
         : themeColors.textMuted;
 
-  const openFilterSheet = () => router.push("/(tabs)/search/filter-sheet");
+  // Drop search focus before presenting: UIKit hands focus (and the keyboard)
+  // back on dismissal to whatever held it when the sheet opened.
+  const openFilterSheet = () => {
+    dismissKeyboard();
+    router.push("/(tabs)/search/filter-sheet");
+  };
 
   return (
     <Animated.View

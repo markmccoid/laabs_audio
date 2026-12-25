@@ -15,7 +15,7 @@ import { useSearchResults } from "@/search/use-search-results";
 import { FlashList, FlashListRef } from "@shopify/flash-list";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LibraryFiltersHeader } from "./library-filters-header";
 import {
@@ -24,10 +24,14 @@ import {
 } from "./library-grid-item";
 
 type LibraryContainerProps = {
-  // While the bottom search field is active the collapsed header stops
-  // insetting the list, so the content needs to clear the status bar itself.
+  // True while the bottom search field is active and the header is collapsed.
   padForStatusBar?: boolean;
 };
+
+// While search is active, iOS 27 insets the list below the status bar itself.
+// iOS 26 drops that inset to 0, so there the content has to pad for it.
+const SYSTEM_INSETS_ACTIVE_SEARCH =
+  Platform.OS === "ios" && Number.parseInt(String(Platform.Version), 10) >= 27;
 
 const FILTER_HEADER_ITEM_ID = "__library_filters_header__";
 
@@ -112,20 +116,31 @@ const LibraryContainer = ({
     pendingScrollResetRef.current = true;
   }, [searchParams]);
 
+  const activeSystemInset =
+    padForStatusBar && SYSTEM_INSETS_ACTIVE_SEARCH ? insets.top : 0;
+
   // Scroll only after the new result set has rendered; scrolling at
   // criteria-change time desyncs FlashList's render window from the offset,
   // leaving the viewport blank until the next scroll event.
   useEffect(() => {
     if (!pendingScrollResetRef.current) return;
-    pendingScrollResetRef.current = false;
 
     const frame = requestAnimationFrame(() => {
+      pendingScrollResetRef.current = false;
       setTimeout(() => {
-        void listRef.current?.scrollToIndex({ index: 0, animated: false });
+        const list = listRef.current;
+        if (!list) return;
+        // scrollToIndex aligns the item itself to the top edge, under the status
+        // bar. Back off by the space above it: our padding or the system inset.
+        void list.scrollToIndex({
+          index: 0,
+          animated: false,
+          viewOffset: -(list.getFirstItemOffset() + activeSystemInset),
+        });
       }, 100);
     });
     return () => cancelAnimationFrame(frame);
-  }, [resultIds]);
+  }, [activeSystemInset, resultIds]);
 
   const isPreparingInitialSearch = Boolean(
     (isLoading || isPending) &&
@@ -253,6 +268,10 @@ const LibraryContainer = ({
       ref={listRef}
       numColumns={viewMode === "grid" ? 3 : 1}
       contentInsetAdjustmentBehavior="automatic"
+      // Resting at the top under a system inset is a negative offset, which RN
+      // otherwise clamps to 0 when scrolling there from code.
+      scrollToOverflowEnabled
+      keyboardDismissMode="on-drag"
       data={listData}
       keyExtractor={(item) => item.id}
       onRefresh={onRefresh}
@@ -265,7 +284,7 @@ const LibraryContainer = ({
       }}
       renderItem={renderLibraryListItem}
       contentContainerStyle={{
-        paddingTop: padForStatusBar ? insets.top : 0,
+        paddingTop: padForStatusBar && !SYSTEM_INSETS_ACTIVE_SEARCH ? insets.top : 0,
         paddingHorizontal: viewMode === "grid" ? 10 : 0,
         // Clear the floating filter rail above the bottom search field.
         paddingBottom: 96,
