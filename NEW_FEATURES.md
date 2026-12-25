@@ -4,16 +4,13 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
-- `2026-12-25` `pending` - Sign-ins Wallet, actions moved onto the card:
-  - Edit and Delete are now in a small card set into the lifted wallet card, in the same place for every sign-in. The large buttons under the libraries are gone.
-  - The card's top corner shows the sign-in's state and the action that changes it: Active with Sign Out, Switch, or Signed out with Sign In.
-  Tester focus: no native build needed. Lift active, inactive and signed-out cards and use each action. Repeat with a long sign-in name and with large text.
-- `2026-12-25` `pending` - Sign-ins design 2 of 4, Wallet:
-  - Settings > Sign-Ins shows each sign-in as a card in its own color. The active card is on top with its libraries, Edit, Sign Out and Delete under it.
-  - Tapping another card lifts it to the top to look at it, without switching. "Switch to ..." or any of its libraries makes it active and opens Home.
+- `2026-12-25` `pending` - Sign-ins, new Wallet screens:
+  - Settings > Sign-Ins shows each sign-in as a card in its own color. The active card is on top, with its libraries under it.
+  - Tapping another card lifts it to the top to look at it, without switching. Switch, or any of its libraries, makes it active and opens Home.
+  - The card's top corner shows the sign-in's state and the action that changes it: Active with Sign Out, Switch, or Signed out with Sign In. Edit and Delete are in a small card set into the lifted card, in the same place for every sign-in.
   - Add and Edit show the card changing as the form is filled in.
-  Tester focus: no native build needed. Lift cards with two, three and more sign-ins, open libraries from active and inactive cards, and scroll with large text. Repeat in dark mode.
-- `2026-12-24` `pending` - Sign-ins: see and open any sign-in's libraries, and safer switching (shared base for the sign-ins designs):
+  Tester focus: no native build needed. With two, three and more sign-ins, lift active, inactive and signed-out cards, use each action, and open libraries from active and inactive cards. Repeat with a long sign-in name, with large text and in dark mode.
+- `2026-12-24` `pending` - Sign-ins: see and open any sign-in's libraries, and safer switching:
   - A sign-in's libraries can be listed without switching to it, and picking one switches to that sign-in and library in one step.
   - If switching fails partway (for example the server stops answering), the app goes back to the sign-in you were using. Before, it could stay on the new one with only an error message.
   - Changing a sign-in's name or color no longer sends you Home, and no longer hides a "sign in needed" warning. A changed password is checked with the server before it is saved.
@@ -24,6 +21,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
   - Signing out of, or deleting, the active sign-in keeps you on Sign-Ins so you can pick another one. Before, it always ended on the Welcome screen.
   - A sign-in with several libraries and none picked now opens Sign-Ins instead of the library sheet. If you leave without picking one, Home shows "No Library Selected" with a button, instead of an empty screen.
   Tester focus: no native build needed. Switch sign-ins from Home and from Settings > Sign-Ins, with the server running and stopped, and confirm a failed switch leaves you where you were.
+- `2026-12-25` `pending` - Search: the keyboard gets out of the way, and results start at the top:
+  - Dragging the book or podcast results dismisses the keyboard. Opening the filter sheet dismisses it too, and it no longer comes back when the sheet closes.
+  - After the results change, the list goes back to its true top instead of leaving its header under the status bar.
+  Tester focus: no native build needed. On iOS 26 and iOS 27, search for a book, drag the results, open and close the filter sheet, then change the search text and the filters. Repeat in a podcast library, and in grid and list view.
 - `2026-12-24` `pending` - Player sheets match the main player's cover color:
   - Rate, Sleep Timer, Ambient, Chapters, Bookmarks, Add Bookmark, Bookmark Details and the episode bookmark screens now use the main player's cover color, with light text and white main buttons, in both light and dark mode.
   - Opened from a book page or Read Along, these sheets keep the normal light or dark theme.

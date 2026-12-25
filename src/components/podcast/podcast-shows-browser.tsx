@@ -197,6 +197,7 @@ export const PodcastShowsBrowser = ({
         numColumns={gridColumns}
         refreshing={refreshing}
         onRefresh={onRefresh}
+        keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingHorizontal: GRID_HORIZONTAL_PADDING, paddingVertical: 12 }}
         renderItem={({ item }) => (
           <PodcastShowGridItem show={item} coverSize={coverSize} detailHref={detailHref} />
@@ -211,6 +212,7 @@ export const PodcastShowsBrowser = ({
       keyExtractor={(item) => item.id}
       refreshing={refreshing}
       onRefresh={onRefresh}
+      keyboardDismissMode="on-drag"
       contentContainerStyle={{ paddingVertical: 4 }}
       ItemSeparatorComponent={() => <View style={{ height: 2 }} />}
       renderItem={({ item }) => <PodcastShowRow show={item} detailHref={detailHref} />}

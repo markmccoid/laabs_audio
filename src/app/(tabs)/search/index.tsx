@@ -93,7 +93,7 @@ export default function SearchIndex() {
       ) : (
         <>
           <LibraryContainer padForStatusBar={isSearchActive} />
-          <SearchFilterRail />
+          <SearchFilterRail dismissKeyboard={() => searchBarRef.current?.blur()} />
         </>
       )}
     </>
