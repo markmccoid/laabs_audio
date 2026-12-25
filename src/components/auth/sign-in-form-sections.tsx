@@ -15,6 +15,8 @@ import {
   TextField,
   useNativeState,
   VStack,
+  type SecureFieldRef,
+  type TextFieldRef,
 } from "@expo/ui/swift-ui";
 import {
   accessibilityLabel,
@@ -29,13 +31,14 @@ import {
   keyboardType,
   listRowBackground,
   multilineTextAlignment,
+  onSubmit,
   shapes,
   submitLabel,
   textContentType,
   textInputAutocapitalization,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getLibraryKind, getLibrarySymbol } from "./sign-in-display";
 import type { SignInForm } from "./use-sign-in-form";
 import { useSessionLibraries } from "./use-session-libraries";
@@ -76,6 +79,9 @@ export function SignInAccountSection({
   const hostState = useNativeState(form.host);
   const usernameState = useNativeState(form.username);
   const passwordState = useNativeState(form.password);
+  // In state, not refs: modifiers are built during render, where refs can't be used.
+  const [usernameField, setUsernameField] = useState<TextFieldRef | null>(null);
+  const [passwordField, setPasswordField] = useState<SecureFieldRef | null>(null);
   const valueStyle = foregroundStyle(themeColors.textMuted);
 
   // The saved password is read after the form appears; show it (hidden) once it arrives.
@@ -134,6 +140,7 @@ export function SignInAccountSection({
               keyboardType("url"),
               textContentType("URL"),
               submitLabel("next"),
+              onSubmit(() => void usernameField?.focus()),
             ]}
           />
         </HStack>
@@ -143,19 +150,33 @@ export function SignInAccountSection({
           <SwiftText modifiers={[valueStyle]}>{session.username}</SwiftText>
         ) : (
           <TextField
+            ref={setUsernameField}
             text={usernameState}
             onTextChange={form.setUsername}
             placeholder="username"
-            modifiers={[...TRAILING_FIELD, textContentType("username"), submitLabel("next")]}
+            modifiers={[
+              ...TRAILING_FIELD,
+              textContentType("username"),
+              submitLabel("next"),
+              onSubmit(() => void passwordField?.focus()),
+            ]}
           />
         )}
       </LabeledContent>
       <LabeledContent label="Password">
         <SecureField
+          ref={setPasswordField}
           text={passwordState}
           onTextChange={form.setPassword}
           placeholder="Required"
-          modifiers={[multilineTextAlignment("trailing"), textContentType("password")]}
+          modifiers={[
+            multilineTextAlignment("trailing"),
+            textContentType("password"),
+            submitLabel(action ? "go" : "done"),
+            onSubmit(() => {
+              if (action && form.canSignIn && !form.isBusy) action.onPress();
+            }),
+          ]}
         />
       </LabeledContent>
       {action ? (
