@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-25` `pending` - Search: the keyboard gets out of the way, and results start at the top:
+  - Dragging the book or podcast results dismisses the keyboard. Opening the filter sheet dismisses it too, and it no longer comes back when the sheet closes.
+  - After the results change, the list goes back to its true top instead of leaving its header under the status bar.
+  Tester focus: no native build needed. On iOS 26 and iOS 27, search for a book, drag the results, open and close the filter sheet, then change the search text and the filters. Repeat in a podcast library, and in grid and list view.
 - `2026-12-24` `pending` - Player sheets match the main player's cover color:
   - Rate, Sleep Timer, Ambient, Chapters, Bookmarks, Add Bookmark, Bookmark Details and the episode bookmark screens now use the main player's cover color, with light text and white main buttons, in both light and dark mode.
   - Opened from a book page or Read Along, these sheets keep the normal light or dark theme.
