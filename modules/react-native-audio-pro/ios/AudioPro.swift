@@ -445,6 +445,7 @@ class AudioPro: RCTEventEmitter {
 		guard let itemId = notification.userInfo?[CarPlayNotification.itemIdKey] as? String else { return }
 		tappedBook = notification.userInfo?[CarPlayNotification.bookKey] as? CarPlayBook
 		tappedBookArtwork = nil
+		requestedPlayback.tapReceived()
 		isTappedBookHeard = itemId == requestedPlayback.loadedTargetId && player?.timeControlStatus == .playing
 		if !isRemoteCommandCenterSetup {
 			ignoreQueuedCommandsUntil = ProcessInfo.processInfo.systemUptime + 0.5
@@ -508,6 +509,16 @@ class AudioPro: RCTEventEmitter {
 	@objc(carPlayShowAlert:)
 	func carPlayShowAlert(_ message: NSString) {
 		CarPlayCoordinator.shared.showAlert(message as String)
+	}
+
+	@objc(carPlayBeginStart)
+	func carPlayBeginStart() {
+		CarPlayCoordinator.shared.beginStart()
+	}
+
+	@objc(carPlayEndStart)
+	func carPlayEndStart() {
+		CarPlayCoordinator.shared.endStart()
 	}
 
 	@objc(carPlayGetStatus:withRejecter:)
@@ -1931,6 +1942,22 @@ class AudioPro: RCTEventEmitter {
 	func clearKeepingNowPlaying() {
 		log("Clear called, keeping Now Playing")
 		resetInternal(STATE_IDLE, keepNowPlaying: true)
+	}
+
+	/// clear() for a book the user is done with, for example after switching accounts. Plain clear() also
+	/// runs while a book tapped in the car is starting, so it keeps that book on Now Playing.
+	@objc(clearClosedBook)
+	func clearClosedBook() {
+		log("Clear called, book closed")
+		runOnMain {
+			// A book tapped since then is not the one being closed.
+			if self.requestedPlayback.closingEndsTap(on: self.tappedBook?.id) {
+				self.tappedBook = nil
+				self.tappedBookArtwork = nil
+			}
+			self.resetInternal(self.STATE_IDLE)
+			CarPlayCoordinator.shared.leaveNowPlaying(while: { [weak self] in self?.tappedBook == nil })
+		}
 	}
 
 	/// Shared internal function that performs the teardown and emits the correct state.

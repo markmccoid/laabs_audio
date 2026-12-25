@@ -1,3 +1,4 @@
+import { clearReliableTimer, setReliableTimeout, type ReliableTimer } from "../utils/reliable-timer";
 import { playbackStore } from "./playback-store";
 
 const DEFAULT_MAX_WAIT_MS = 30_000;
@@ -23,13 +24,13 @@ export const waitUntilPlaybackNotPreparing = (options?: {
   const maxWaitMs = Math.max(0, options?.maxWaitMs ?? DEFAULT_MAX_WAIT_MS);
   return new Promise<void>((resolve) => {
     let settled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timer: ReliableTimer | undefined;
     let unsubscribe: (() => void) | undefined;
 
     const cleanup = () => {
       if (settled) return;
       settled = true;
-      if (timer) clearTimeout(timer);
+      clearReliableTimer(timer);
       unsubscribe?.();
       options?.signal?.removeEventListener("abort", onAbort);
       resolve();
@@ -43,7 +44,7 @@ export const waitUntilPlaybackNotPreparing = (options?: {
       }
     });
     options?.signal?.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(cleanup, maxWaitMs);
+    timer = setReliableTimeout(cleanup, maxWaitMs);
 
     if (!playbackStore.getState().isPreparingPlayback) {
       cleanup();

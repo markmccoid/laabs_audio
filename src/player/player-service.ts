@@ -419,6 +419,11 @@ type ActiveStreamSessionRecord = {
   createdAtMs: number;
 };
 
+type NativeStartObserver = (
+  target: { libraryItemId: string; episodeId: string | null },
+  start: Promise<unknown>,
+) => void;
+
 // Orchestrates playback between the UI, store, and audio engine.
 class PlayerService {
   private playbackActionEpoch = 0;
@@ -579,6 +584,13 @@ class PlayerService {
     return error;
   }
 
+  private nativeStartObserver: NativeStartObserver | null = null;
+
+  /** The observer hears about each start begun by Play outside the app: car, lock screen, headphones. */
+  observeNativeStarts(observer: NativeStartObserver) {
+    this.nativeStartObserver = observer;
+  }
+
   private async handleNativePlaybackRequest(requestedState: "playing" | "paused") {
     if (this.activePreparationTarget) this.activePreparationTarget.explicitlyRequested = true;
     this.publishPlaybackRequest(requestedState, undefined, true);
@@ -587,7 +599,9 @@ class PlayerService {
     if (requestedState === "playing" && state.libraryItemId && !state.queue.length) {
       // A failed stream has no reusable transport. Native Play still needs a
       // fresh source, without echoing a new request that could defeat headset Pause.
-      await this.requestTarget(state.libraryItemId, state.episodeId, undefined, true);
+      const start = this.requestTarget(state.libraryItemId, state.episodeId, undefined, true);
+      this.nativeStartObserver?.({ libraryItemId: state.libraryItemId, episodeId: state.episodeId }, start);
+      await start;
       return;
     }
     const accepted = this.beginPlaybackControlIntent({ kind: requestedState === "playing" ? "play" : "pause",
@@ -599,7 +613,14 @@ class PlayerService {
     const epoch = this.playbackActionEpoch;
     const snapshot = await withPlaybackStartTimeout(this.engine.getPlaybackSnapshot?.() ?? Promise.resolve(null), 2_000).catch(() => null);
     if (epoch !== this.playbackActionEpoch || !snapshot || !isRecoverableTransportFailure(snapshot)) return;
-    await this.recoverStream();
+    const recovery = this.recoverStream();
+    if (state.libraryItemId) {
+      this.nativeStartObserver?.({ libraryItemId: state.libraryItemId, episodeId: state.episodeId },
+        recovery.then((outcome) => {
+          if (outcome === "failed") throw new Error("Stream recovery failed");
+        }));
+    }
+    await recovery;
     this.finishPlaybackControlIntent(accepted.intentId);
   }
 
@@ -2273,6 +2294,9 @@ class PlayerService {
         }));
       }
       if (state.libraryItemId === libraryItemId && !state.queue.length && state.playbackState === "error" && !createdStreamSessionId) {
+        // Native ignores Play while it still wants this start, so a failed retry has to give that up too.
+        this.markPlaybackFailure(error as Error);
+        this.publishPlaybackRequest("paused", { libraryItemId, episodeId: null });
         if (suppressErrorState) { state.actions.setPlaybackState("idle"); state.actions.setError(null); return; }
         throw error;
       }
@@ -3086,7 +3110,11 @@ class PlayerService {
     );
   }
 
-  private async unloadAndResetPlayback(options?: { preservePlaybackControlIntent?: boolean }) {
+  private async unloadAndResetPlayback(options?: {
+    preservePlaybackControlIntent?: boolean;
+    /** No book follows, so the car must stop showing this one. */
+    closed?: boolean;
+  }) {
     const actionEpoch = this.playbackActionEpoch;
     this.clearActiveStreamSession();
     this.cancelPendingSkipBurst();
@@ -3096,7 +3124,10 @@ class PlayerService {
     const preservedRequest = options?.preservePlaybackControlIntent ? stateBeforeUnload.requestedPlaybackState : null;
     const preservedPreparation = options?.preservePlaybackControlIntent && stateBeforeUnload.isPreparingPlayback;
     try {
-      await this.awaitPlaybackStep(this.engine.unload(), actionEpoch);
+      await this.awaitPlaybackStep(
+        this.engine.unload(options?.closed ? { closed: true } : undefined),
+        actionEpoch,
+      );
     } catch (error) {
       if (__DEV__) {
         console.warn("[player-service] unload:failed-during-close", { error });
@@ -3119,7 +3150,7 @@ class PlayerService {
     this.lastTrackedPositionMs = 0;
   }
 
-  private async closeActiveBookForTransition() {
+  private async closeActiveBookForTransition(options?: { closed?: boolean }) {
     const actionEpoch = this.playbackActionEpoch;
     await this.awaitPlaybackStep(this.flushPendingSkipBurstBeforeExit(), actionEpoch);
     if (actionEpoch !== this.playbackActionEpoch || this.playbackAttempt?.controller.signal.aborted) return;
@@ -3127,7 +3158,7 @@ class PlayerService {
     if (actionEpoch !== this.playbackActionEpoch || this.playbackAttempt?.controller.signal.aborted) return;
     const state = playbackStore.getState();
     if (!state.queue.length) {
-      await this.unloadAndResetPlayback();
+      await this.unloadAndResetPlayback(options);
       return;
     }
 
@@ -3164,7 +3195,7 @@ class PlayerService {
       );
     }
 
-    await this.unloadAndResetPlayback({ preservePlaybackControlIntent: true });
+    await this.unloadAndResetPlayback({ ...options, preservePlaybackControlIntent: true });
   }
 
   async endActivePlaybackForLogout() {
@@ -3174,13 +3205,13 @@ class PlayerService {
     await this.flushPendingSkipBurstBeforeExit();
     const state = playbackStore.getState();
     if (!state.queue.length) {
-      await this.unloadAndResetPlayback();
+      await this.unloadAndResetPlayback({ closed: true });
       return;
     }
 
     const userKey = resolveListeningOwnerKey(state.libraryItemId);
     if (!userKey || !state.libraryItemId) {
-      await this.unloadAndResetPlayback();
+      await this.unloadAndResetPlayback({ closed: true });
       return;
     }
 
@@ -3230,13 +3261,13 @@ class PlayerService {
         .catch(() => undefined);
     }
 
-    await this.unloadAndResetPlayback();
+    await this.unloadAndResetPlayback({ closed: true });
   }
 
   async endActivePlaybackForLibrarySwitch() {
     this.cancelStreamRecovery();
     this.wantedPlayback = false;
-    await this.closeActiveBookForTransition();
+    await this.closeActiveBookForTransition({ closed: true });
   }
 
   private resolveStoredBookRate(rateCandidateIds: string[]) {
@@ -5297,6 +5328,9 @@ class PlayerService {
         }));
       }
       if (state.libraryItemId === libraryItemId && !state.queue.length && state.playbackState === "error" && !createdStreamSessionId) {
+        // Native ignores Play while it still wants this start, so a failed retry has to give that up too.
+        this.markPlaybackFailure(error as Error);
+        this.publishPlaybackRequest("paused", { libraryItemId, episodeId });
         if (suppressErrorState) { state.actions.setPlaybackState("idle"); state.actions.setError(null); return; }
         throw error;
       }
@@ -5420,7 +5454,7 @@ class PlayerService {
     this.cancelStreamRecovery();
     this.wantedPlayback = false;
     invalidateBookmarkRelocationUndo();
-    await this.closeActiveBookForTransition();
+    await this.closeActiveBookForTransition({ closed: true });
   }
 
   async prepareForDownloadedBookDeletion(
@@ -5464,7 +5498,11 @@ class PlayerService {
       forceDirectProgressUpdate: true,
     });
 
-    await this.unloadAndResetPlayback({ preservePlaybackControlIntent: true });
+    await this.unloadAndResetPlayback({
+      // A deleted download streams next, so it stays in the car. An Imported Audiobook is gone.
+      closed: isImportedAudiobookId(libraryItemId),
+      preservePlaybackControlIntent: true,
+    });
     return snapshot;
   }
 
@@ -7359,7 +7397,11 @@ class PlayerService {
   }
 
   private updateUserServerStateCache(payload: Parameters<typeof updateServerProgressCache>[1]) {
-    updateServerProgressCache(authStore.getState().activeLibraryUserKey, payload);
+    updateServerProgressCache(
+      authStore.getState().activeLibraryUserKey,
+      payload,
+      resolveListeningOwnerKey(payload.libraryItemId),
+    );
   }
 
   private logDebug(message: string) {

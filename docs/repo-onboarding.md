@@ -26,7 +26,7 @@ Then inspect these code entry points:
 - `src/ambient/ambient-service.ts`
 - `src/player/playback-store.ts`
 - `src/auth/auth-store.ts`
-- `src/auth/use-auth-bootstrap.ts`
+- `src/auth/session-runtime.ts`
 - `src/hooks/use-home-shelves.ts`
 - `src/store/device-books-store.ts`
 

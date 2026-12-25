@@ -113,7 +113,7 @@ The first engine setup calls `AudioPro.configure()`. Later changes to these sett
 - **Every 5 minutes** during playback
 - **On pause**
 - **On explicit seek**
-- **On app background/termination path** via queued snapshot in `useAuthBootstrap`
+- **On app background/termination path** via queued snapshot in `src/auth/session-runtime.ts`
 
 Sync behavior:
 
@@ -127,7 +127,7 @@ Sync behavior:
 
 Reconnect behavior:
 
-- `useAuthBootstrap` flushes `syncPendingProgress()` first, then bookmark queues, once online + authenticated.
+- The session runtime flushes `syncPendingProgress()` first, then bookmark queues, once online + authenticated.
 - Queue entries are latest-only per `libraryItemId`.
 
 ## Store Fields Used by the UI

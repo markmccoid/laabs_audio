@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { useActiveLibraryExperience } from "../auth/active-library-experience";
+import { useAuthStore } from "../auth/auth-store";
 import { useHomeShelves } from "../hooks/use-home-shelves";
 import { publishCarPlayShelves } from "./carplay-service";
 
@@ -9,11 +11,24 @@ import { publishCarPlayShelves } from "./carplay-service";
  * the car and snapshots them for headless cold launches.
  */
 export const CarPlayShelfPublisher = () => {
-	const { visibleShelves, progressByBookId } = useHomeShelves();
+	const { visibleShelves, progressByBookId, homeScopeKey, isCatalogLoading } = useHomeShelves();
+	const status = useAuthStore((state) => state.status);
+	const experience = useActiveLibraryExperience();
+	// The catalog only loads for a book library; for any other it would look like it never finishes.
+	const isLoading =
+		status === "authenticated" &&
+		(experience === "unresolved" || (experience === "book" && isCatalogLoading));
 
 	useEffect(() => {
-		publishCarPlayShelves(visibleShelves, progressByBookId);
-	}, [visibleShelves, progressByBookId]);
+		// Who is signed in isn't known yet, so neither is what the car should show.
+		if (status === "hydrating") return;
+		publishCarPlayShelves({
+			visibleShelves,
+			progressByBookId,
+			scopeKey: homeScopeKey,
+			isLoading,
+		});
+	}, [visibleShelves, progressByBookId, homeScopeKey, isLoading, status]);
 
 	return null;
 };

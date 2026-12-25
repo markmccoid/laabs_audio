@@ -40,7 +40,7 @@ If server sync cannot be completed, it queues progress with `queueProgressSync(.
 
 ### App background snapshot
 
-`useAuthBootstrap` listens to `AppState` changes.
+The session runtime (`src/auth/session-runtime.ts`) listens to `AppState` changes.
 
 - When app state changes away from `active`, and a book queue is loaded, it writes a progress snapshot to the queue.
 - This is a “last chance” capture for app background/termination paths.
@@ -64,7 +64,7 @@ On successful server sync for the active `libraryItemId`, that book’s queued e
 
 ### On reconnect / re-auth
 
-`useAuthBootstrap` flushes pending queues when:
+The session runtime flushes pending queues when:
 
 - `isOnline === true`
 - `status === "authenticated"`
@@ -78,6 +78,8 @@ Flush order:
 `syncPendingProgress()` behavior:
 
 - Reads all queued entries for current user.
+- With no cached server progress (a launch from the car), asks the server before sending an automatic
+  position, and drops it if the server's is newer and further ahead.
 - Sorts by `updatedAt` ascending.
 - Sends each via `meApi.updateProgress(...)`.
 - Removes only successful entries and retains failures for retry.

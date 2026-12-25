@@ -207,11 +207,8 @@ const TRANSCRIPT_WRITE_CHUNK_SIZE = 50;
  * The chunked-write idiom of `bulkUpsertRows` in `overlay-writes.ts`, minus its
  * `yieldToNextFrame` between chunks.
  *
- * That yield is `requestAnimationFrame` (`shadow-shared.ts:27`), and a
- * BGProcessingTask window renders no frames — so awaiting it there would never
- * resolve and would hang the background run, the same class of bug as the
- * segment drain's old `setTimeout` (`docs/carplay-debugging-log.md`). Dropping
- * it is safe here in a way it would not be for the overlay refresh: a batch is
+ * That yield waits for a frame, and a BGProcessingTask window renders none, so
+ * each one would cost its full time limit. Dropping it is safe here in a way it would not be for the overlay refresh: a batch is
  * one flush interval of speech (native caps it at 25 segments), so this is
  * almost always a single statement, and the yield's `index > 0` guard would not
  * fire anyway.

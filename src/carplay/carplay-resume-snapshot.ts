@@ -1,68 +1,61 @@
 import type { UserBookProgress } from "../api/me-api";
+import { authStorage } from "../auth/auth-storage";
+import { resolveListeningOwnerKey } from "../auth/listening-owner";
 import { mmkvStorage } from "../store/mmkv-storage";
+import {
+	mergeResumeRecord,
+	parseResumeStorage,
+	readResumeSnapshots,
+	writeResumeSnapshots,
+	type CarPlayResumeRecord,
+	type CarPlayResumeSnapshot,
+	type CarPlayResumeSnapshotsByOwner,
+} from "./carplay-resume-snapshot-store";
 
-const CARPLAY_RESUME_SNAPSHOT_KEY = "carplay-resume-snapshot-v1";
+export type { CarPlayResumeRecord } from "./carplay-resume-snapshot-store";
 
-export type CarPlayResumeRecord = {
-	libraryItemId: string;
-	mediaItemId?: string | null;
-	currentTimeSeconds: number;
-	durationSeconds: number;
-	isFinished: boolean;
-	updatedAt: number;
-};
+/** One list for every account. Resuming takes the furthest position, so accounts got each other's place. */
+const UNOWNED_RESUME_SNAPSHOT_KEY = "carplay-resume-snapshot-v1";
 
-type CarPlayResumeSnapshot = Record<string, CarPlayResumeRecord>;
+const mergeRecord = (snapshots: CarPlayResumeSnapshotsByOwner, record: CarPlayResumeRecord) =>
+	mergeResumeRecord(snapshots, record, resolveListeningOwnerKey(record.libraryItemId));
 
-const normalizeSeconds = (value: number | null | undefined) =>
-	Number.isFinite(value) ? Math.max(0, Math.floor(value ?? 0)) : 0;
-
-const mergeRecord = (
-	snapshot: CarPlayResumeSnapshot,
-	record: CarPlayResumeRecord,
-) => {
-	if (!record.libraryItemId) return;
-	const previous = snapshot[record.libraryItemId];
-	const currentTimeSeconds = normalizeSeconds(record.currentTimeSeconds);
-	const durationSeconds = Math.max(
-		normalizeSeconds(record.durationSeconds),
-		normalizeSeconds(previous?.durationSeconds),
-	);
-
-	snapshot[record.libraryItemId] = {
-		libraryItemId: record.libraryItemId,
-		mediaItemId: record.mediaItemId ?? previous?.mediaItemId ?? null,
-		currentTimeSeconds,
-		durationSeconds,
-		isFinished: record.isFinished,
-		updatedAt: record.updatedAt,
-	};
-};
-
-const readSnapshot = (): CarPlayResumeSnapshot => {
-	try {
-		const raw = mmkvStorage.getItem(CARPLAY_RESUME_SNAPSHOT_KEY);
-		if (typeof raw !== "string" || raw.length === 0) return {};
-		const parsed = JSON.parse(raw);
-		return parsed && typeof parsed === "object" ? (parsed as CarPlayResumeSnapshot) : {};
-	} catch {
-		return {};
+const readSnapshots = (): CarPlayResumeSnapshotsByOwner => {
+	const snapshots = readResumeSnapshots();
+	const unowned = parseResumeStorage<CarPlayResumeSnapshot>(UNOWNED_RESUME_SNAPSHOT_KEY);
+	if (!unowned) return snapshots;
+	// Positions saved before they had an owner are only safe to keep when there is a single account.
+	if (authStorage.getSessionsSnapshot().sessions.length <= 1) {
+		Object.values(unowned).forEach((record) => {
+			const ownerId = resolveListeningOwnerKey(record.libraryItemId);
+			// One already saved for its owner is newer.
+			if (ownerId && !snapshots[ownerId]?.[record.libraryItemId]) mergeRecord(snapshots, record);
+		});
 	}
+	writeResumeSnapshots(snapshots);
+	mmkvStorage.removeItem(UNOWNED_RESUME_SNAPSHOT_KEY);
+	return snapshots;
 };
 
-const writeSnapshot = (snapshot: CarPlayResumeSnapshot) => {
-	try {
-		mmkvStorage.setItem(CARPLAY_RESUME_SNAPSHOT_KEY, JSON.stringify(snapshot));
-	} catch {
-		// Best effort: CarPlay resume should never block playback.
-	}
+/** The records that belong to whoever is listening now. */
+const readOwnSnapshot = (): CarPlayResumeSnapshot => {
+	const own: CarPlayResumeSnapshot = {};
+	Object.entries(readSnapshots()).forEach(([ownerId, snapshot]) => {
+		Object.values(snapshot).forEach((record) => {
+			if (resolveListeningOwnerKey(record.libraryItemId) === ownerId) {
+				own[record.libraryItemId] = record;
+			}
+		});
+	});
+	return own;
 };
 
+/** Saves the position for whoever is listening now. */
 export const recordCarPlayResumeSnapshot = (record: CarPlayResumeRecord) => {
 	if (!record.libraryItemId) return;
-	const snapshot = readSnapshot();
-	mergeRecord(snapshot, record);
-	writeSnapshot(snapshot);
+	const snapshots = readSnapshots();
+	mergeRecord(snapshots, record);
+	writeResumeSnapshots(snapshots);
 };
 
 export const recordCarPlayProgressSnapshot = (progress: UserBookProgress) => {
@@ -80,10 +73,10 @@ export const recordCarPlayProgressSnapshot = (progress: UserBookProgress) => {
 export const recordCarPlayProgressSnapshotMap = (
 	progressByBookId: Record<string, UserBookProgress>,
 ) => {
-	const snapshot = readSnapshot();
+	const snapshots = readSnapshots();
 	Object.values(progressByBookId).forEach((progress) => {
 		if (!progress.libraryItemId || typeof progress.currentTime !== "number") return;
-		mergeRecord(snapshot, {
+		mergeRecord(snapshots, {
 			libraryItemId: progress.libraryItemId,
 			mediaItemId: progress.mediaItemId ?? null,
 			currentTimeSeconds: progress.currentTime,
@@ -92,16 +85,16 @@ export const recordCarPlayProgressSnapshotMap = (
 			updatedAt: Math.max(0, Math.floor(progress.lastUpdate ?? Date.now())),
 		});
 	});
-	writeSnapshot(snapshot);
+	writeResumeSnapshots(snapshots);
 };
 
 /** Full per-book snapshot map — used to label headless fallback shelves. */
 export const getCarPlayResumeSnapshotMap = (): Record<string, CarPlayResumeRecord> =>
-	readSnapshot();
+	readOwnSnapshot();
 
 export const getCarPlayResumeSnapshotForCandidateIds = (candidateIds: string[]) => {
 	if (!candidateIds.length) return null;
-	const snapshot = readSnapshot();
+	const snapshot = readOwnSnapshot();
 	const direct = candidateIds
 		.map((candidateId) => snapshot[candidateId])
 		.find((record): record is CarPlayResumeRecord => Boolean(record));

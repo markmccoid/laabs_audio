@@ -736,7 +736,7 @@ In all cases:
 Files:
 
 - `src/store/device-books-store.ts`
-- `src/auth/use-auth-bootstrap.ts`
+- `src/auth/session-runtime.ts`
 
 ### Queue writes
 
@@ -765,7 +765,7 @@ Guard rails:
 
 File:
 
-- `src/auth/use-auth-bootstrap.ts`
+- `src/auth/session-runtime.ts`
 
 What it does:
 
@@ -784,7 +784,7 @@ This is one reason queued progress can exist even when some UI still depends on 
 
 File:
 
-- `src/auth/use-auth-bootstrap.ts`
+- `src/auth/session-runtime.ts`
 
 What it does:
 
@@ -947,7 +947,7 @@ If you are new to this system, read in this order:
     Why:
     Shows the offline queue lifecycle.
 
-12. `src/auth/use-auth-bootstrap.ts`
+12. `src/auth/session-runtime.ts`
     Why:
     Shows background snapshot queueing and reconnect flush behavior.
 

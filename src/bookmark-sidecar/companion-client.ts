@@ -1,4 +1,5 @@
 import { getAuthorizedAccessToken } from "@/api/auth-fetch";
+import { clearReliableTimer, setReliableTimeout } from "@/utils/reliable-timer";
 import type { JournalSidecarDocument, JournalSidecarWrite } from "./journal-format";
 import type { BookmarkSidecarDocument, BookmarkSidecarWrite } from "./sidecar-format";
 
@@ -43,7 +44,7 @@ export const conventionalCompanionUrl = (serverUrl: string) =>
 
 const fetchWithTimeout = async (url: string, init: RequestInit) => {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timeoutId = setReliableTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
@@ -52,7 +53,7 @@ const fetchWithTimeout = async (url: string, init: RequestInit) => {
       null,
     );
   } finally {
-    clearTimeout(timeoutId);
+    clearReliableTimer(timeoutId);
   }
 };
 

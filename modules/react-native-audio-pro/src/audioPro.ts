@@ -331,8 +331,9 @@ export const AudioPro = {
 	 * Tears down the player instance and removes all media sessions
 	 *
 	 * @param options.keepNowPlaying - Leave the loaded track on Now Playing, paused, for a retry
+	 * @param options.closed - Nothing follows this track, so remove it from Now Playing in the car too
 	 */
-	clear(options?: { keepNowPlaying?: boolean }) {
+	clear(options?: { keepNowPlaying?: boolean; closed?: boolean }) {
 		logDebug('AudioPro: clear()', options);
 		const { error, setError, setTrackPlaying, setVolume } = internalStore.getState();
 		if (error) {
@@ -340,7 +341,8 @@ export const AudioPro = {
 		}
 		setTrackPlaying(null);
 		setVolume(normalizeVolume(1.0));
-		if (options?.keepNowPlaying) NativeAudioPro.clearKeepingNowPlaying();
+		if (options?.closed) NativeAudioPro.clearClosedBook();
+		else if (options?.keepNowPlaying) NativeAudioPro.clearKeepingNowPlaying();
 		else NativeAudioPro.clear();
 	},
 

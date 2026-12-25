@@ -142,10 +142,13 @@ Do not re-spell `activeLibraryUserKey ?? storedUserId ?? downloadOwner` inline; 
 
 ## Hydration
 
-1. On startup `useAuthBootstrap` calls `hydrateFromStorage(hasOfflineContent)`.
+1. On startup `carplay-init` calls `hydrateFromStorage(hasOfflineContent)`. The session runtime
+   (`src/auth/session-runtime.ts`) calls it again when offline content appears or disappears. The phone
+   UI starts the runtime through `useAuthBootstrap`, and a CarPlay connection starts it when the phone
+   UI never mounts. Only the first start does anything.
 2. `auth-store` runs the legacy migration, loads the active session record + its secrets, and computes
    `status`/Access Mode.
-3. `useAuthBootstrap` also: subscribes to `NetInfo`, attempts `refreshSession()` when online with a
+3. The session runtime also: subscribes to `NetInfo`, attempts `refreshSession()` when online with a
    refresh token, captures background progress via AppState, and flushes offline queues (progress →
    bookmark deletes → bookmark creates → playlist ops) when authenticated and online.
 

@@ -107,9 +107,10 @@ Constants:
 
 ## Global Enforcement
 
-`SleepTimerCoordinator` is mounted in root layout and runs continuously:
+`startSleepTimer()` runs from `src/carplay/carplay-init.ts` when the JS bundle loads, so it also works when
+the car starts the app and the phone UI never mounts:
 
-1. Polls minute timers every second.
+1. Checks minute timers on each playback position update, and with one reliable timeout for a paused book.
 2. Watches playback position for chapter-target timers.
 3. Pauses playback via `playerService.pause()` when timer expires.
 4. Clears active timer in store on expiration.
@@ -153,7 +154,7 @@ Core logic:
 
 1. `src/player/sleep-timer-store.ts`
    - Sleep timer store, timer creation, chapter target resolution, status helpers.
-2. `src/player/sleep-timer-coordinator.tsx`
+2. `src/player/sleep-timer-runtime.ts`
    - Global runtime enforcement and pause-on-expire behavior.
 3. `src/player/index.ts`
    - Exports sleep timer APIs.
@@ -161,7 +162,6 @@ Core logic:
 App wiring:
 
 1. `src/app/_layout.tsx`
-   - Mounts `SleepTimerCoordinator`.
    - Registers `player-sleep-timer` sheet route.
 
 Route + sheet UI:

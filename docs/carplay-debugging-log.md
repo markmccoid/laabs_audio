@@ -3,6 +3,151 @@
 This tracks CarPlay hardware findings, attempted fixes, and the next logs to capture so fixes do
 not reintroduce earlier regressions.
 
+## 2026-12-24 — Rate choices and the current chapter in view
+
+Build `attempt-ad-20261224`.
+
+**Hardware run (build `attempt-ac`).** Mark said the chapter list looks good. The rate choices were a
+`CPActionSheetTemplate` then, and his screen showed only 3 of its 6 buttons, so he asked for two columns
+and speeds up to 2.25x.
+
+- **Rate choices.** The rate button opens a "Playback Speed" list of tiles from 1x to 2.25x in steps of 0.25
+  (`showRateChoices`). A rate set on the phone that isn't one of these still shows on the button, and the
+  list says what it is. Mark tested build `attempt-ad` in the car and it works.
+- **Columns.** CarPlay decides them, not the app. In the iOS 27.0 simulator's code, six condensed tiles take
+  2 columns, or 3 on a wide landscape screen. An action sheet always has one column. Before iOS 26 there are
+  no tiles, so the choices are a plain list.
+- **Why the old picker failed, and why this one is safe.** Two things broke it, both fixed since: book
+  switches removed the native listener for rate picks (Attempt E), and the system rate button cached its
+  label (replaced by our own image).
+- **Chapters open at the current one.** CarPlay has no way for an app to scroll a list. In the iOS 27.0
+  simulator, its list screen (`CPSListTemplateViewController`) can only scroll to the top. So the list
+  starts one chapter before the current one, under an "Earlier Chapters" row that goes back up to 10 at a
+  time. If the car's row limit cuts the list off, a "Later Chapters" row leads to the rest.
+- **Playing indicator.** It moved to the left side, because a long title pushed it off the right. When the
+  chapter changes, only the indicator moves. The list is rebuilt only when its chapters change.
+
+**What to look for in the next capture:** `rate chosen …`, then `emit RATE_SELECTED` and `setRates
+current=…` with the same rate. No `push rate choices failed` or `leave rate choices failed`.
+
+## 2026-12-24 — Accounts, chapters, and opening or closing the phone app
+
+Build `attempt-x-20261224`. Found by reading the code.
+
+- **Accounts.** Saved shelves (`carplay-shelves-snapshot-v2`) carry the account and library they belong
+  to, and only show for those. Saved positions (`carplay-resume-snapshot-v2`) are kept per account:
+  resuming takes the furthest one, so two accounts could get each other's place. Old positions are kept
+  only when one account is remembered.
+- **Opening the phone app.** It sent the car an empty shelf list for about 0.7 s while it read the
+  library. Shelves now stay until its own are ready, unless the account or library changed.
+- **Links after a launch from the car.** `Linking.getInitialURL()` returns null then, because React
+  Native was started without the link. The root layout now also asks `getLinkingURL()`, and the scene
+  delegate hands the link over before the window shows.
+- **Closing the phone app.** The app delegate kept the closed window alive. It is now released.
+- **Chapters.** A car limits list length and drops rows from the end, so a long book could lose the
+  current chapter. The list now shows the chapters around it (`CarPlayChapterWindow.swift`; see the entry
+  above for how it opens now).
+- **Opening Maps during a start.** Without audio, iOS could suspend LAABS. A background task now covers
+  a start, for the 30 s or so iOS allows.
+- **Play pressed offline.** A failed Play press in the car now shows the same alert as a failed tap.
+- The timer probe is gone: the 2026-12-24 `attempt-v` capture confirmed reliable timers.
+
+**Hardware run, 2026-12-24 (build `attempt-x`, capture `carplay-20261224-103916.log`).**
+
+- Two launches from the car, each followed by opening the phone app: every shelf update had all 6
+  shelves, and all 38 covers loaded. Passed.
+- After an account switch, Mark saw the old account's book stay on Now Playing. Play did nothing, and
+  tapping another book cleared it. The book had been started by tapping it in the car. This is not in the
+  capture.
+
+**Cause, from the code (build `attempt-y-20261224`).** Native keeps the last book
+tapped in the car (`tappedBook`) on Now Playing until it loads. Nothing ever forgot it, so unloading the
+player made it look like it was loading again. JS had no book by then, so Play had nothing to start.
+Closing a book (account switch, library switch, deleting an imported book, or closing it on
+the phone) now calls `clearClosedBook`, which forgets it. Now Playing is then empty until another book is
+tapped.
+
+**Hardware run, 2026-12-24 (build `attempt-y`, capture `carplay-20261224-105357.log`).** Mark switched
+accounts after tapping a book in the car, and Now Playing still showed the old book.
+
+- At 10:54:11.911 LAABS cleared its Now Playing info. The car read it back as `<NULL>` and redrew the
+  screen at 10:54:11.980 with no duration. The dashboard then moved on to another app.
+- So the clearing works, but the Now Playing screen keeps its last title and cover when there is no new
+  item. The log cannot show the title itself; that part is what Mark saw.
+
+**Fix (build `attempt-aa-20261224`).** Mark tested it in the car and on the phone and it worked; there is no
+capture of that run. Closing a book now also leaves Now Playing
+and returns the car to the shelves (`leaveNowPlaying`). The next tap opens it with the new book. Review of
+`attempt-z` found that an older tap could block this when the closed book was started on the phone;
+`RequestedPlaybackState.closingEndsTap` now decides whether a tap outlives the closed book.
+
+**What to look for in the next capture:**
+
+- `book closed, leaving Now Playing` after an account switch, with no `leave now playing failed`.
+- `start from the Play button`, then `requestStart failed latest …`, for Play pressed offline.
+- No `setShelves: 0 shelves` when the phone app opens.
+- `background time ran out while a book was starting` only for a start longer than about 30 s.
+
+## 2026-12-24 — Network handling when the car starts the app
+
+Build `attempt-w-20261224`. Found by reading the code.
+
+**Cause.** The network listener, server recovery, sign-in refresh and sending of saved progress all
+lived in the `useAuthBootstrap` hook. A launch from the car never mounts the phone UI, so none of it
+ran: `isOnline` stayed `null`, and progress saved offline waited for the phone UI to open.
+
+**Fix.**
+
+- That work moved to `src/auth/session-runtime.ts`, which has no React in it. A CarPlay connection
+  starts it, and so does the phone UI. Only the first start does anything.
+- Its waits, server recovery, sidecar sync and `waitUntilPlaybackNotPreparing` use reliable timers.
+- `yieldToNextFrame` continues after 100 ms without a frame, so catalog and overlay refreshes finish
+  with the phone's screen off.
+- The sleep timer moved out of React too (`src/player/sleep-timer-runtime.ts`). Playback position
+  updates drive it, and those come from native code.
+- The phone UI restores the cached server progress that guards against sending an old position. Without
+  that cache, an automatic position is now checked against the server first.
+- In the car that cache holds only the books played there. When the phone UI opened, it replaced the
+  full saved copy. `savedQueriesPersister` now combines the two as the phone UI restores. The saved copy
+  is deliberately not loaded in the car: it can be old, and would switch off the server check above.
+
+**Hardware run, 2026-12-24 (build `attempt-v`, capture `carplay-20261224-094721.log`).** Mark reported:
+
+- Progress saved offline reached the server without opening the phone app. Passed.
+- The sleep timer paused the book with the phone's screen off. Passed.
+- After airplane mode went off, Play on Now Playing did nothing, and the shelf showed the book as
+  "Untitled" with no cover. Tapping it there played it. This happened before the capture began.
+
+The capture shows a launch from the car with no phone window. The book was tapped offline at 09:47:41,
+Wi-Fi was back by 09:48:28, the server was `reachable` at 09:48:30, and the book played at 09:48:33. The
+VPN was on (`utun4`), so `online` stayed `true` and there was no early "No connection" alert. Reliable
+timers fired on time. Plain JS timers waited 43 s.
+
+**Cause, from the code (build `attempt-w`).**
+
+- Dead Play button: when a book failed to start twice in a row, the second failure left the request at
+  "playing". Native passes Play on only if it isn't already wanted, so it ignored every later press. A
+  failed retry now sets the request back to paused.
+- "Untitled": a failed start leaves a position but no title, cover or duration, and that was written
+  over the book on the shelf. Shelves now ignore playback with no duration.
+
+**Hardware run, 2026-12-24 (build `attempt-w`, capture `carplay-20261224-100128.log`, VPN off).**
+
+- `online` followed airplane mode, and a book tapped offline failed within 0.1 s with an alert.
+- Play pressed only after the connection was back: playing 2.5 s later.
+- Play pressed twice while offline: each press started a new attempt. Before this build the second one
+  would have been ignored. After the connection was back, Play had the book playing 2.4 s later.
+
+LAABS was already running when this capture began, so it does not show a launch from the car.
+
+**What to look for in the next capture**, launched from the car with the phone's screen off:
+
+- `[CarPlay][JS] connection online=true server=…` soon after connecting.
+- `connection online=false` when the network drops, unless a VPN is on: a VPN keeps iOS reporting a
+  connection. Then `online=true`, and `server=reachable` once the server answers.
+- Settings > Progress Logs: a `queue_sync` entry (`reconnect_flush`) from before the phone app opened.
+- A sleep timer set on the phone pauses the book in the car at its end time.
+
 ## 2026-12-23 — No covers, and a hang starting a book on 5G
 
 Reported from the car on 5G: no cover images, and a book that hung on start until some retrying.
@@ -36,9 +181,8 @@ native for a wake-up (`AudioPro.wakeAfter`) and takes whichever comes first. It 
 `player-service.ts`, `audio-engine.ts`, the start helpers beside them, `playback-api.ts`,
 `auth-fetch.ts` and `auth-service.ts`. New waits in those paths must use it too.
 
-Other code still uses plain timers or `requestAnimationFrame` and stalls in the car: the network and
-server recovery in `src/auth/`, catalog and overlay refreshes, sidecar sync, and the sleep timer
-poll.
+The network and server recovery, catalog and overlay refreshes, sidecar sync and the sleep timer still
+stalled in the car after this build. See 2026-12-24 above.
 
 **Second hardware run (same setup, build `attempt-q`, phone screen ON).** Plain JS timers fired on
 time, so the phone's screen decides it, not a car-only launch. This run therefore does not show the
@@ -520,7 +664,7 @@ Use three DOWNLOADED books A/B/C with different saved rates if possible.
 Failure signatures:
 
 - `book selected` with no `requestStart result` or `requestStart failed` after it → the start is
-  hung; check the last `trace loadBook:*` line and the `timer probe` lines.
+  hung; check the last `trace loadBook:*` line.
 - `trace loadBook:error <id> <message>` → the load path failed; the message says where.
 - `trace loadBook:play-result … state=paused|loading` → engine started but never reached
   playing (watchdog/fallback territory).

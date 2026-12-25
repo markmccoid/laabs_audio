@@ -26,6 +26,7 @@ jest.mock('react-native', () => ({
 			setVolume: jest.fn(),
 			clear: jest.fn(),
 			clearKeepingNowPlaying: jest.fn(),
+			clearClosedBook: jest.fn(),
 		},
 	},
 	NativeEventEmitter: jest.fn().mockImplementation(() => ({

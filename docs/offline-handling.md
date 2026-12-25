@@ -15,9 +15,9 @@ This document describes how offline state is detected, how network requests beha
 ### Connectivity state
 
 - `authStore.isOnline` is the canonical online/offline flag.
-- `useAuthBootstrap` subscribes to `NetInfo.addEventListener(...)` and updates `authStore.isOnline`.
+- The session runtime subscribes to `NetInfo.addEventListener(...)` and updates `authStore.isOnline`.
 - Files:
-  - `src/auth/use-auth-bootstrap.ts`
+  - `src/auth/session-runtime.ts`
   - `src/auth/auth-store.ts`
 
 ### Downloaded-only mode
@@ -57,10 +57,10 @@ An offline User Session is different: the user is still signed in from a previou
 
 ### Session refresh behavior
 
-- `useAuthBootstrap` attempts `refreshSession()` automatically when connectivity returns.
+- The session runtime attempts `refreshSession()` automatically when connectivity returns.
 - Progress and bookmark sync queues are flushed when online and authenticated.
 - File:
-  - `src/auth/use-auth-bootstrap.ts`
+  - `src/auth/session-runtime.ts`
 
 ### Offline progress queue behavior
 

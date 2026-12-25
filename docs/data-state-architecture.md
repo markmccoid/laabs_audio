@@ -131,7 +131,7 @@ Progress queue flush conditions:
 1. User is authenticated.
 2. Device is online.
 
-Flush order (from `useAuthBootstrap`):
+Flush order (from `src/auth/session-runtime.ts`):
 
 1. `syncPendingProgress()`
 2. `syncPendingBookmarks()`

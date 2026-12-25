@@ -397,6 +397,44 @@ describe("streamed playback from API metadata through retry", () => {
     expect(playbackStore.getState()).toMatchObject({ libraryItemId: "book", playbackState: "playing" });
   });
 
+  it.each([
+    ["an account switch", () => playerService.endActivePlaybackForLogout()],
+    ["a library switch", () => playerService.endActivePlaybackForLibrarySwitch()],
+    ["closing the book", () => playerService.stop()],
+  ])("takes the book off the car's Now Playing after %s", async (_name, close) => {
+    seedLoaded("paused");
+    await close();
+    expect(engine.unload.mock.calls).toEqual([[{ closed: true }]]);
+    expect(playbackStore.getState().libraryItemId).toBeNull();
+  });
+
+  it("takes a book that never loaded off the car's Now Playing after an account switch", async () => {
+    playbackStore.getState().actions.resetAfterFailedStart({ libraryItemId: "book", bookTitle: "Book",
+      positionMs: 180_000, rate: 1, error: "offline" });
+    await playerService.endActivePlaybackForLogout();
+    expect(engine.unload.mock.calls).toEqual([[{ closed: true }]]);
+  });
+
+  it.each([
+    { name: "takes a deleted imported audiobook off", libraryItemId: "imp_book", options: { closed: true } },
+    { name: "keeps a book that will stream after its download is deleted on", libraryItemId: "book", options: undefined },
+  ])("$name the car's Now Playing", async ({ libraryItemId, options }) => {
+    playbackStore.getState().actions.setSession({ libraryItemId, bookTitle: "Book", sessionId: "local",
+      queue: [{ id: "local-track", libraryItemId, sessionId: "local", trackIndex: 0, title: "Book",
+        durationMs: 7_200_000, startOffsetMs: 0, source: { uri: "file:///book.mp3", isLocal: true } }],
+      durationMs: 7_200_000, chapterIndex: [] });
+    playbackStore.getState().actions.setPlaybackState("paused");
+    await playerService.prepareForDownloadedBookDeletion(libraryItemId);
+    expect(engine.unload.mock.calls).toEqual([[options]]);
+  });
+
+  it("keeps the book tapped in the car on Now Playing while it replaces another", async () => {
+    seedLoaded("playing");
+    await playerService.requestStart("other-book");
+    expect(engine.load).toHaveBeenCalled();
+    expect(engine.unload).not.toHaveBeenCalledWith({ closed: true });
+  });
+
   it("Play in the car reloads the kept book when its own stream failed too", async () => {
     seedLoaded("playing");
     service.recoveryFailedEpoch = -1;
@@ -409,6 +447,18 @@ describe("streamed playback from API metadata through retry", () => {
     expect(engine.load.mock.calls[0][1].initialPositionMs).toBe(180_000);
     expect(playbackStore.getState()).toMatchObject({ libraryItemId: "book", playbackState: "playing",
       requestedPlaybackState: "playing", positionMs: 180_000, playbackControlIntent: null });
+  });
+
+  it("tells the car when Play cannot bring back a dead stream", async () => {
+    seedLoaded("paused");
+    service.recoveryFailedEpoch = -1;
+    engine.getPlaybackSnapshot = jest.fn(async () => ({ state: "ERROR", reason: "item-failed" }));
+    const failed: unknown[] = [];
+    playerService.observeNativeStarts((target, start) => void start.catch(() => failed.push(target)));
+    jest.mocked(playbackApi.getPlayInfo).mockRejectedValue(new Error("offline"));
+    await service.handleNativePlaybackRequest("playing");
+    await until(() => failed.length > 0);
+    expect(failed).toEqual([{ libraryItemId: "book", episodeId: null }]);
   });
 
   it.each([

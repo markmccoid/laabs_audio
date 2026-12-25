@@ -10,7 +10,7 @@ flowchart TD
   B --> C["RootLayout mounts"]
   C --> D["Zustand persisted auth slice restores active library from MMKV"]
   C --> E["PersistQueryClientProvider restores React Query cache from MMKV"]
-  C --> F["useAuthBootstrap starts auth hydration"]
+  C --> F["carplay-init and the session runtime start auth hydration"]
   F --> G["SecureStore reads credentials and tokens"]
   G --> H["authStore status leaves hydrating"]
   H --> I["Root content tree renders"]
@@ -54,10 +54,10 @@ flowchart TD
 | Task | Where | What it does | Blocker risk |
 | --- | --- | --- | --- |
 | Player service init | `src/app/_layout.tsx`; `src/player/player-service.ts` | Registers audio engine event handlers and clears active playback intent. | Low. No heavy async load in `init`. |
-| Pending progress/bookmark/playlist sync | `src/auth/use-auth-bootstrap.ts` | Once authenticated and online, syncs pending local writes sequentially. | Medium. It should not block render, but can compete for network/JS after startup. It is currently sequential. |
-| Session refresh | `src/auth/use-auth-bootstrap.ts`; `src/auth/auth-store.ts` | Refreshes token after hydration when online. Falls back to password login if refresh fails. | Medium. Not a render blocker, but can compete with library validation and warmups. |
+| Pending progress/bookmark/playlist sync | `src/auth/session-runtime.ts` | Once authenticated and online, syncs pending local writes sequentially. | Medium. It should not block render, but can compete for network/JS after startup. It is currently sequential. |
+| Session refresh | `src/auth/session-runtime.ts`; `src/auth/auth-store.ts` | Refreshes token after hydration when online. Falls back to password login if refresh fails. | Medium. Not a render blocker, but can compete with library validation and warmups. |
 | Post-first-content warmup | `src/app/_layout.tsx` | After first content, query restore, animation frame, and interactions, prefetches library books and user server state. | Low for splash, high for post-start network/CPU if cache is stale or large. |
-| Sleep timer and ambient coordinators | `src/app/_layout.tsx`; coordinator files | Subscribe to playback/ambient stores and run only when relevant state exists. | Low. |
+| Sleep timer and ambient coordinators | `src/carplay/carplay-init.ts`; `src/app/_layout.tsx` | Subscribe to playback/ambient stores and run only when relevant state exists. | Low. |
 
 ## Current Startup Gates
 

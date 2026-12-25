@@ -8,6 +8,9 @@ _Written 2026-07-03/04, current as of commit `bdbff49` (Attempt F). Companion to
 > (NetInfo seed, per-error alert copy) remains optional/unimplemented. Verification per the
 > phase checklists below is pending hardware testing; the desk-rig check for Phase 1 is a
 > headless cold launch streaming a non-downloaded book with the phone unlocked.
+>
+> **2026-12-24:** NetInfo now runs in a car-only launch too. The work described below as part of
+> `useAuthBootstrap` moved to `src/auth/session-runtime.ts`, which a CarPlay connection also starts.
 
 ## Executive summary
 

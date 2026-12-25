@@ -145,8 +145,11 @@ export type AudioEngine = {
   }) => Promise<void>;
   // Debug-only snapshot of the underlying engine state.
   getDebugSnapshot: () => Record<string, unknown> | null;
-  /** `keepNowPlaying`: the book failed but stays selected, so leave it on Now Playing for a retry. */
-  unload: (options?: { keepNowPlaying?: boolean }) => Promise<void>;
+  /**
+   * `keepNowPlaying`: the book failed but stays selected, so leave it on Now Playing for a retry.
+   * `closed`: no book follows. Without it, a book tapped in the car stays on Now Playing.
+   */
+  unload: (options?: { keepNowPlaying?: boolean; closed?: boolean }) => Promise<void>;
   setEvents: (events: AudioEngineEvents) => void;
 };
 

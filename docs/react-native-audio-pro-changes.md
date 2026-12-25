@@ -616,7 +616,7 @@ Switch books with different saved rates: the button should never show `0x`.
 
 ---
 
-## Change 16 — CarPlay rate button cycles compact exact presets
+## Change 16 — CarPlay rate button cycles compact exact presets (replaced by Change 26)
 
 **File:** `ios/CarPlaySceneDelegate.swift` (+ app-side `src/carplay/carplay-rate-options.ts`)
 **Date:** 2026-07-22
@@ -832,3 +832,41 @@ alone never runs, and Jest does not notice. From `modules/react-native-audio-pro
 `PATH="$PWD/../../node_modules/.bin:$PATH" bob build`.
 
 **Upgrade check.** Do not clear Now Playing on `STATE_ERROR`; only an explicit `clear()` may.
+
+---
+
+## Change 25 — A closed book leaves Now Playing (iOS)
+
+**Files:** `ios/AudioPro.swift`, `ios/AudioPro.mm`, `ios/CarPlaySceneDelegate.swift`,
+`ios/RequestedPlaybackState.swift`, `src/audioPro.ts`
+**Date:** 2026-12-24
+
+After an account switch, the last book tapped in the car stayed on Now Playing with a Play button that
+did nothing. `tappedBook` (Change 23) was never forgotten, so `cleanup` published it as still loading.
+- `clear({ closed: true })` calls the new native `clearClosedBook`, which forgets `tappedBook` first. It
+  keeps a different book tapped since JS last asked for one (`closingEndsTap`).
+- Plain `clear()` still keeps the tapped book, because it also runs while that book is starting.
+- It also returns the car to the shelves (`leaveNowPlaying`). CarPlay keeps the old title and cover on
+  screen after the Now Playing info is cleared.
+
+**Upgrade check.** Pass `closed` wherever no book follows. Rebuild `lib/` after editing `src/`.
+
+---
+
+## Change 26 — Rate choices, and chapters that open at the current one (iOS)
+
+**Files:** `ios/CarPlaySceneDelegate.swift`, `ios/CarPlayChapterWindow.swift`
+(+ app-side `src/carplay/carplay-rate-options.ts`)
+**Date:** 2026-12-24
+
+- The rate button opens a pushed `CPListTemplate` of condensed tiles instead of cycling (replaces Change 16).
+  Choices are `1x` to `2.25x` in steps of 0.25, within the user's Playback Rate Range. `isCycleOption` is now
+  `isPreset`; it is false for a rate set on the phone that isn't a choice.
+- Tiles need iOS 26; before that the choices are plain rows. CarPlay picks the number of columns.
+- CarPlay lists open at the top and can't be scrolled by the app. The chapter list therefore starts just
+  before the current chapter, with an "Earlier Chapters" row above it. If the car's row limit cuts the
+  list off, a "Later Chapters" row ends it.
+- The playing indicator in the chapter list is on the leading side, where a long title can't push it off.
+
+**Upgrade check.** Don't use `CPActionSheetTemplate` for the rates: a small screen shows only three of its
+buttons. Push only `CPListTemplate` on top of Now Playing.
