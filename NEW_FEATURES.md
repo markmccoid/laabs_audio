@@ -9,6 +9,7 @@ Use this file as the tester-facing change log. When making a commit, add a new e
   - If switching fails partway (for example the server stops answering), the app goes back to the sign-in you were using. Before, it could stay on the new one with only an error message.
   - Changing a sign-in's name or color no longer sends you Home, and no longer hides a "sign in needed" warning. A changed password is checked with the server before it is saved.
   - Signing out now says when it also signs out another sign-in for the same user. A wrong password says so instead of "Auth request failed (401)".
+  - Signing out of, or deleting, the active sign-in keeps you on Sign-Ins so you can pick another one. Before, it always ended on the Welcome screen.
   - A sign-in with several libraries and none picked now opens Sign-Ins instead of the library sheet. If you leave without picking one, Home shows "No Library Selected" with a button, instead of an empty screen.
   Tester focus: no native build needed. Switch sign-ins from Home and from Settings > Sign-Ins, with the server running and stopped, and confirm a failed switch leaves you where you were.
 - `2026-12-24` `pending` - Player sheets match the main player's cover color:

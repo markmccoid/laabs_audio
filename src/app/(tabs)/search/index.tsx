@@ -6,7 +6,7 @@ import LibraryContainer from "@/components/Library/LibraryContainer";
 import { SearchFilterRail } from "@/components/Library/search-filter-rail";
 import { PodcastSearchContainer } from "@/components/podcast/podcast-search-container";
 import { useSearchSessionActions, useSearchText } from "@/search/search-session-store";
-import { router, Stack } from "expo-router";
+import { router, Stack, useIsFocused } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
@@ -15,6 +15,7 @@ const SEARCH_COMMIT_DELAY_MS = 300;
 export default function SearchIndex() {
   const status = useAuthStore((state) => state.status);
   const isLocalOnly = useAuthStore((state) => isLocalOnlyAccessMode(selectAccessMode(state)));
+  const isFocused = useIsFocused();
   const experience = useActiveLibraryExperience();
   const searchActions = useSearchSessionActions();
   const searchText = useSearchText();
@@ -24,9 +25,11 @@ export default function SearchIndex() {
   const [isSearchActive, setIsSearchActive] = useState(false);
 
   useEffect(() => {
-    if (status === "authenticated" || isLocalOnly) return;
+    // This tab stays mounted behind other screens. Only leave when it is showing, or signing out
+    // on the Sign-Ins screens would pull the user away from them.
+    if (!isFocused || status === "authenticated" || isLocalOnly) return;
     router.replace("/(tabs)/(home)");
-  }, [isLocalOnly, status]);
+  }, [isFocused, isLocalOnly, status]);
 
   useEffect(
     () => () => {
