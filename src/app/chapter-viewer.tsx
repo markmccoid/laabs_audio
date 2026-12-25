@@ -1,7 +1,8 @@
 import { normalizeUserProgressByLibraryItemId } from "@/api/me-api";
+import { PlayerSheetTheme } from "@/components/main-player/player-sheet-theme";
 import { useGetItemDetails, useGetUserServerState } from "@/hooks/abs-data-hooks";
 import { playbackStore, playerService, usePlaybackStore } from "@/player";
-import { useThemeColors } from "@/theme/use-app-theme";
+import { useDangerColor, useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import { router, useLocalSearchParams } from "expo-router";
@@ -31,8 +32,9 @@ const findChapterForPosition = <T extends { startMs: number; endMs: number }>(
   return chapterWindows[chapterWindows.length - 1];
 };
 
-const ChapterViewerRoute = () => {
+const ChapterViewerSheet = () => {
   const themeColors = useThemeColors();
+  const dangerColor = useDangerColor();
   const params = useLocalSearchParams<{ libraryItemId?: string | string[] }>();
   const routeLibraryItemId = Array.isArray(params.libraryItemId)
     ? params.libraryItemId[0]
@@ -212,7 +214,7 @@ const ChapterViewerRoute = () => {
         <View
           style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, gap: 12 }}
         >
-          <Text style={{ fontSize: 14, color: "#991b1b", textAlign: "center" }}>
+          <Text style={{ fontSize: 14, color: dangerColor, textAlign: "center" }}>
             Could not load chapters.
           </Text>
           <Pressable
@@ -325,5 +327,11 @@ const ChapterViewerRoute = () => {
     </View>
   );
 };
+
+const ChapterViewerRoute = () => (
+  <PlayerSheetTheme>
+    <ChapterViewerSheet />
+  </PlayerSheetTheme>
+);
 
 export default ChapterViewerRoute;

@@ -81,6 +81,12 @@ const EBOOK_GREEN_DARK = "#4ade80";
 
 export const useEbookAccentColor = () => (useIsDarkTheme() ? EBOOK_GREEN_DARK : EBOOK_GREEN_LIGHT);
 
+const DANGER_LIGHT = "#b91c1c";
+const DANGER_DARK = "#ff9c94";
+
+/** Error text and outlines. */
+export const useDangerColor = () => (useIsDarkTheme() ? DANGER_DARK : DANGER_LIGHT);
+
 export const useNavigationTheme = (): Theme => {
   const { theme } = useUniwind();
   const colors = useThemeColors();

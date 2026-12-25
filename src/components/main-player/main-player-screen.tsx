@@ -1,6 +1,4 @@
 import { getPlaybackErrorPresentation } from "@/player/playback-error-presentation";
-import { buildBackgroundPalette } from "@/cover-palette/palette";
-import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import { useGetItemDetails } from "@/hooks/abs-data-hooks";
 import {
   usePlayerDisplayMedia,
@@ -14,7 +12,7 @@ import { useThemeColors } from "@/theme/use-app-theme";
 import { Link, Stack, router, usePathname, useRoute } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SymbolView } from "expo-symbols";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import Animated, { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -24,7 +22,7 @@ import BookTimeSlider from "../bookComponents/book-time-slider";
 import { EpisodeControls } from "../podcast/episode-controls";
 import MainPlayerActionsBar, { EpisodeMainPlayerActionsBar } from "./main-player-actions-bar";
 import MainPlayerAmbientControl, { useAmbientControlState } from "./main-player-ambient-control";
-import { resolvePlayerColors } from "./main-player-colors";
+import { usePlayerColors } from "./use-player-colors";
 
 // expo-router marks a screen pushed from a Link.AppleZoom source with this param.
 const ZOOM_SOURCE_PARAM = "__internal_expo_router_zoom_transition_source_id";
@@ -61,6 +59,10 @@ const PLAYER_VISIBLE_PATHS = new Set([
   "/book-bookmark-detail",
   "/book-addbookmark",
   "/episode-bookmarks",
+  "/episode-bookmark-detail",
+  "/episode-bookmark-detail/clip-editor",
+  "/episode-addbookmark",
+  "/episode-addbookmark/clip-editor",
 ]);
 
 const MainPlayerScreen = () => {
@@ -110,19 +112,7 @@ const MainPlayerScreen = () => {
     ? storeTitle?.trim() || "Episode"
     : (bookData?.title ?? storeTitle ?? "No book selected");
   const coverURL = bookData?.coverUri;
-  const coverPalette = useCoverPalette({
-    libraryItemId: currentLibraryItemId,
-    coverUri: coverURL,
-    localCoverUri,
-  });
-  // Until the cover's color is known (or if it can't be read) use an accent-tinted neutral.
-  const playerColors = useMemo(
-    () =>
-      resolvePlayerColors(
-        (coverPalette ?? buildBackgroundPalette([], "dark", themeColors.accent)).deep,
-      ),
-    [coverPalette, themeColors.accent],
-  );
+  const playerColors = usePlayerColors();
   const chapters = playerDisplayMedia.isEpisodePlayback ? [] : (bookData?.media?.chapters ?? []);
   const fallbackDurationMs = playerDisplayMedia.isEpisodePlayback
     ? 0

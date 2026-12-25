@@ -355,6 +355,7 @@ const PlayerSleepTimerSheet = () => {
             value={newPresetDraft}
             onChangeText={(value) => setNewPresetDraft(value.replace(/[^0-9]/g, ""))}
             placeholder="Minutes"
+            placeholderTextColor={themeColors.textMuted}
             keyboardType="number-pad"
             inputMode="numeric"
             returnKeyType="done"
