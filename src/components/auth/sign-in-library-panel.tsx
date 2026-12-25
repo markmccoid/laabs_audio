@@ -22,15 +22,17 @@ export function SignInLibraryPanel({ session, signIns }: SignInLibraryPanelProps
   const pendingLibraryId =
     signIns.pending?.sessionKey === session.key ? signIns.pending.libraryId : null;
 
-  if (loadStatus === "signInNeeded") return null;
-
   return (
     <View style={{ gap: 8 }}>
       <Text
         accessibilityRole="header"
         style={{ color: themeColors.textMuted, fontSize: 15, fontWeight: "600", paddingLeft: 16 }}
       >
-        {isActive ? "Open a library" : "Switch and open a library"}
+        {loadStatus === "signInNeeded"
+          ? "Libraries"
+          : isActive
+            ? "Open a library"
+            : "Switch and open a library"}
       </Text>
       <View
         style={{
@@ -45,6 +47,7 @@ export function SignInLibraryPanel({ session, signIns }: SignInLibraryPanelProps
             style={{
               minHeight: 52,
               paddingHorizontal: 16,
+              paddingVertical: 14,
               flexDirection: "row",
               alignItems: "center",
               gap: 12,
@@ -58,7 +61,9 @@ export function SignInLibraryPanel({ session, signIns }: SignInLibraryPanelProps
                   ? "You're offline"
                   : loadStatus === "unreachable"
                     ? "Can't reach this server"
-                    : "This user has no libraries."}
+                    : loadStatus === "signInNeeded"
+                      ? "Sign in to see this user's libraries."
+                      : "This user has no libraries."}
             </Text>
             {loadStatus === "unreachable" ? (
               <Pressable accessibilityRole="button" onPress={refetch} hitSlop={12}>

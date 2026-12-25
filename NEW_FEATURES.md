@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-25` `pending` - Sign-ins Wallet, actions moved onto the card:
+  - Edit and Delete are now in a small card set into the lifted wallet card, in the same place for every sign-in. The large buttons under the libraries are gone.
+  - The card's top corner shows the sign-in's state and the action that changes it: Active with Sign Out, Switch, or Signed out with Sign In.
+  Tester focus: no native build needed. Lift active, inactive and signed-out cards and use each action. Repeat with a long sign-in name and with large text.
 - `2026-12-25` `pending` - Sign-ins design 2 of 4, Wallet:
   - Settings > Sign-Ins shows each sign-in as a card in its own color. The active card is on top with its libraries, Edit, Sign Out and Delete under it.
   - Tapping another card lifts it to the top to look at it, without switching. "Switch to ..." or any of its libraries makes it active and opens Home.

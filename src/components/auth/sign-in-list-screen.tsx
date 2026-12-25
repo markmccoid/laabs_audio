@@ -1,17 +1,8 @@
 import { getSessionDisplayName, type RememberedSessionRecord } from "@/auth/auth-storage";
 import { getSessionBaseColor } from "@/auth/session-color";
 import { useDangerColor, useThemeColors } from "@/theme/use-app-theme";
-import { Button, Host } from "@expo/ui/swift-ui";
-import {
-  buttonStyle,
-  controlSize,
-  disabled,
-  font,
-  frame,
-  tint,
-} from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { SymbolView, type SFSymbol } from "expo-symbols";
+import { SymbolView } from "expo-symbols";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { useRef, useState } from "react";
 import {
@@ -36,6 +27,7 @@ import {
   getCardProps,
   SignInCard,
 } from "./sign-in-card";
+import { SignInCardInset, SignInCardStatusAction } from "./sign-in-card-controls";
 import { SignInLibraryPanel } from "./sign-in-library-panel";
 import { SignInScreenHeader } from "./sign-in-screen-header";
 import { useSignIns, type SignIns } from "./use-sign-ins";
@@ -50,11 +42,20 @@ type StackedCardProps = {
   order: number;
   isOnTop: boolean;
   onPress: () => void;
+  onSignOut: () => void;
 };
 
 /** One card in the wallet. It springs to `top` when another card is lifted out. */
-function StackedCard({ session, signIns, top, order, isOnTop, onPress }: StackedCardProps) {
-  const y = useDerivedValue(() => withSpring(top, SPRING), [top]);
+function StackedCard({
+  session,
+  signIns,
+  top,
+  order,
+  isOnTop,
+  onPress,
+  onSignOut,
+}: StackedCardProps) {
+  const y = useDerivedValue(() => withSpring(top, SPRING));
   const style = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
   const status = signIns.getStatus(session);
 
@@ -73,134 +74,54 @@ function StackedCard({ session, signIns, top, order, isOnTop, onPress }: Stacked
       ]}
     >
       <Pressable
+        // On top, the controls on the card are what can be pressed, not the card.
+        accessible={!isOnTop}
         accessibilityRole="button"
         accessibilityLabel={`${getSessionDisplayName(session)}, ${
           status === "active" ? "active sign-in" : status === "ready" ? "not active" : "signed out"
         }`}
         accessibilityHint={isOnTop ? undefined : "Shows this sign-in's libraries and options"}
-        accessibilityState={{ expanded: isOnTop }}
         onPress={onPress}
         disabled={isOnTop || signIns.pending !== null}
       >
-        <SignInCard {...getCardProps(session, status, getSessionBaseColor(session))} />
+        <SignInCard
+          {...getCardProps(session, status, getSessionBaseColor(session))}
+          {...(isOnTop && {
+            statusAction: (
+              <SignInCardStatusAction
+                session={session}
+                signIns={signIns}
+                onSignOut={onSignOut}
+              />
+            ),
+            inset: <SignInCardInset session={session} signIns={signIns} />,
+          })}
+        />
       </Pressable>
     </Animated.View>
   );
 }
 
-type CardActionProps = {
-  symbol: SFSymbol;
-  label: string;
-  onPress: () => void;
-  isDestructive?: boolean;
-  isDisabled?: boolean;
-};
-
-function CardAction({ symbol, label, onPress, isDestructive, isDisabled }: CardActionProps) {
-  const themeColors = useThemeColors();
+/** Under the card on top: why a switch failed, and the Libraries to open. */
+function CardPanel({ session, signIns }: { session: RememberedSessionRecord; signIns: SignIns }) {
   const dangerColor = useDangerColor();
-  const color = isDestructive ? dangerColor : themeColors.text;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={onPress}
-      disabled={isDisabled}
-      style={({ pressed }) => ({
-        flex: 1,
-        minHeight: 64,
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 5,
-        borderRadius: 18,
-        borderCurve: "continuous",
-        backgroundColor: themeColors.surface,
-        opacity: pressed || isDisabled ? 0.6 : 1,
-      })}
-    >
-      <SymbolView name={symbol} tintColor={color} size={21} />
-      <Text style={{ color, fontSize: 14, fontWeight: "500" }}>{label}</Text>
-    </Pressable>
-  );
-}
-
-/** What can be done with the card on top. */
-function CardPanel({
-  session,
-  signIns,
-  onSignOut,
-}: {
-  session: RememberedSessionRecord;
-  signIns: SignIns;
-  onSignOut: () => void;
-}) {
-  const themeColors = useThemeColors();
-  const dangerColor = useDangerColor();
-  const status = signIns.getStatus(session);
-  const isActive = status === "active";
-  const isBusy = signIns.pending !== null;
   const message = signIns.error?.sessionKey === session.key ? signIns.error.message : null;
 
   return (
-    <View style={{ gap: 18 }}>
-      {isActive ? null : (
-        <Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
-          <Button
-            label={
-              status === "signInNeeded"
-                ? "Sign In"
-                : isBusy
-                  ? "Switching…"
-                  : `Switch to ${getSessionDisplayName(session)}`
-            }
-            onPress={() => void signIns.switchTo(session)}
-            modifiers={[
-              buttonStyle("borderedProminent"),
-              controlSize("large"),
-              tint(themeColors.accent),
-              font({ textStyle: "headline" }),
-              frame({ maxWidth: Infinity }),
-              disabled(isBusy),
-            ]}
-          />
-        </Host>
-      )}
+    <View style={{ gap: 14 }}>
       {message ? (
         <Text accessibilityRole="alert" style={{ color: dangerColor, fontSize: 15 }}>
           {message}
         </Text>
       ) : null}
       <SignInLibraryPanel session={session} signIns={signIns} />
-      <View style={{ flexDirection: "row", gap: 10 }}>
-        <CardAction
-          symbol="pencil"
-          label="Edit"
-          onPress={() => signIns.openEdit(session)}
-          isDisabled={isBusy}
-        />
-        {isActive ? (
-          <CardAction
-            symbol="rectangle.portrait.and.arrow.right"
-            label="Sign Out"
-            onPress={onSignOut}
-            isDisabled={isBusy}
-          />
-        ) : null}
-        <CardAction
-          symbol="trash"
-          label="Delete"
-          onPress={() => signIns.remove(session)}
-          isDestructive
-          isDisabled={isBusy}
-        />
-      </View>
     </View>
   );
 }
 
 /**
- * Sign-ins as cards in a wallet. The active one is lifted out on top with its Libraries and
- * actions under it; tapping another card lifts that one instead, without switching to it yet.
+ * Sign-ins as cards in a wallet. The active one is lifted out on top, with its actions on
+ * the card and its Libraries under it; tapping another card lifts that one instead, without switching to it yet.
  */
 export function SignInListScreen() {
   const themeColors = useThemeColors();
@@ -245,15 +166,7 @@ export function SignInListScreen() {
               onLayout={(event) => setPanelHeight(Math.ceil(event.nativeEvent.layout.height))}
               style={{ position: "absolute", top: CARD_HEIGHT + PANEL_GAP, left: 0, right: 0 }}
             >
-              <CardPanel
-                session={topSession}
-                signIns={signIns}
-                onSignOut={() => {
-                  // Keep this card on top; without a pick, the next one would take its place.
-                  setPickedKey(topSession.key);
-                  signIns.signOut(topSession);
-                }}
-              />
+              <CardPanel session={topSession} signIns={signIns} />
             </Animated.View>
             {sessions.map((session) => {
               const pileIndex = pile.indexOf(session);
@@ -271,6 +184,11 @@ export function SignInListScreen() {
                     setPickedKey(session.key);
                     // The lifted card goes to the top, which may be scrolled out of view.
                     scrollRef.current?.scrollTo({ y: -headerHeight, animated: true });
+                  }}
+                  onSignOut={() => {
+                    // Keep this card on top; without a pick, the next one would take its place.
+                    setPickedKey(session.key);
+                    signIns.signOut(session);
                   }}
                 />
               );
