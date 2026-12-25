@@ -1,10 +1,10 @@
 import { enterUserSession } from "@/auth/enter-user-session";
 import { isConnectionFailureKind } from "@/auth/server-connection";
-import { authStorage, getSessionDisplayName, type RememberedSessionRecord } from "@/auth/auth-storage";
+import { getSessionDisplayName, type RememberedSessionRecord } from "@/auth/auth-storage";
 import { libraryActivationStore } from "@/auth/library-activation-store";
 import { selectActiveLibraryExperience } from "@/auth/active-library-experience";
 import { authStore, useAuthStore } from "@/auth/auth-store";
-import { scheduleAssistantSurfaceContent } from "@/auth/session-boundary";
+import { restorePreviousSession } from "@/auth/restore-previous-session";
 import { useApplySessionEntryResolution } from "@/auth/use-apply-session-entry-resolution";
 import { resolveSessionColor } from "@/auth/session-color";
 import { useThemeColors } from "@/theme/use-app-theme";
@@ -77,25 +77,6 @@ export const useHomeSignInSwitcher = () => {
         session.key,
         previousExperience === "unresolved" ? null : previousExperience,
       );
-      const restorePreviousSession = async () => {
-        if (!previous.activeSessionKey || authStore.getState().activeSessionKey !== session.key) return;
-        const secrets = previous.accessToken && previous.refreshToken
-          ? null
-          : await authStorage.getSessionSecrets(previous.activeSessionKey);
-        const accessToken = previous.accessToken ?? secrets?.accessToken;
-        const refreshToken = previous.refreshToken ?? secrets?.refreshToken;
-        if (!accessToken || !refreshToken) return;
-
-        authStore.getState().actions.commitActiveSession(previous.activeSessionKey, {
-          accessToken,
-          refreshToken,
-          hasPassword: previous.hasStoredCredentials,
-        });
-        authStore.getState().actions.setServerConnectionStatus(previous.serverConnectionStatus);
-        if (previous.storedUserId) {
-          scheduleAssistantSurfaceContent(previous.storedUserId, previous.activeLibraryId);
-        }
-      };
       let waitingForHomeContent = false;
       try {
         const resolution = await enterUserSession({ via: "restore", sessionKey: session.key });
@@ -106,7 +87,7 @@ export const useHomeSignInSwitcher = () => {
           (resolution.outcome === "failed" || resolution.outcome === "noLibraries") &&
           previous.activeSessionKey !== session.key
         ) {
-          await restorePreviousSession();
+          await restorePreviousSession(previous, session.key);
         }
         await applyResolution(resolution, {
           stayOnHome: true,
@@ -135,7 +116,7 @@ export const useHomeSignInSwitcher = () => {
           libraryActivationStore.getState().status === "failed"
         ) {
           const message = libraryActivationStore.getState().errorMessage ?? "Could not load library.";
-          await restorePreviousSession();
+          await restorePreviousSession(previous, session.key);
           libraryActivationStore.getState().actions.clear();
           Alert.alert("Could not switch sign-in", message);
           return;

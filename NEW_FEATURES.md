@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-24` `pending` - Sign-ins: see and open any sign-in's libraries, and safer switching (shared base for the sign-ins designs):
+  - A sign-in's libraries can be listed without switching to it, and picking one switches to that sign-in and library in one step.
+  - If switching fails partway (for example the server stops answering), the app goes back to the sign-in you were using. Before, it could stay on the new one with only an error message.
+  - Changing a sign-in's name or color no longer sends you Home, and no longer hides a "sign in needed" warning. A changed password is checked with the server before it is saved.
+  - Signing out now says when it also signs out another sign-in for the same user. A wrong password says so instead of "Auth request failed (401)".
+  Tester focus: no native build needed. Switch sign-ins from Home and from Settings > Sign-Ins, with the server running and stopped, and confirm a failed switch leaves you where you were.
 - `2026-12-24` `pending` - Player sheets match the main player's cover color:
   - Rate, Sleep Timer, Ambient, Chapters, Bookmarks, Add Bookmark, Bookmark Details and the episode bookmark screens now use the main player's cover color, with light text and white main buttons, in both light and dark mode.
   - Opened from a book page or Read Along, these sheets keep the normal light or dark theme.

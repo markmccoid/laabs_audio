@@ -7,6 +7,8 @@ type ApplyOptions = {
   returnToLibraryItemId?: string;
   stayOnHome?: boolean;
   onError: (message: string) => void;
+  // Replaces the Library Selection sheet on a surface that lists the Libraries itself.
+  onNeedsLibrarySelection?: () => void;
   // Called for the "failed" outcome after onError, so a surface can react to the
   // failure kind (e.g. the list/edit screens open the edit form for a sign-in that
   // needs attention, but not when the failure was merely offline).
@@ -32,6 +34,10 @@ export const useApplySessionEntryResolution = () => {
           });
           return;
         case "needsLibrarySelection":
+          if (options.onNeedsLibrarySelection) {
+            options.onNeedsLibrarySelection();
+            return;
+          }
           router.push({
             pathname: "/library-picker",
             params: {

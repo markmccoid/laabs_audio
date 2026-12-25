@@ -1,6 +1,7 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { LibrarySelectionGate } from "../library-selection-gate";
+import { signInSwitchStore } from "../../auth/sign-in-switch-store";
 import { homeSessionSwitchStore } from "../Home/home-session-switch-store";
 
 const mockClearActiveLibrary = jest.fn();
@@ -65,6 +66,25 @@ describe("LibrarySelectionGate", () => {
     mockLibrarySelection.libraries = [];
     mockLibrarySelection.isError = true;
     homeSessionSwitchStore.getState().actions.clear();
+    signInSwitchStore.getState().actions.clear();
+  });
+
+  it("leaves activation to a Sign-Ins screen that is switching", async () => {
+    mockLibrarySelection.isError = false;
+    mockLibrarySelection.libraries = [{ id: "library-1", name: "Shows", mediaType: "podcast" }];
+    mockAuthState.activeLibraryMediaType = "podcast";
+    mockAuthState.activeLibraryReady = false;
+    signInSwitchStore.getState().actions.start("session", "library-2");
+    let renderer: ReactTestRenderer | null = null;
+
+    await act(async () => {
+      renderer = create(React.createElement(LibrarySelectionGate));
+    });
+    expect(mockActivateLibrarySelection).not.toHaveBeenCalled();
+
+    await act(async () => signInSwitchStore.getState().actions.clear());
+    expect(mockActivateLibrarySelection).toHaveBeenCalledTimes(1);
+    await act(async () => renderer?.unmount());
   });
 
   it("keeps the remembered Active Library when ABS is unreachable", async () => {

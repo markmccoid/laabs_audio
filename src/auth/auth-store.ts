@@ -472,8 +472,8 @@ export const authStore = createStore<AuthState>()(
           authStorage.updateSession(sessionKey, {
             label: values.label?.trim() || getDefaultSessionLabel(session.username, session.serverUrl),
             ...(values.color !== undefined ? { color: values.color } : {}),
-            needsAttention: false,
-            lastError: null,
+            // Renaming or recoloring a sign-in does not fix a rejected password.
+            ...(values.password ? { needsAttention: false, lastError: null } : {}),
           });
 
           set({
