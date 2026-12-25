@@ -59,19 +59,19 @@ Expected flow:
 4. The new Library becomes active.
 5. Home shows the new Library.
 
-## Switching Libraries from Authentication Settings
+## Sign-Ins: Switching Sign-In and Library
 
-From Settings, the user can open Authentication and choose Change Library.
+Settings > Sign-Ins shows every remembered sign-in, and which one is active. Libraries are shown inside the sign-in they belong to, never in a separate sheet.
 
-Expected flow:
+- Choosing a Library of the active sign-in opens that Library and goes to Home.
+- Choosing a Library of another sign-in switches to that sign-in and opens the Library, in one step. Looking at another sign-in's Libraries does not switch to it.
+- Switching to a sign-in without choosing a Library reopens the Library it was last on.
+- After adding a sign-in with several Libraries, the user picks one on the same screen. A single Library opens by itself.
+- Changing a sign-in's name, color, or password stays on the Sign-Ins screens. A new password is checked with the server before it is saved.
+- If a switch cannot finish, the sign-in that was active stays active.
+- Signing out also signs out other sign-ins of the same Audiobookshelf user, and the confirmation names them.
 
-1. The Library bottom sheet is shown.
-2. The user taps a Library.
-3. The tapped Library card immediately turns active and shows a spinner.
-4. The bottom sheet closes.
-5. The app navigates to Home.
-6. Home shows the same loading state used by Home menu Library switching.
-7. The new Library becomes active only after it is ready.
+The Library sheet is still used from Home, and as a safety net when a user leaves Sign-Ins without choosing a Library.
 
 ## If Loading Fails
 

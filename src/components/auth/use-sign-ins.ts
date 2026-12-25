@@ -47,7 +47,10 @@ export const useSignIns = () => {
   const params = useLocalSearchParams<{
     mode?: string;
     returnToLibraryItemId?: string | string[];
+    sessionKey?: string | string[];
   }>();
+  // Set on the Edit screen, which asks for a password itself when its sign-in needs one.
+  const editedSessionKey = resolveParam(params.sessionKey);
   const mode = typeof params.mode === "string" ? params.mode : "required";
   const returnToLibraryItemId = resolveParam(params.returnToLibraryItemId);
   const [error, setError] = useState<{ sessionKey: string; message: string } | null>(null);
@@ -98,6 +101,9 @@ export const useSignIns = () => {
       pathname: "/login/edit",
       params: { sessionKey: session.key, ...routeParams },
     } as never);
+  const askForPassword = (session: RememberedSessionRecord) => {
+    if (session.key !== editedSessionKey) openEdit(session);
+  };
 
   /**
    * Make a sign-in active and go Home, on `library` or else the Library it was last on. When
@@ -109,7 +115,7 @@ export const useSignIns = () => {
   ) => {
     if (signInSwitchStore.getState().pending) return;
     if (getStatus(session) === "signInNeeded") {
-      openEdit(session);
+      askForPassword(session);
       return;
     }
 
@@ -138,7 +144,7 @@ export const useSignIns = () => {
         onError: (message) => setError({ sessionKey: session.key, message }),
         onNeedsLibrarySelection: () => options.onNeedsLibrary?.(),
         onFailed: (failure) => {
-          if (failure.kind === "needsAttention") openEdit(session);
+          if (failure.kind === "needsAttention") askForPassword(session);
         },
       });
 
