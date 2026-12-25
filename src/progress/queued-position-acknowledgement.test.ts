@@ -7,6 +7,7 @@ import { syncPendingEpisodeProgressIntents } from "@/podcast/episode-progress-sy
 import { queryClient } from "@/query/query-client";
 import { queryKeys } from "@/query/query-keys";
 import { fetchReconciledUserServerState } from "@/query/user-server-state-reconcile";
+import { recordResumeSnapshotForOwner } from "@/carplay/carplay-resume-snapshot-store";
 import { deviceBooksStore } from "@/store/device-books-store";
 import { nativeListeningPosition } from "./native-listening-position";
 
@@ -14,6 +15,7 @@ let mockRecord: any;
 jest.mock("@/store/mmkv-storage", () => ({
   mmkvStorage: { getItem: jest.fn(() => null), setItem: jest.fn(), removeItem: jest.fn() },
 }));
+jest.mock("@/carplay/carplay-resume-snapshot-store", () => ({ recordResumeSnapshotForOwner: jest.fn() }));
 jest.mock("@/data/sqlite/touched-episodes", () => ({
   deleteEpisodePendingProgressIntent: jest.fn(async () => undefined),
   upsertEpisodePendingProgressIntent: jest.fn(async () => undefined),
@@ -178,6 +180,9 @@ describe("a book seek back sent on reconnect", () => {
     seekBack();
     await cases[0].flush();
     expect(cachedAtAcknowledgement).toBe(1300);
+    // CarPlay's own copy must follow too, for the account the position belongs to.
+    expect(recordResumeSnapshotForOwner).toHaveBeenCalledWith(
+      expect.objectContaining({ libraryItemId: "book-a", currentTimeSeconds: 1300 }), ownerId);
     expect(hasUnsyncedListening(mockRecord)).toBe(false);
     expect(resolveNativeResumePosition({ fallbackPositionMs: cached().currentTime * 1000, nativeResume: mockRecord }))
       .toBe(1_300_000);

@@ -30,8 +30,15 @@ if ! command -v idevicesyslog >/dev/null; then
   exit 1
 fi
 
-UDID=$(idevice_id -l 2>/dev/null | head -1 || true)
+# A phone that is plugged in can be missing from the list for several seconds, so keep looking.
+UDID=""
 NET_FLAG=""
+for attempt in $(seq 1 20); do
+  UDID=$(idevice_id -l 2>/dev/null | head -1 || true)
+  if [ -n "$UDID" ]; then break; fi
+  if [ "$attempt" = 1 ]; then echo "Looking for the iPhone (up to 20 s)..."; fi
+  sleep 1
+done
 if [ -z "$UDID" ]; then
   UDID=$(idevice_id -n 2>/dev/null | head -1 || true)
   NET_FLAG="-n"

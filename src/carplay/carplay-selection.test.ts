@@ -28,7 +28,8 @@ const setup = (initialAuth: Auth = signedIn, downloaded: string[] = []) => {
 			}),
 	);
 	const showAlert = jest.fn();
-	const select = createCarPlaySelection({
+	const release = jest.fn();
+	const { select, follow } = createCarPlaySelection({
 		requestStart,
 		isDownloadedBook: (itemId) => downloaded.includes(itemId),
 		auth: {
@@ -39,13 +40,14 @@ const setup = (initialAuth: Auth = signedIn, downloaded: string[] = []) => {
 			},
 		},
 		showAlert,
+		holdAwake: () => release,
 		log: () => {},
 	});
 	const setAuth = (next: Auth) => {
 		auth = next;
 		[...listeners].forEach((listener) => listener(next));
 	};
-	return { select, requestStart, showAlert, starts, setAuth, listeners };
+	return { select, follow, requestStart, showAlert, release, starts, setAuth, listeners };
 };
 
 describe("CarPlay book selection", () => {
@@ -118,6 +120,50 @@ describe("CarPlay book selection", () => {
 		const { select, requestStart } = setup({ ...signedIn, status: "hydrating" }, ["a"]);
 		void select("a");
 		expect(requestStart).toHaveBeenCalledWith("a");
+	});
+});
+
+describe("Play pressed in the car", () => {
+	const offline: Auth = { ...signedIn, isOnline: false };
+
+	it("says why the book did not start", async () => {
+		const { select, follow, starts, showAlert } = setup(offline);
+		void select("a");
+		starts.a.reject(new Error("offline"));
+		await flush();
+		void follow("a", () => false, Promise.reject(new Error("still offline")));
+		await flush();
+		expect(showAlert.mock.calls).toEqual([
+			["No connection. Try a downloaded book"],
+			["No connection. Try a downloaded book"],
+		]);
+	});
+
+	it("says nothing when the book starts, or another was tapped meanwhile", async () => {
+		const { select, follow, showAlert } = setup(offline);
+		void follow("a", () => false, Promise.resolve());
+		let fail: (error: Error) => void = () => {};
+		void follow("a", () => false, new Promise((_, reject) => { fail = reject; }));
+		void select("b");
+		fail(new Error("replaced"));
+		await flush();
+		expect(showAlert).not.toHaveBeenCalled();
+	});
+});
+
+describe("keeping the app awake during a start", () => {
+	it("lasts until the start ends, however it ends", async () => {
+		const { select, starts, release } = setup();
+		void select("a");
+		await flush();
+		expect(release).not.toHaveBeenCalled();
+		starts.a.resolve();
+		await flush();
+		expect(release).toHaveBeenCalledTimes(1);
+		void select("b");
+		starts.b.reject(new Error("failed"));
+		await flush();
+		expect(release).toHaveBeenCalledTimes(2);
 	});
 });
 

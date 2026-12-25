@@ -507,6 +507,11 @@ describe("public player requests through the real audio engine", () => {
       await flushUntil(() => !playbackStore.getState().isPreparingPlayback);
     };
 
+    const failedPresses: unknown[] = [];
+    playerService.observeNativeStarts((target, start) => {
+      void start.catch(() => failedPresses.push(target));
+    });
+
     const outcome = (episodeId ? playerService.requestStartEpisode("book", episodeId)
       : playerService.requestStart("book")).then(() => null, (error) => error);
     await settle(1);
@@ -514,6 +519,8 @@ describe("public player requests through the real audio engine", () => {
     pressPlay();
     await settle(jest.mocked(play).mock.calls.length + 1);
     expect(playbackStore.getState()).toMatchObject({ playbackState: "error", requestedPlaybackState: "paused" });
+    // The car is told, so it can say why nothing played.
+    expect(failedPresses).toEqual([{ libraryItemId: "book", episodeId }]);
 
     const attemptsOffline = jest.mocked(play).mock.calls.length;
     jest.mocked(play).mockResolvedValue(session() as any);

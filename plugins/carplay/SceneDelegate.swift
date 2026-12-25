@@ -149,14 +149,8 @@ class SceneDelegate: ExpoAppSceneDelegate {
 
     // React Native is already running (started by CarPlay, or kept from a disconnected phone
     // scene): show that root rather than starting another.
-    let window = UIWindow(windowScene: windowScene)
-    self.window = window
-    (UIApplication.shared.delegate as? ExpoReactNativeFactoryProvider)?.window = window
-    window.rootViewController = rootViewController
-    window.makeKeyAndVisible()
-    carPlayLog("[CarPlay] SceneDelegate: adopted running React Native root into phone scene")
-
-    // JS is already running, so links that open the phone UI go through the warm-link path.
+    // Links that open the phone UI go through the warm-link path. After a car launch the screens
+    // first mount when the window shows, and only then ask for the link, so hand it over before that.
     if !connectionOptions.urlContexts.isEmpty {
       self.scene(scene, openURLContexts: connectionOptions.urlContexts)
     }
@@ -164,6 +158,13 @@ class SceneDelegate: ExpoAppSceneDelegate {
     if let shortcutItem = connectionOptions.shortcutItem {
       self.windowScene(windowScene, performActionFor: shortcutItem) { _ in }
     }
+
+    let window = UIWindow(windowScene: windowScene)
+    self.window = window
+    (UIApplication.shared.delegate as? ExpoReactNativeFactoryProvider)?.window = window
+    window.rootViewController = rootViewController
+    window.makeKeyAndVisible()
+    carPlayLog("[CarPlay] SceneDelegate: adopted running React Native root into phone scene")
   }
 
   override func sceneDidDisconnect(_ scene: UIScene) {
@@ -172,6 +173,11 @@ class SceneDelegate: ExpoAppSceneDelegate {
     if let rootViewController = window?.rootViewController {
       window?.rootViewController = nil
       LAABSReactRuntime.detach(rootViewController)
+    }
+    // The app delegate holds the window too, which would keep the closed one alive.
+    if let provider = UIApplication.shared.delegate as? ExpoReactNativeFactoryProvider,
+      provider.window === window {
+      provider.window = nil
     }
     super.sceneDidDisconnect(scene)
   }

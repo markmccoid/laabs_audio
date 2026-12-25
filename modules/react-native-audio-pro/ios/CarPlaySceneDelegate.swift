@@ -94,14 +94,15 @@ struct CarPlayRateOption {
 	let value: Double
 	let label: String
 	let isCurrent: Bool
-	let isCycleOption: Bool
+	/// False for a rate set on the phone that isn't one of the car's choices.
+	let isPreset: Bool
 
 	init?(_ dict: [String: Any]) {
 		guard let value = dict["value"] as? NSNumber else { return nil }
 		self.value = value.doubleValue
 		self.label = (dict["label"] as? String) ?? "\(value)×"
 		self.isCurrent = (dict["isCurrent"] as? Bool) ?? false
-		self.isCycleOption = (dict["isCycleOption"] as? Bool) ?? true
+		self.isPreset = (dict["isPreset"] as? Bool) ?? true
 	}
 }
 
@@ -280,6 +281,7 @@ final class CarPlayCoordinator: NSObject {
 	private var pushedShelfId: String?
 	private var pushedShelfTemplate: CPListTemplate?
 	private var chaptersTemplate: CPListTemplate?
+	private var ratesTemplate: CPListTemplate?
 
 	/// Covers in the lists now. The loader's cache can drop one at any time, and offline it can't be
 	/// fetched again.
@@ -295,6 +297,9 @@ final class CarPlayCoordinator: NSObject {
 	/// CarPlay should always report back; don't block navigation forever if it doesn't.
 	private let navigationTimeout: TimeInterval = 2
 	private var isPresentingAlert = false
+
+	private var startsInProgress = 0
+	private var startBackgroundTask: UIBackgroundTaskIdentifier = .invalid
 
 	private override init() {
 		super.init()
@@ -350,8 +355,39 @@ final class CarPlayCoordinator: NSObject {
 		pushedShelfId = nil
 		pushedShelfTemplate = nil
 		chaptersTemplate = nil
+		ratesTemplate = nil
 		selectedRateValue = nil
 		NotificationCenter.default.post(name: CarPlayNotification.disconnected, object: nil)
+	}
+
+	////////////////////////////////////////////////////////////
+	// MARK: Starting a book
+	////////////////////////////////////////////////////////////
+
+	/// Until audio plays, opening Maps lets iOS suspend the app and stall the start. iOS allows about
+	/// 30 seconds.
+	func beginStart() {
+		DispatchQueue.main.async {
+			self.startsInProgress += 1
+			guard self.startBackgroundTask == .invalid else { return }
+			self.startBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "LAABSCarPlayStart") {
+				carPlayDebugLog("[CarPlay] background time ran out while a book was starting")
+				self.endStartBackgroundTask()
+			}
+		}
+	}
+
+	func endStart() {
+		DispatchQueue.main.async {
+			self.startsInProgress = max(0, self.startsInProgress - 1)
+			if self.startsInProgress == 0 { self.endStartBackgroundTask() }
+		}
+	}
+
+	private func endStartBackgroundTask() {
+		guard startBackgroundTask != .invalid else { return }
+		UIApplication.shared.endBackgroundTask(startBackgroundTask)
+		startBackgroundTask = .invalid
 	}
 
 	////////////////////////////////////////////////////////////
@@ -375,10 +411,21 @@ final class CarPlayCoordinator: NSObject {
 
 	func setChapters(_ rawChapters: [[String: Any]]) {
 		DispatchQueue.main.async {
+			let previous = self.chapters
 			self.chapters = rawChapters.compactMap { CarPlayChapter($0) }
 			CPNowPlayingTemplate.shared.isUpNextButtonEnabled = !self.chapters.isEmpty
-			if let template = self.chaptersTemplate {
+			guard let template = self.chaptersTemplate else { return }
+			// Ids are only positions in the book, so two books can share them. Compare titles too.
+			guard self.chapters.elementsEqual(previous, by: { $0.id == $1.id && $0.title == $1.title }) else {
 				template.updateSections(self.buildChapterSections())
+				return
+			}
+			// Same book: only move the indicator, so no row shifts under the driver's finger.
+			let currentId = self.chapters.first { $0.isCurrent }?.id
+			for case let item as CPListItem in template.sections.flatMap(\.items) {
+				guard let id = item.userInfo as? Int else { continue }
+				let isCurrent = id == currentId
+				if item.isPlaying != isCurrent { item.isPlaying = isCurrent }
 			}
 		}
 	}
@@ -391,6 +438,7 @@ final class CarPlayCoordinator: NSObject {
 				carPlayDebugLog(String(format: "[CarPlay] setRates current=%@ value=%.2f", current.label, current.value))
 			}
 			self.refreshNowPlayingRateButton()
+			self.ratesTemplate?.updateSections(self.buildRateSections())
 		}
 	}
 
@@ -441,6 +489,23 @@ final class CarPlayCoordinator: NSObject {
 			} else {
 				self.push(nowPlaying, "now playing", on: controller)
 			}
+		}
+	}
+
+	/// Go back to the shelves when the book on Now Playing is closed. Clearing the Now Playing info is not
+	/// enough: CarPlay resets the progress bar but keeps the old title and cover on screen.
+	/// - Parameter isClosed: Checked again before each try, so a book tapped since then stays on screen
+	func leaveNowPlaying(while isClosed: @escaping () -> Bool) {
+		DispatchQueue.main.async {
+			let nowPlaying = CPNowPlayingTemplate.shared
+			guard isClosed(), let controller = self.interfaceController,
+				  controller.templates.contains(where: { $0 === nowPlaying }) else { return }
+			carPlayDebugLog("[CarPlay] book closed, leaving Now Playing")
+			let isStarted = self.navigate("leave now playing") {
+				controller.popToRootTemplate(animated: true, completion: $0)
+			}
+			guard !isStarted else { return }
+			DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.leaveNowPlaying(while: isClosed) }
 		}
 	}
 
@@ -570,24 +635,66 @@ final class CarPlayCoordinator: NSObject {
 		return [CPListSection(items: items)]
 	}
 
-	private func cyclePlaybackRate() {
-		let cycleOptions = rateOptions
-			.filter { $0.isCycleOption }
-			.sorted { $0.value < $1.value }
-		guard !cycleOptions.isEmpty else { return }
+	/// A pushed list, because Apple allows no other template on top of Now Playing. CarPlay's popups show
+	/// one column, which leaves half of the choices off a small screen.
+	private func showRateChoices() {
+		guard let controller = interfaceController, rateOptions.contains(where: { $0.isPreset }) else { return }
+		let template = CPListTemplate(title: "Playback Speed", sections: buildRateSections())
+		guard push(template, "rate choices", on: controller) else { return }
+		ratesTemplate = template
+	}
 
-		let currentValue = selectedRateValue
-			?? rateOptions.first(where: { $0.isCurrent })?.value
-			?? cycleOptions[0].value
-		let next = cycleOptions.first(where: { $0.value > currentValue + 0.001 })
-			?? cycleOptions[0]
-		selectedRateValue = next.value
+	private func buildRateSections() -> [CPListSection] {
+		let presets = rateOptions.filter { $0.isPreset }.sorted { $0.value < $1.value }
+		let current = currentRateOption()
+		func image(for option: CarPlayRateOption) -> UIImage {
+			let symbol = option.value == current?.value ? "checkmark.circle.fill" : "circle"
+			return UIImage(systemName: symbol) ?? UIImage()
+		}
+		let choose: (CarPlayRateOption) -> Void = { [weak self] option in
+			self?.selectRate(option)
+			self?.leave(self?.ratesTemplate, "rate choices")
+		}
+		// A rate set on the phone may not be one of the choices, so say what it is.
+		let customRate = current.flatMap { $0.isPreset ? nil : "Now \($0.label)" }
+
+		guard #available(iOS 26.0, *) else {
+			let items = presets.map { option in
+				let item = CPListItem(text: option.label, detailText: nil, image: image(for: option))
+				item.handler = { _, completion in
+					choose(option)
+					completion()
+				}
+				return item
+			}
+			return [CPListSection(items: items, header: customRate, sectionIndexTitle: nil)]
+		}
+		let tiles = presets.map { option in
+			CPListImageRowItemCondensedElement(
+				image: image(for: option),
+				imageShape: .circular,
+				title: option.label,
+				subtitle: nil,
+				accessorySymbolName: nil
+			)
+		}
+		let row = CPListImageRowItem(text: customRate, condensedElements: tiles, allowsMultipleLines: true)
+		row.listImageRowHandler = { _, index, completion in
+			if presets.indices.contains(index) { choose(presets[index]) }
+			completion()
+		}
+		return [CPListSection(items: [row])]
+	}
+
+	private func selectRate(_ option: CarPlayRateOption) {
+		guard option.value != currentRateOption()?.value else { return }
+		selectedRateValue = option.value
 		refreshNowPlayingRateButton(force: true)
-		carPlayDebugLog(String(format: "[CarPlay] cycling playback rate %.2f -> %.2f", currentValue, next.value))
+		carPlayDebugLog(String(format: "[CarPlay] rate chosen %.2f", option.value))
 		NotificationCenter.default.post(
 			name: CarPlayNotification.rateSelected,
 			object: nil,
-			userInfo: [CarPlayNotification.itemIdKey: next.value]
+			userInfo: [CarPlayNotification.itemIdKey: option.value]
 		)
 	}
 
@@ -607,7 +714,7 @@ final class CarPlayCoordinator: NSObject {
 
 		nowPlayingRateButtonSignature = signature
 		let numberButton = CPNowPlayingImageButton(image: makeRateNumberButtonImage(rate: current)) { [weak self] _ in
-			self?.cyclePlaybackRate()
+			self?.showRateChoices()
 		}
 		CPNowPlayingTemplate.shared.updateNowPlayingButtons([numberButton])
 		carPlayDebugLog("[CarPlay] refreshed Now Playing rate button label=\(label)")
@@ -617,10 +724,7 @@ final class CarPlayCoordinator: NSObject {
 		guard let rate = rate else { return "Rate" }
 		if !rate.label.isEmpty { return rate.label }
 		let rounded = (rate.value * 100).rounded() / 100
-		if abs(rounded.rounded() - rounded) < 0.001 {
-			return String(format: "%.0fx", rounded)
-		}
-		return String(format: "%.1fx", rounded)
+		return String(format: "%gx", rounded)
 	}
 
 	private func makeRateNumberButtonImage(rate: CarPlayRateOption?) -> UIImage {
@@ -681,11 +785,30 @@ final class CarPlayCoordinator: NSObject {
 		]
 	}
 
-	private func buildChapterSections() -> [CPListSection] {
-		let items: [CPListTemplateItem] = chapters.map { chapter in
+	/// CarPlay lists always open at the top and can't be scrolled by the app, so the list starts just before
+	/// the current chapter. The first and last rows lead to the chapters that aren't listed.
+	private func buildChapterSections(from start: Int) -> [CPListSection] {
+		let limit = Int(CPListTemplate.maximumItemCount)
+		let shown = CarPlayChapterWindow.range(count: chapters.count, start: start, limit: limit)
+		func moreRow(_ text: String, _ symbol: String, from newStart: Int) -> CPListItem {
+			let item = CPListItem(text: text, detailText: nil, image: UIImage(systemName: symbol))
+			item.handler = { [weak self] _, completion in
+				if let self { self.chaptersTemplate?.updateSections(self.buildChapterSections(from: newStart)) }
+				completion()
+			}
+			return item
+		}
+		var items: [CPListTemplateItem] = []
+		if shown.lowerBound > 0 {
+			let newStart = CarPlayChapterWindow.earlierStart(before: shown.lowerBound, limit: limit)
+			items.append(moreRow("Earlier Chapters", "chevron.up", from: newStart))
+		}
+		items += chapters[shown].map { chapter in
 			let item = CPListItem(text: chapter.title, detailText: nil)
+			item.userInfo = chapter.id
 			item.isPlaying = chapter.isCurrent
-			item.playingIndicatorLocation = .trailing
+			// On the trailing side a long title pushes it off the screen.
+			item.playingIndicatorLocation = .leading
 			item.handler = { [weak self] _, completion in
 				NotificationCenter.default.post(
 					name: CarPlayNotification.chapterSelected,
@@ -693,12 +816,20 @@ final class CarPlayCoordinator: NSObject {
 					userInfo: [CarPlayNotification.itemIdKey: chapter.id]
 				)
 				// Return to Now Playing after choosing a chapter.
-				self?.leaveChapters()
+				self?.leave(self?.chaptersTemplate, "chapters")
 				completion()
 			}
 			return item
 		}
+		if shown.upperBound < chapters.count {
+			items.append(moreRow("Later Chapters", "chevron.down", from: shown.upperBound))
+		}
 		return [CPListSection(items: items)]
+	}
+
+	private func buildChapterSections() -> [CPListSection] {
+		let current = chapters.firstIndex { $0.isCurrent }
+		return buildChapterSections(from: CarPlayChapterWindow.openingStart(current: current))
 	}
 
 	////////////////////////////////////////////////////////////
@@ -715,11 +846,12 @@ final class CarPlayCoordinator: NSObject {
 		showNowPlaying()
 	}
 
-	private func leaveChapters() {
+	/// Goes back from a list opened over Now Playing.
+	private func leave(_ template: CPListTemplate?, _ name: String) {
 		// A second quick tap must not pop Now Playing as well.
-		guard let controller = interfaceController, let chaptersTemplate,
-			  controller.topTemplate === chaptersTemplate else { return }
-		navigate("leave chapters") { controller.popTemplate(animated: true, completion: $0) }
+		guard let controller = interfaceController, let template,
+			  controller.topTemplate === template else { return }
+		navigate("leave \(name)") { controller.popTemplate(animated: true, completion: $0) }
 	}
 
 	private func pushShelf(_ shelfId: String) {

@@ -4,16 +4,16 @@
 
 The CarPlay root screen shows each book's title plus a preformatted elapsed/remaining-time label. In a normal phone launch, `CarPlayShelfPublisher` mounts in the React tree, runs `useHomeShelves()`, and republishes shelves whenever the Home progress projection changes.
 
-In a CarPlay-only headless launch, React never mounts. The CarPlay service restores the last `carplay-shelves-snapshot-v1` payload from MMKV, but that payload stores `detail` and `subtitle` as strings. Playback progress updates `carplay-resume-snapshot-v1`, yet the shelf strings are not rebuilt from that newer local progress.
+In a CarPlay-only headless launch, React never mounts. The CarPlay service restores the last `carplay-shelves-snapshot-v2` payload from MMKV, but that payload stores `detail` and `subtitle` as strings. Playback progress updates `carplay-resume-snapshot-v2`, yet the shelf strings are not rebuilt from that newer local progress.
 
 ## Fix Plan
 
 1. Move CarPlay shelf label formatting into a pure helper that can be tested without native modules.
 2. Include stable book metadata (`author`) in new shelf payloads so headless code can rebuild drill-down `detail` text without parsing a stale formatted string.
-3. Overlay `carplay-resume-snapshot-v1` records onto the in-memory shelf payload whenever a snapshot is restored, when phone UI publishes shelves, and when headless playback records a new local progress sample.
+3. Overlay `carplay-resume-snapshot-v2` records onto the in-memory shelf payload whenever a snapshot is restored, when phone UI publishes shelves, and when headless playback records a new local progress sample.
 4. Throttle live label refreshes to the existing CarPlay resume snapshot interval so headless playback does not push a native template update every second.
 5. Keep old persisted shelf snapshots compatible: update the root-screen `subtitle`, but do not parse/rewrite old `detail` strings that lack the new `author` field.
-6. Persist refreshed shelf labels back to `carplay-shelves-snapshot-v1` so a later headless cold launch starts from the latest local position.
+6. Persist refreshed shelf labels back to `carplay-shelves-snapshot-v2` so a later headless cold launch starts from the latest local position.
 
 ## Implementation
 

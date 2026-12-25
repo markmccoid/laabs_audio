@@ -325,6 +325,14 @@ describe('AudioPro clear functionality', () => {
 		expect(internalStore.getState().setVolume).toHaveBeenCalledWith(1.0);
 	});
 
+	it('can close the track, so the car stops showing it', () => {
+		jest.clearAllMocks();
+		AudioPro.clear({ closed: true });
+
+		expect(NativeModules.AudioPro.clearClosedBook).toHaveBeenCalled();
+		expect(NativeModules.AudioPro.clear).not.toHaveBeenCalled();
+	});
+
 	it('can leave the track on Now Playing for a retry', () => {
 		jest.clearAllMocks();
 		AudioPro.clear({ keepNowPlaying: true });

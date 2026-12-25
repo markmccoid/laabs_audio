@@ -1,5 +1,5 @@
 import { createEmptyUserServerState, type UserBookProgress, type UserServerState } from "../api/me-api";
-import { recordCarPlayResumeSnapshot } from "../carplay/carplay-resume-snapshot";
+import { recordResumeSnapshotForOwner } from "../carplay/carplay-resume-snapshot-store";
 import { upsertShadowServerProgressProjection } from "../data/sqlite/server-progress-projection";
 import { isImportedAudiobookId } from "../imported/imported-audiobook-identity";
 import { queryClient } from "../query/query-client";
@@ -18,14 +18,19 @@ export const updateServerProgressCache = (
     durationSeconds: number;
     isFinished: boolean;
   },
+  /** Whose position this is. Differs from `userKey` when signed out, and for Imported Audiobooks. */
+  listenerKey: string | null = userKey,
 ) => {
-  recordCarPlayResumeSnapshot({
-    libraryItemId: payload.libraryItemId,
-    currentTimeSeconds: payload.currentTimeSeconds,
-    durationSeconds: payload.durationSeconds,
-    isFinished: payload.isFinished,
-    updatedAt: Date.now(),
-  });
+  recordResumeSnapshotForOwner(
+    {
+      libraryItemId: payload.libraryItemId,
+      currentTimeSeconds: payload.currentTimeSeconds,
+      durationSeconds: payload.durationSeconds,
+      isFinished: payload.isFinished,
+      updatedAt: Date.now(),
+    },
+    listenerKey,
+  );
 
   // The user server state cache mirrors Audiobookshelf; Imported Audiobooks are never in it.
   if (!userKey || isImportedAudiobookId(payload.libraryItemId)) return;

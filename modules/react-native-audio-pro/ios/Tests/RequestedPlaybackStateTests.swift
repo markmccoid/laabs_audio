@@ -39,6 +39,17 @@ struct RequestedPlaybackStateTests {
         let revision = request.revision
         request.request(true)
         precondition(request.playing && request.revision > revision, "Repeated explicit Play is idempotent")
+        let car = RequestedPlaybackState()
+        car.tapReceived()
+        precondition(!car.closingEndsTap(on: "a"), "A tap JS has not acted on survives closing the old book")
+        car.request(true, commandId: "play-a", targetId: "a")
+        precondition(car.closingEndsTap(on: "a"), "Closing the tapped book ends its tap")
+        car.request(true, commandId: "play-b", targetId: "b") // Started on the phone.
+        precondition(car.closingEndsTap(on: "a"), "An old tap must not keep B on Now Playing after B closes")
+        car.tapReceived()
+        car.request(false) // Pausing B is not an answer to the tap.
+        precondition(!car.closingEndsTap(on: "c"), "A book tapped while B closes stays")
+        precondition(car.closingEndsTap(on: "b"), "Tapping the open book again does not keep it once closed")
         print("Requested playback native policy tests passed")
     }
 }

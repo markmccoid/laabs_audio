@@ -1,4 +1,4 @@
-import { AppState, NativeEventEmitter, NativeModules, Platform } from "react-native";
+import { NativeEventEmitter, NativeModules, Platform } from "react-native";
 import type { UserBookProgress } from "../api/me-api";
 import { authStore } from "../auth/auth-store";
 import type { HomeShelf } from "../hooks/use-home-shelves";
@@ -6,9 +6,11 @@ import { playbackStore } from "../player/playback-store";
 import { playerService } from "../player/player-service";
 import {
 	deviceBooksStore,
+	LOCAL_HOME_SHELF_SCOPE_KEY,
 	selectHasPlayableBookDownload,
 	selectHomeShelfScopeKey,
 } from "../store/device-books-store";
+import { resolveDownloadedEpisodePlayback } from "../store/device-episode-downloads-store";
 import { toDownloadedBookSummary } from "../store/downloaded-book-helpers";
 import { mmkvStorage } from "../store/mmkv-storage";
 import {
@@ -24,7 +26,6 @@ import {
 } from "./carplay-resume-snapshot";
 import { buildCarPlayRateOptions } from "./carplay-rate-options";
 import { createCarPlaySelection } from "./carplay-selection";
-import { setReliableTimeout } from "../utils/reliable-timer";
 import {
 	buildCarPlayShelves,
 	formatCarPlayTimeLabel,
@@ -46,7 +47,8 @@ import {
  * Data flow: CarPlayShelfPublisher (mounted in _layout) feeds useHomeShelves()
  * output here whenever the phone UI runs. Each publish is persisted as an MMKV
  * snapshot so a car-initiated cold launch (headless — React never mounts) can
- * render the last-known shelves instantly. Playing state and chapters come
+ * render the last-known shelves instantly. It is only shown to the account and
+ * library it was saved for. Playing state and chapters come
  * from playbackStore, which works headless.
  *
  * Talks to NativeModules.AudioPro directly (not the module's JS wrapper) so
@@ -61,15 +63,19 @@ type CarPlayEvent = {
 };
 
 const CARPLAY_EVENT_NAME = "AudioProCarPlayEvent";
-const SNAPSHOT_KEY = "carplay-shelves-snapshot-v1";
+const SNAPSHOT_KEY = "carplay-shelves-snapshot-v2";
+/** Shelves without the account they belong to, from before v2. */
+const UNOWNED_SNAPSHOT_KEY = "carplay-shelves-snapshot-v1";
 // Logged at init so a device capture proves WHICH build is running — a stale
 // install burned a whole hardware test session on 2026-07-03. Bump on every
 // CarPlay-affecting change.
-const CARPLAY_SERVICE_BUILD = "attempt-w-20261224";
+const CARPLAY_SERVICE_BUILD = "attempt-ad-20261224";
 
 let initialized = false;
 let isConnected = false;
 let shelves: CarPlayShelfPayload[] = [];
+/** The account and library `shelves` belongs to. */
+let shelvesScopeKey: string | null = null;
 let lastPushedShelvesJson = "";
 let lastPushedChaptersJson = "";
 
@@ -168,20 +174,29 @@ const pushChaptersToNative = () => {
 
 // Kept so a progress-time-display setting change can rebuild the shelf labels
 // without waiting for the next publish from the phone UI.
-let lastPublishInputs: {
+type PublishInputs = {
 	visibleShelves: HomeShelf[];
 	progressByBookId: Record<string, UserBookProgress>;
-} | null = null;
+	/** The account and library the shelves belong to. */
+	scopeKey: string | null;
+	/** True while the phone UI is still reading the library, so its shelves are missing or partial. */
+	isLoading: boolean;
+};
+let lastPublishInputs: PublishInputs | null = null;
+
+const currentScopeKey = () => selectHomeShelfScopeKey(authStore.getState());
+
+type ShelvesSnapshot = { scopeKey: string | null; shelves: CarPlayShelfPayload[] };
 
 const persistShelvesSnapshot = () => {
-	void Promise.resolve(mmkvStorage.setItem(SNAPSHOT_KEY, JSON.stringify(shelves))).catch(
-		() => {},
-	);
+	const snapshot: ShelvesSnapshot = { scopeKey: shelvesScopeKey, shelves };
+	void Promise.resolve(mmkvStorage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot)))
+		.then(() => mmkvStorage.removeItem(UNOWNED_SNAPSHOT_KEY))
+		.catch(() => {});
 };
 
 const getContinueListeningShelfSettings = () => {
-	const scopeKey = selectHomeShelfScopeKey(authStore.getState());
-	return selectHomeShelfSettings(settingsStore.getState(), scopeKey, "continueListening");
+	return selectHomeShelfSettings(settingsStore.getState(), currentScopeKey(), "continueListening");
 };
 
 const promoteActivePlaybackInContinueListening = (
@@ -229,12 +244,15 @@ const refreshShelfProgressLabels = (
 	return true;
 };
 
-export const publishCarPlayShelves = (
-	visibleShelves: HomeShelf[],
-	progressByBookId: Record<string, UserBookProgress>,
-) => {
+export const publishCarPlayShelves = (inputs: PublishInputs) => {
 	if (Platform.OS !== "ios") return;
-	lastPublishInputs = { visibleShelves, progressByBookId };
+	const { visibleShelves, progressByBookId, scopeKey, isLoading } = inputs;
+	// Rendered before an account switch that has since happened; the next render publishes again.
+	if (scopeKey !== currentScopeKey()) return;
+	// Opening the phone app mid-drive must not blank the car. Another account's shelves must go, though.
+	if (isLoading && scopeKey === shelvesScopeKey) return;
+	lastPublishInputs = inputs;
+	shelvesScopeKey = scopeKey;
 	recordCarPlayProgressSnapshotMap(progressByBookId);
 	shelves = buildCarPlayShelves(
 		visibleShelves,
@@ -280,12 +298,28 @@ const buildDownloadedFallbackShelf = (): CarPlayShelfPayload[] => {
 	return [{ id: "downloaded", title: "Downloaded", books }];
 };
 
+const readShelvesSnapshot = async (): Promise<CarPlayShelfPayload[]> => {
+	const raw = await Promise.resolve(mmkvStorage.getItem(SNAPSHOT_KEY));
+	if (raw) {
+		const saved = JSON.parse(raw) as ShelvesSnapshot;
+		if (saved.scopeKey === shelvesScopeKey) return saved.shelves;
+		log("saved shelves belong to another account or library");
+		return [];
+	}
+	// The last account to use the phone app saved these, so they are the current one's.
+	const unowned = await Promise.resolve(mmkvStorage.getItem(UNOWNED_SNAPSHOT_KEY));
+	const parsed: unknown = unowned ? JSON.parse(unowned) : null;
+	return Array.isArray(parsed) ? parsed : [];
+};
+
 const loadSnapshot = async () => {
+	// The account and library are saved, so they are known before the sign-in is restored. With
+	// neither saved, nobody is signed in.
+	shelvesScopeKey = currentScopeKey() ?? LOCAL_HOME_SHELF_SCOPE_KEY;
 	try {
-		const raw = await Promise.resolve(mmkvStorage.getItem(SNAPSHOT_KEY));
-		const parsed = raw ? (JSON.parse(raw) as CarPlayShelfPayload[]) : null;
+		const parsed = await readShelvesSnapshot();
 		// A live publish may have happened while the snapshot read was pending.
-		if (shelves.length === 0 && Array.isArray(parsed) && parsed.length > 0) {
+		if (shelves.length === 0 && parsed.length > 0) {
 			shelves = parsed;
 			log("restored", parsed.length, "shelves from snapshot");
 		}
@@ -321,35 +355,41 @@ const pushAfterSnapshot = () => {
 const RESUME_SNAPSHOT_WRITE_INTERVAL_MS = 10_000;
 let lastResumeSnapshotWriteAt = 0;
 
-const startSelectedBook = createCarPlaySelection({
+const isDownloadedBook = (itemId: string) =>
+	selectHasPlayableBookDownload(deviceBooksStore.getState(), itemId);
+
+const selection = createCarPlaySelection({
 	requestStart: (itemId) => playerService.requestStart(itemId, { keepLoadedOnFailure: true }),
-	isDownloadedBook: (itemId) =>
-		selectHasPlayableBookDownload(deviceBooksStore.getState(), itemId),
+	isDownloadedBook,
 	auth: authStore,
 	showAlert: (message) => NativeModules.AudioPro?.carPlayShowAlert?.(message),
+	holdAwake: () => {
+		NativeModules.AudioPro?.carPlayBeginStart?.();
+		return () => NativeModules.AudioPro?.carPlayEndStart?.();
+	},
 	log,
 });
 
 const handleItemSelected = (itemId: string) => {
 	log("book selected", CARPLAY_SERVICE_BUILD, itemId);
-	void startSelectedBook(itemId);
+	void selection.select(itemId);
 };
 
-// Temporary: shows in a device log that reliable timers fire while the phone's screen is off, where
-// plain JS timers don't. Remove once a hardware run with the screen off has confirmed it.
-const TIMER_PROBE_DELAYS_MS = [700, 3_000];
-const probeTimers = () => {
-	const startedAt = Date.now();
-	log("timer probe start", `app=${AppState.currentState}`);
-	TIMER_PROBE_DELAYS_MS.forEach((delayMs) => {
-		const logFired = (kind: string) => () =>
-			log(
-				`timer probe ${kind} ${delayMs}ms fired after ${Date.now() - startedAt}ms`,
-				`app=${AppState.currentState}`,
-			);
-		setTimeout(logFired("js"), delayMs);
-		setReliableTimeout(logFired("reliable"), delayMs);
-	});
+/** Play pressed in the car, on a book with nothing loaded. Without this a failure says nothing. */
+const handleNativeStart: Parameters<typeof playerService.observeNativeStarts>[0] = (
+	{ libraryItemId, episodeId },
+	start,
+) => {
+	if (!isConnected) return;
+	log("start from the Play button", libraryItemId);
+	void selection.follow(
+		libraryItemId,
+		() =>
+			episodeId
+				? Boolean(resolveDownloadedEpisodePlayback({ libraryItemId, episodeId }))
+				: isDownloadedBook(libraryItemId),
+		start,
+	);
 };
 
 const handleChapterSelected = (chapterId: number) => {
@@ -380,8 +420,9 @@ export const initCarPlayService = ({ onConnected }: { onConnected: () => void })
 		// Force a fresh push — the native side starts empty on connect.
 		pushAfterSnapshot();
 		onConnected();
-		probeTimers();
 	};
+
+	playerService.observeNativeStarts(handleNativeStart);
 
 	const emitter = new NativeEventEmitter(native);
 	emitter.addListener(CARPLAY_EVENT_NAME, (event: CarPlayEvent) => {
@@ -478,10 +519,7 @@ export const initCarPlayService = ({ onConnected }: { onConnected: () => void })
 	settingsStore.subscribe((state, prevState) => {
 		if (state.defaultBookProgressTimeDisplay !== prevState.defaultBookProgressTimeDisplay) {
 			if (lastPublishInputs) {
-				publishCarPlayShelves(
-					lastPublishInputs.visibleShelves,
-					lastPublishInputs.progressByBookId,
-				);
+				publishCarPlayShelves(lastPublishInputs);
 			} else if (refreshShelfProgressLabels(getCarPlayResumeSnapshotMap())) {
 				pushShelvesToNative();
 			}

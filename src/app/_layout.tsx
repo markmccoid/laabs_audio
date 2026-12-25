@@ -346,6 +346,8 @@ export default function RootLayout() {
     initialUrlStartedAtMsRef.current = markStartup("initial-url-start");
 
     Linking.getInitialURL()
+      // After a launch from the car, a link that opens the phone app is not a launch URL.
+      .then((launchUrl) => launchUrl ?? Linking.getLinkingURL())
       .then((initialUrl) => {
         didResolveInitialUrl = true;
         clearTimeout(unresolvedUrlTimer);
