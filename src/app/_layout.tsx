@@ -35,6 +35,7 @@ import { SessionSignInBanner } from "../components/session-sign-in-banner";
 import "../global.css";
 import { resolveAssistantOpenHoldId } from "../navigation/assistant-open-destination";
 import { extractBookDetailIdFromUrl } from "../navigation/book-links";
+import { goHome } from "../navigation/go-home";
 import { useAssistantOpenNavigation } from "../navigation/use-assistant-open-navigation";
 import { useAssistantSearchNavigation } from "../navigation/use-assistant-search-navigation";
 import { handleAssistantAction } from "../assistant/assistant-action-handlers";
@@ -493,7 +494,7 @@ export default function RootLayout() {
 
     if (isLocalOnlyAccessMode(accessMode) && routeState.inLibraryPicker) {
       logStartupDebug("routeGate:redirect-local-access-home");
-      router.replace("/(tabs)/(home)");
+      goHome();
       return;
     }
 
@@ -507,7 +508,7 @@ export default function RootLayout() {
         return;
       }
       logStartupDebug("routeGate:redirect-home");
-      router.replace("/(tabs)/(home)");
+      goHome();
     }
   }, [
     accessMode,

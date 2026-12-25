@@ -195,7 +195,8 @@ export const useSignIns = () => {
     activeSession,
     otherSessions,
     pending,
-    error,
+    // Not one about a sign-in that has since been deleted.
+    error: error && sessions.some((session) => session.key === error.sessionKey) ? error : null,
     getStatus,
     /** The same per-sign-in tint the Home screen uses. */
     getColor: (session: RememberedSessionRecord) =>

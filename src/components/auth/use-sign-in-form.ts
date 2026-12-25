@@ -4,7 +4,7 @@ import { authStore, useAuthActions, useAuthStore } from "@/auth/auth-store";
 import { enterUserSession } from "@/auth/enter-user-session";
 import { isConnectionFailureKind } from "@/auth/server-connection";
 import { restorePreviousSession } from "@/auth/restore-previous-session";
-import { getDefaultSessionColor } from "@/auth/session-color";
+import { getDefaultSessionColor, getUnusedSessionColor } from "@/auth/session-color";
 import { signInSwitchStore } from "@/auth/sign-in-switch-store";
 import { useApplySessionEntryResolution } from "@/auth/use-apply-session-entry-resolution";
 import { normalizeAccentHex } from "@/theme/accent-color";
@@ -33,6 +33,10 @@ export const useSignInForm = (session?: RememberedSessionRecord) => {
   const [label, setLabel] = useState(session?.label ?? "");
   const [password, setPassword] = useState("");
   const [color, setColorValue] = useState<string | null>(session?.color ?? null);
+  // A new sign-in starts with a color of its own, so two are not hard to tell apart.
+  const [newColor] = useState(() =>
+    session ? null : getUnusedSessionColor(authStore.getState().rememberedSessions),
+  );
   // The saved password, once read. Signing out clears it, so it can be missing.
   const [savedPassword, setSavedPassword] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -99,6 +103,7 @@ export const useSignInForm = (session?: RememberedSessionRecord) => {
 
       const previous = authStore.getState();
       const key = getSessionKey(trimmedUsername, authService.normalizeServerUrl(serverUrl));
+      const existing = previous.rememberedSessions.find((item) => item.key === key);
       signInSwitchStore.getState().actions.start(key, null);
       try {
         const resolution = await enterUserSession({
@@ -107,7 +112,8 @@ export const useSignInForm = (session?: RememberedSessionRecord) => {
           password,
           serverUrl,
           label: label.trim() || trimmedUsername,
-          color,
+          // Adding a sign-in that is already here keeps its color.
+          color: color ?? (existing ? existing.color : newColor),
           libraryId: session?.activeLibraryId,
         });
         if (resolution.outcome === "failed" || resolution.outcome === "noLibraries") {
@@ -200,7 +206,7 @@ export const useSignInForm = (session?: RememberedSessionRecord) => {
     color,
     setColor: (value: string | null) =>
       setColorValue(value === null ? null : (normalizeAccentHex(value) ?? value)),
-    displayColor: color ?? getDefaultSessionColor(colorKey),
+    displayColor: color ?? newColor ?? getDefaultSessionColor(colorKey),
     // A sign-in left unnamed is named after its username.
     displayName: label.trim() || trimmedUsername,
     serverUrl,

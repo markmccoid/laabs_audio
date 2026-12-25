@@ -6,6 +6,7 @@ import { sqliteSearchRepository } from "@/data/sqlite/search-repository";
 import { recordTimingLog } from "@/data/sqlite/timing-logger";
 import { beginSwitchTrace, markSwitchGate } from "@/utils/switch-trace";
 import { getBookDetailHref } from "@/navigation/book-links";
+import { goHome } from "@/navigation/go-home";
 import { playerService } from "@/player/player-service";
 import type { Library } from "@/types/absTypes";
 import { router } from "expo-router";
@@ -60,14 +61,14 @@ export const runLibraryActivationSelection = async (
 
   if (activationState.status === "activating") return;
   if (canReuseActiveLibrary(library, authState)) {
-    if (!options.stayOnHome) router.replace("/(tabs)/(home)");
+    if (!options.stayOnHome) goHome();
     return;
   }
 
   const startedAt = Date.now();
   beginSwitchTrace("library", { libraryId: library.id, libraryName: library.name });
   activationState.actions.start(library);
-  if (!options.stayOnHome) router.replace("/(tabs)/(home)");
+  if (!options.stayOnHome) goHome();
   await waitForNextFrame();
   // Cover the previous Home before changing its library content.
   if (options.stayOnHome) {

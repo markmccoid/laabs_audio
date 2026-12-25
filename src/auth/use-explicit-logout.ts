@@ -1,5 +1,6 @@
 import { router } from "expo-router";
 import { useCallback, useRef } from "react";
+import { goHome } from "../navigation/go-home";
 import { authStore, selectAccessMode, useAuthActions } from "./auth-store";
 import { prepareForUserSessionBoundary } from "./session-boundary";
 
@@ -21,7 +22,7 @@ export const useExplicitLogout = () => {
       if (selectAccessMode(authStore.getState()) === "firstRunSignInRequired") {
         router.replace("/login/welcome");
       } else {
-        router.replace("/(tabs)/(home)");
+        goHome();
       }
     } finally {
       isLoggingOutRef.current = false;
