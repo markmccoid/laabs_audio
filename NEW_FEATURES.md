@@ -4,6 +4,11 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-25` `pending` - Sign-ins design 2 of 4, Wallet:
+  - Settings > Sign-Ins shows each sign-in as a card in its own color. The active card is on top with its libraries, Edit, Sign Out and Delete under it.
+  - Tapping another card lifts it to the top to look at it, without switching. "Switch to ..." or any of its libraries makes it active and opens Home.
+  - Add and Edit show the card changing as the form is filled in.
+  Tester focus: no native build needed. Lift cards with two, three and more sign-ins, open libraries from active and inactive cards, and scroll with large text. Repeat in dark mode.
 - `2026-12-24` `pending` - Sign-ins: see and open any sign-in's libraries, and safer switching (shared base for the sign-ins designs):
   - A sign-in's libraries can be listed without switching to it, and picking one switches to that sign-in and library in one step.
   - If switching fails partway (for example the server stops answering), the app goes back to the sign-in you were using. Before, it could stay on the new one with only an error message.

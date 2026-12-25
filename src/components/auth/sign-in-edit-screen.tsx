@@ -1,498 +1,257 @@
+import type { RememberedSessionRecord } from "@/auth/auth-storage";
+import { useAuthActions } from "@/auth/auth-store";
+import { getSessionBaseColor } from "@/auth/session-color";
+import { useDangerColor, useThemeColors } from "@/theme/use-app-theme";
+import { Button, Host, List, Section } from "@expo/ui/swift-ui";
 import {
-  authStorage,
-  getSessionKey,
-  type RememberedSessionRecord,
-} from "@/auth/auth-storage";
-import { selectAccessMode, useAuthActions, useAuthStore } from "@/auth/auth-store";
-import { enterUserSession } from "@/auth/enter-user-session";
-import { getDefaultSessionColor } from "@/auth/session-color";
-import { useApplySessionEntryResolution } from "@/auth/use-apply-session-entry-resolution";
-import { useConfirmRemoveSignIn } from "@/auth/use-confirm-remove-sign-in";
-import { useConfirmSignOut } from "@/auth/use-confirm-sign-out";
-import { normalizeAccentHex } from "@/theme/accent-color";
-import { useThemeColors } from "@/theme/use-app-theme";
-import {
-  Button,
-  ColorPicker,
-  HStack,
-  Host,
-  LabeledContent,
-  List,
-  Section,
-  SecureField,
-  Text as SwiftText,
-  TextField,
-  useNativeState,
-  VStack,
-} from "@expo/ui/swift-ui";
-import {
-  accessibilityLabel,
-  autocorrectionDisabled,
   background,
-  buttonStyle,
-  controlSize,
-  foregroundStyle,
-  keyboardType,
-  labelStyle,
   listRowBackground,
-  multilineTextAlignment,
   scrollContentBackground,
-  textContentType,
-  textInputAutocapitalization,
+  scrollDismissesKeyboard,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { SymbolView } from "expo-symbols";
-import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { router, useLocalSearchParams } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
+import { Keyboard, ScrollView, Text, View } from "react-native";
+import Animated, {
+  FadeInDown,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
+import { CARD_HEIGHT, CARD_STRIP_HEIGHT, getCardProps, SignInCard } from "./sign-in-card";
+import { getServerHost } from "./sign-in-display";
+import { SignInAccountSection, SignInDisplaySection } from "./sign-in-form-sections";
+import { SignInLibraryPanel } from "./sign-in-library-panel";
+import { SignInNotFound } from "./sign-in-not-found";
+import { SignInScreenHeader } from "./sign-in-screen-header";
+import { useSignInForm, type SignInForm } from "./use-sign-in-form";
+import { returnToSignIns, useSignIns, type SignIns } from "./use-sign-ins";
 
-const ERROR_COLOR = "#dc2626";
-const HTTPS_COLOR = "#16a34a";
-const HTTP_COLOR = "#2563eb";
-
-type ServerProtocol = "https://" | "http://";
-
-const resolveParam = (value?: string | string[]) => (Array.isArray(value) ? value[0] : value);
-
-// The scheme is chosen with the protocol toggle, so the host field never holds one.
-const splitServerUrl = (value: string): { protocol: ServerProtocol; host: string } => {
-  const match = value.trim().match(/^(https?):\/\/(.*)$/i);
-  if (!match) return { protocol: "https://", host: value.trim() };
-  return { protocol: match[1].toLowerCase() === "http" ? "http://" : "https://", host: match[2] };
-};
-
-const buildServerUrl = (protocol: ServerProtocol, host: string) => {
-  const trimmedHost = host.trim();
-  return trimmedHost ? `${protocol}${trimmedHost}` : "";
-};
-
-// Leaving a sign-in should land on Manage Sign-Ins so another sign-in can be picked.
-const returnToSignIns = () => {
-  if (router.canGoBack()) {
-    router.back();
-  } else {
-    router.replace("/login" as never);
-  }
-};
-
-type SignInDetailScreenProps = {
-  /** Present to edit a remembered sign-in; absent to add a new one. */
-  session?: RememberedSessionRecord;
-};
-
-/** The Sign-In Detail page, shared by Add Sign-In and Edit Sign-In. */
-function SignInDetailScreen({ session }: SignInDetailScreenProps) {
-  const isAdding = !session;
-  const themeColors = useThemeColors();
-  const activeSessionKey = useAuthStore((state) => state.activeSessionKey);
-  const storedServerUrl = useAuthStore((state) => state.serverUrl);
-  const accessMode = useAuthStore(selectAccessMode);
-  // First-run sign-in is reached from the Welcome Choice, so it can go back there.
-  const canLeaveSignIn = accessMode !== "firstRunSignInRequired" || router.canGoBack();
-  const { setLoginRequired, updateRememberedSession } = useAuthActions();
-  const applyResolution = useApplySessionEntryResolution();
-  const confirmSignOut = useConfirmSignOut();
-  const confirmRemoveSignIn = useConfirmRemoveSignIn();
-  const params = useLocalSearchParams<{
-    mode?: string;
-    returnToLibraryItemId?: string | string[];
-  }>();
-  const isSheet = params.mode === "sheet";
-  const returnToLibraryItemId = resolveParam(params.returnToLibraryItemId);
-  const isActive = Boolean(session) && session?.key === activeSessionKey;
-
-  const initialServer = splitServerUrl(session?.serverUrl ?? storedServerUrl ?? "");
-  const initialUsername = session?.username ?? "";
-  const serverState = useNativeState(initialServer.host);
-  const usernameState = useNativeState(initialUsername);
-  const labelState = useNativeState(session?.label ?? "");
-  const passwordState = useNativeState("");
-  const [serverProtocol, setServerProtocol] = useState<ServerProtocol>(initialServer.protocol);
-  const [serverHost, setServerHost] = useState(initialServer.host);
-  const [username, setUsername] = useState(initialUsername);
-  const [label, setLabel] = useState(() => session?.label ?? "");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [color, setColor] = useState<string | null>(() => session?.color ?? null);
-  // Signing out clears the stored password, so only offer "keep current" when one exists.
-  const [hasStoredPassword, setHasStoredPassword] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-
-  const serverUrl = session?.serverUrl ?? buildServerUrl(serverProtocol, serverHost);
-  const trimmedUsername = session?.username ?? username.trim();
-  // A sign-in left unnamed is named after its username.
-  const defaultLabel = trimmedUsername || "Username";
-  // No session exists yet while adding, so derive the key it will get on submit. It drives the
-  // "Automatic" color and updates as the user types their username and server.
-  const colorKey = useMemo(
-    () => session?.key ?? getSessionKey(trimmedUsername, serverUrl),
-    [session?.key, trimmedUsername, serverUrl],
-  );
-
+/** The card being filled in. It tucks up to its name while the keyboard needs the room. */
+function LiveCard({ form, status }: { form: SignInForm; status?: "active" | "signInNeeded" }) {
+  const height = useSharedValue(CARD_HEIGHT);
   useEffect(() => {
-    if (!session) return;
-    let cancelled = false;
-    authStorage.getSessionSecrets(session.key).then((secrets) => {
-      if (cancelled) return;
-      setHasStoredPassword(Boolean(secrets.password));
-      // Show the saved password (hidden) rather than an empty "keep current" field.
-      if (secrets.password) {
-        passwordState.set(secrets.password);
-        setPassword(secrets.password);
-      }
+    const show = Keyboard.addListener("keyboardWillShow", () => {
+      height.value = withTiming(CARD_STRIP_HEIGHT, { duration: 240 });
+    });
+    const hide = Keyboard.addListener("keyboardWillHide", () => {
+      height.value = withTiming(CARD_HEIGHT, { duration: 240 });
     });
     return () => {
-      cancelled = true;
+      show.remove();
+      hide.remove();
     };
-    // passwordState is a stable native-state handle.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session]);
-
-  // A pasted full URL sets the toggle and keeps only the host in the field.
-  const handleServerHostChange = (text: string) => {
-    const { protocol, host } = splitServerUrl(text);
-    if (host !== text.trim()) {
-      setServerProtocol(protocol);
-      serverState.set(host);
-    }
-    setServerHost(host);
-  };
-
-  const handleBack = () => {
-    if (isAdding) setLoginRequired(false);
-    router.back();
-  };
-
-  const handleAdd = async () => {
-    if (!trimmedUsername || !password || !serverUrl) {
-      setLocalError("Enter a server, username, and password.");
-      return;
-    }
-
-    const resolution = await enterUserSession({
-      via: "credentials",
-      username: trimmedUsername,
-      password,
-      serverUrl,
-      label: label.trim() || trimmedUsername,
-      color,
-    });
-    await applyResolution(resolution, {
-      returnToLibraryItemId,
-      onError: setLocalError,
-    });
-  };
-
-  const handleUpdate = async (existing: RememberedSessionRecord) => {
-    // The saved password is pre-filled, so an emptied field is a mistake, not "keep current".
-    if (hasStoredPassword && !password) {
-      setLocalError("Enter a password.");
-      return;
-    }
-    await updateRememberedSession(existing.key, {
-      label: label.trim() || existing.username,
-      // Not trimmed: a password may really start or end with a space.
-      password: password || undefined,
-      color,
-    });
-
-    const shouldRestore = existing.needsAttention || existing.key === activeSessionKey;
-    if (shouldRestore) {
-      const resolution = await enterUserSession({ via: "restore", sessionKey: existing.key });
-      await applyResolution(resolution, {
-        returnToLibraryItemId,
-        onError: setLocalError,
-      });
-      return;
-    }
-
-    router.back();
-  };
-
-  const handleSave = async () => {
-    if (isSaving) return;
-
-    setLocalError(null);
-    setIsSaving(true);
-    try {
-      if (session) {
-        await handleUpdate(session);
-      } else {
-        await handleAdd();
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Unable to save sign-in";
-      setLocalError(message);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // Only this screen's own error: the store-wide lastAuthError can belong to another sign-in.
-  const errorMessage = localError;
-  const footerHint = isAdding
-    ? `${isSheet ? "Sign in to stream. Downloads stay available offline. " : ""}Tap https:// to use http:// for a server without HTTPS.`
-    : "Server and username identify this sign-in and can't be changed.";
-  const rowBackground = listRowBackground(themeColors.surface);
-  const valueStyle = foregroundStyle(themeColors.textMuted);
-  const fieldModifiers = [
-    multilineTextAlignment("trailing"),
-    textInputAutocapitalization("never"),
-    autocorrectionDisabled(),
-  ];
+  }, [height]);
+  const style = useAnimatedStyle(() => ({ height: height.value }));
 
   return (
-    <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: isAdding ? "Add Sign-In" : "Edit Sign-In",
-          headerLeft: () =>
-            canLeaveSignIn ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-                onPress={handleBack}
-                hitSlop={12}
-                style={{ flexDirection: "row", alignItems: "center", marginLeft: -8, padding: 8 }}
-              >
-                <SymbolView
-                  name="chevron.left"
-                  tintColor={themeColors.accent}
-                  size={24}
-                  weight="semibold"
-                />
-              </Pressable>
-            ) : null,
-          headerRight: () => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={isAdding ? "Sign In" : "Save"}
-              onPress={handleSave}
-              disabled={isSaving}
-              hitSlop={12}
-            >
-              {isSaving ? (
-                <ActivityIndicator color={themeColors.accent} />
-              ) : (
-                <Text style={{ color: themeColors.accent, fontSize: 17, fontWeight: "600" }}>
-                  {isAdding ? "Sign In" : "Save"}
-                </Text>
-              )}
-            </Pressable>
-          ),
-        }}
+    <Animated.View
+      style={[
+        {
+          marginHorizontal: 20,
+          marginTop: 12,
+          borderRadius: 22,
+          borderCurve: "continuous",
+          overflow: "hidden",
+        },
+        style,
+      ]}
+    >
+      <SignInCard
+        name={form.displayName || "New Sign-In"}
+        username={form.trimmedUsername || "username"}
+        host={form.serverUrl ? getServerHost(form.serverUrl) : "abs.example.com"}
+        color={form.displayColor}
+        status={status}
       />
-      <Host style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    </Animated.View>
+  );
+}
+
+function CardFormScreen({
+  card,
+  children,
+}: {
+  card: ReactNode;
+  children: ReactNode;
+}) {
+  const themeColors = useThemeColors();
+  // The card is above the List, not in it, so nothing insets it under the see-through header.
+  const headerHeight = useHeaderHeight();
+  return (
+    <View style={{ flex: 1, paddingTop: headerHeight, backgroundColor: themeColors.bg }}>
+      {card}
+      <Host style={{ flex: 1 }}>
         <List
           modifiers={[
             scrollContentBackground("hidden"),
             background(themeColors.bg),
             tint(themeColors.accent),
+            scrollDismissesKeyboard("interactively"),
           ]}
         >
-          {/* The error lives in the footer, never as its own Section or row: adding or removing
-              rows while a field is focused makes UICollectionView assert when the keyboard
-              hides (it can't remap the first responder's index path), crashing the app. */}
-          <Section
-            title="Account"
-            modifiers={[rowBackground]}
-            footer={
-              <VStack spacing={6} alignment="leading">
-                {errorMessage ? (
-                  <SwiftText modifiers={[foregroundStyle(ERROR_COLOR)]}>{errorMessage}</SwiftText>
-                ) : null}
-                <SwiftText>{footerHint}</SwiftText>
-              </VStack>
-            }
-          >
-            {isAdding ? (
-              <HStack spacing={10}>
-                <Button
-                  label={serverProtocol}
-                  onPress={() =>
-                    setServerProtocol((current) => (current === "https://" ? "http://" : "https://"))
-                  }
-                  modifiers={[
-                    buttonStyle("bordered"),
-                    controlSize("small"),
-                    tint(serverProtocol === "https://" ? HTTPS_COLOR : HTTP_COLOR),
-                    accessibilityLabel(
-                      serverProtocol === "https://"
-                        ? "HTTPS, tap to use HTTP"
-                        : "HTTP, tap to use HTTPS",
-                    ),
-                  ]}
-                />
-                <TextField
-                  text={serverState}
-                  onTextChange={handleServerHostChange}
-                  placeholder="abs.example.com"
-                  modifiers={[
-                    textInputAutocapitalization("never"),
-                    autocorrectionDisabled(),
-                    keyboardType("url"),
-                    textContentType("URL"),
-                  ]}
-                />
-              </HStack>
-            ) : (
-              <LabeledContent label="Server">
-                <SwiftText modifiers={[valueStyle]}>{session.serverUrl}</SwiftText>
-              </LabeledContent>
-            )}
-            <LabeledContent label="Username">
-              {isAdding ? (
-                <TextField
-                  text={usernameState}
-                  onTextChange={setUsername}
-                  placeholder="username"
-                  modifiers={[...fieldModifiers, textContentType("username")]}
-                />
-              ) : (
-                <SwiftText modifiers={[valueStyle]}>{session.username}</SwiftText>
-              )}
-            </LabeledContent>
-            <LabeledContent label="Password">
-              {/* Both fields bind the same native state, so toggling keeps what was typed. */}
-              <HStack spacing={10}>
-                {showPassword ? (
-                  <TextField
-                    text={passwordState}
-                    onTextChange={setPassword}
-                    placeholder="Required"
-                    modifiers={[
-                      multilineTextAlignment("trailing"),
-                      textContentType("password"),
-                      textInputAutocapitalization("never"),
-                      autocorrectionDisabled(),
-                    ]}
-                  />
-                ) : (
-                  <SecureField
-                    text={passwordState}
-                    onTextChange={setPassword}
-                    placeholder="Required"
-                    modifiers={[multilineTextAlignment("trailing"), textContentType("password")]}
-                  />
-                )}
-                <Button
-                  label={showPassword ? "Hide Password" : "Show Password"}
-                  systemImage={showPassword ? "eye.slash" : "eye"}
-                  onPress={() => setShowPassword((value) => !value)}
-                  modifiers={[buttonStyle("borderless"), labelStyle("iconOnly")]}
-                />
-              </HStack>
-            </LabeledContent>
-          </Section>
-
-          <Section
-            title="Display"
-            modifiers={[rowBackground]}
-            footer={
-              <SwiftText>
-                Color tints this sign-in on the Home screen. Automatic picks one for you.
-              </SwiftText>
-            }
-          >
-            {/* An HStack keeps the field on the label's line; LabeledContent wraps it below. */}
-            <HStack spacing={12}>
-              <SwiftText>Name</SwiftText>
-              <TextField
-                text={labelState}
-                onTextChange={setLabel}
-                placeholder={defaultLabel}
-                modifiers={fieldModifiers}
-              />
-            </HStack>
-            <ColorPicker
-              label="Color"
-              supportsOpacity={false}
-              selection={color ?? getDefaultSessionColor(colorKey)}
-              onSelectionChange={(value) => setColor(normalizeAccentHex(value) ?? value)}
-            />
-            {color ? (
-              <Button
-                label="Use Automatic Color"
-                onPress={() => setColor(null)}
-                modifiers={[buttonStyle("borderless")]}
-              />
-            ) : null}
-          </Section>
-
-          {session ? (
-            <Section modifiers={[rowBackground]}>
-              {isActive ? (
-                <Button
-                  label="Sign Out"
-                  systemImage="rectangle.portrait.and.arrow.right"
-                  onPress={() => confirmSignOut(session, returnToSignIns)}
-                  modifiers={[buttonStyle("borderless")]}
-                />
-              ) : null}
-              <Button
-                label="Remove Sign-In"
-                systemImage="trash"
-                role="destructive"
-                onPress={() => confirmRemoveSignIn(session, { onRemoved: returnToSignIns })}
-                modifiers={[buttonStyle("borderless")]}
-              />
-            </Section>
-          ) : null}
+          {children}
         </List>
       </Host>
+    </View>
+  );
+}
+
+/** The new card is signed in and has several Libraries: pick one to finish. */
+function ChooseLibraryStep({
+  session,
+  signIns,
+}: {
+  session: RememberedSessionRecord;
+  signIns: SignIns;
+}) {
+  const themeColors = useThemeColors();
+  const dangerColor = useDangerColor();
+  return (
+    <>
+      <SignInScreenHeader title="Choose a Library" onBack={returnToSignIns} />
+      <ScrollView
+        style={{ flex: 1, backgroundColor: themeColors.bg }}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, gap: 24 }}
+      >
+        <SignInCard
+          {...getCardProps(session, signIns.getStatus(session), getSessionBaseColor(session))}
+        />
+        <Animated.View entering={FadeInDown.duration(320)}>
+          <SignInLibraryPanel session={session} signIns={signIns} />
+        </Animated.View>
+        {signIns.error ? (
+          <Text style={{ color: dangerColor, fontSize: 15 }}>{signIns.error.message}</Text>
+        ) : null}
+      </ScrollView>
     </>
   );
 }
 
 export function SignInAddScreen() {
-  return <SignInDetailScreen />;
+  const form = useSignInForm();
+  const signIns = useSignIns();
+  const { setLoginRequired } = useAuthActions();
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
+  const [isChoosingLibrary, setIsChoosingLibrary] = useState(false);
+
+  if (isChoosingLibrary && signIns.activeSession) {
+    return <ChooseLibraryStep session={signIns.activeSession} signIns={signIns} />;
+  }
+
+  const signIn = async () => {
+    if ((await form.signIn()) === "needsLibrary") setIsChoosingLibrary(true);
+  };
+
+  return (
+    <>
+      <SignInScreenHeader
+        title="Add Sign-In"
+        canLeave={signIns.canLeave}
+        onBack={() => {
+          setLoginRequired(false);
+          router.back();
+        }}
+      />
+      <CardFormScreen card={<LiveCard form={form} />}>
+        <SignInAccountSection
+          form={form}
+          title="Audiobookshelf Server"
+          hint={`${
+            mode === "sheet" ? "Sign in to stream. Downloads stay available offline. " : ""
+          }Tap https:// to use http:// for a server without HTTPS.`}
+          action={{ label: "Sign In", onPress: () => void signIn() }}
+        />
+        <SignInDisplaySection form={form} />
+      </CardFormScreen>
+    </>
+  );
+}
+
+function EditSignIn({
+  session,
+  signIns,
+}: {
+  session: RememberedSessionRecord;
+  signIns: SignIns;
+}) {
+  const themeColors = useThemeColors();
+  const form = useSignInForm(session);
+  const [isChoosingLibrary, setIsChoosingLibrary] = useState(false);
+  const status = signIns.getStatus(session);
+  const needsSignIn = status === "signInNeeded";
+
+  if (isChoosingLibrary) return <ChooseLibraryStep session={session} signIns={signIns} />;
+
+  const signIn = async () => {
+    if ((await form.signIn()) === "needsLibrary") setIsChoosingLibrary(true);
+  };
+  const save = async () => {
+    if (await form.save()) returnToSignIns();
+  };
+
+  return (
+    <>
+      <SignInScreenHeader
+        title={needsSignIn ? "Sign In" : "Edit Sign-In"}
+        onBack={returnToSignIns}
+        action={
+          needsSignIn
+            ? undefined
+            : {
+                label: "Save",
+                onPress: () => void save(),
+                isBusy: form.isBusy,
+                isDisabled: !form.hasChanges,
+              }
+        }
+      />
+      <CardFormScreen
+        card={<LiveCard form={form} status={status === "ready" ? undefined : status} />}
+      >
+        <SignInAccountSection
+          form={form}
+          session={session}
+          hint={
+            needsSignIn
+              ? "Enter the password to use this sign-in again."
+              : "The server and username can't be changed."
+          }
+          action={needsSignIn ? { label: "Sign In", onPress: () => void signIn() } : undefined}
+        />
+        <SignInDisplaySection form={form} />
+        <Section modifiers={[listRowBackground(themeColors.surface)]}>
+          {status === "active" ? (
+            <Button
+              label="Sign Out"
+              onPress={() => signIns.signOut(session, returnToSignIns)}
+            />
+          ) : null}
+          <Button
+            label="Delete Sign-In"
+            role="destructive"
+            onPress={() => signIns.remove(session, { onRemoved: returnToSignIns })}
+          />
+        </Section>
+      </CardFormScreen>
+    </>
+  );
 }
 
 export function SignInEditScreen() {
-  const themeColors = useThemeColors();
-  const sessions = useAuthStore((state) => state.rememberedSessions);
+  const signIns = useSignIns();
   const params = useLocalSearchParams<{ sessionKey?: string | string[] }>();
-  const sessionKey = resolveParam(params.sessionKey);
-  const session = useMemo(
-    () => sessions.find((item) => item.key === sessionKey),
-    [sessionKey, sessions],
+  const sessionKey = Array.isArray(params.sessionKey) ? params.sessionKey[0] : params.sessionKey;
+  const session = signIns.sessions.find((item) => item.key === sessionKey);
+
+  // Keyed so the form's field state starts fresh for each sign-in.
+  return session ? (
+    <EditSignIn key={session.key} session={session} signIns={signIns} />
+  ) : (
+    <SignInNotFound />
   );
-
-  if (!session) {
-    return (
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: themeColors.bg,
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 24,
-        }}
-      >
-        <Text selectable style={{ color: themeColors.text, fontSize: 17, fontWeight: "700" }}>
-          Sign-in not found
-        </Text>
-        <Pressable
-          onPress={() => router.back()}
-          style={{
-            marginTop: 16,
-            borderRadius: 12,
-            borderCurve: "continuous",
-            backgroundColor: themeColors.accent,
-            paddingHorizontal: 16,
-            paddingVertical: 12,
-          }}
-        >
-          <Text style={{ color: themeColors.accentForeground, fontSize: 16, fontWeight: "700" }}>
-            Back
-          </Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  // Keyed so the form's local field state starts fresh for each sign-in.
-  return <SignInDetailScreen key={session.key} session={session} />;
 }
