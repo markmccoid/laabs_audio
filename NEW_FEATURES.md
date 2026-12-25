@@ -8,7 +8,8 @@ Use this file as the tester-facing change log. When making a commit, add a new e
   - A sign-in's libraries can be listed without switching to it, and picking one switches to that sign-in and library in one step.
   - If switching fails partway (for example the server stops answering), the app goes back to the sign-in you were using. Before, it could stay on the new one with only an error message.
   - Changing a sign-in's name or color no longer sends you Home, and no longer hides a "sign in needed" warning. A changed password is checked with the server before it is saved.
-  - Signing out now says when it also signs out another sign-in for the same user. A wrong password says so instead of "Auth request failed (401)".
+  - Adding a user who has no libraries shows an error and no longer leaves an unusable sign-in in the list.
+  - Signing out, or deleting the active sign-in, now says when it also signs out another sign-in for the same user. A wrong password says so instead of "Auth request failed (401)".
   - Switching from Settings > Sign-Ins no longer opens a second hidden copy of the whole app each time. Those copies used memory, and could freeze the app when an accessibility tool read the screen after a switch.
   - A new sign-in gets a color that no other sign-in uses, until all eight are taken.
   - Signing out of, or deleting, the active sign-in keeps you on Sign-Ins so you can pick another one. Before, it always ended on the Welcome screen.

@@ -19,7 +19,7 @@ export type SignInResult = "entered" | "needsLibrary" | "failed";
 /** Fields and actions of the Add and Edit Sign-In forms, without any layout. */
 export const useSignInForm = (session?: RememberedSessionRecord) => {
   const storedServerUrl = useAuthStore((state) => state.serverUrl);
-  const { updateRememberedSession } = useAuthActions();
+  const { logout, removeRememberedSession, updateRememberedSession } = useAuthActions();
   const applyResolution = useApplySessionEntryResolution();
   const params = useLocalSearchParams<{ returnToLibraryItemId?: string | string[] }>();
   const returnToLibraryItemId = Array.isArray(params.returnToLibraryItemId)
@@ -118,6 +118,11 @@ export const useSignInForm = (session?: RememberedSessionRecord) => {
         });
         if (resolution.outcome === "failed" || resolution.outcome === "noLibraries") {
           await restorePreviousSession(previous, key);
+        }
+        // Without a Library it can't be used, so an add that ends here leaves nothing behind.
+        if (resolution.outcome === "noLibraries" && !existing) {
+          if (authStore.getState().activeSessionKey === key) await logout();
+          await removeRememberedSession(key);
         }
 
         let result: SignInResult = "entered";
