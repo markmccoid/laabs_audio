@@ -1,6 +1,7 @@
 import { useActiveLibraryExperience } from "@/auth/active-library-experience";
 import { selectAccessMode, useAuthStore } from "@/auth/auth-store";
 import { isLocalOnlyAccessMode } from "@/auth/local-only-access-mode";
+import { HomeChooseLibrary } from "@/components/Home/home-choose-library";
 import HomeShelvesScreen from "@/components/Home/home-shelves-screen";
 import { homeSessionSwitchStore, useHomeSessionSwitch } from "@/components/Home/home-session-switch-store";
 import { PodcastHomeShelvesScreen } from "@/components/podcast/podcast-home-shelves-screen";
@@ -63,7 +64,9 @@ export default function HomeIndex() {
       ) : visibleExperience === "book" || isLocalOnly ? (
         // Signed-out modes have no Active Library but still show downloaded/imported shelves.
         <HomeShelvesScreen key={homeScopeKey} />
-      ) : null}
+      ) : pendingSessionKey ? null : (
+        <HomeChooseLibrary />
+      )}
       <Animated.View
         pointerEvents={pendingSessionKey ? "auto" : "none"}
         style={{

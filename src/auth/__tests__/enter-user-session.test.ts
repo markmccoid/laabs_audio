@@ -150,7 +150,10 @@ describe("credentials entry", () => {
     });
 
     expect(result.outcome).toBe("failed");
-    if (result.outcome === "failed") expect(result.kind).toBe("unexpected");
+    if (result.outcome === "failed") {
+      expect(result.kind).toBe("unexpected");
+      expect(result.message).toBe("The username or password is incorrect.");
+    }
     expect(mockPrepare).not.toHaveBeenCalled();
     expect(commitActiveSession).not.toHaveBeenCalled();
   });
@@ -241,6 +244,20 @@ describe("restore entry", () => {
 
     expect(result).toEqual({ outcome: "needsLibrarySelection" });
     expect(commitActiveSession).toHaveBeenCalled();
+  });
+
+  it("opens the library the user picked instead of the remembered one", async () => {
+    mockRefresh.mockResolvedValue({ accessToken: "a2", refreshToken: "r2" });
+    mockGetSnapshot.mockReturnValue({
+      sessions: [{ ...REMEMBERED, activeLibraryId: "lib-old" }],
+      activeSessionKey: null,
+    });
+
+    await enterUserSession({ via: "restore", sessionKey: REMEMBERED.key, libraryId: "lib-new" });
+    expect(mockResolve).toHaveBeenLastCalledWith(expect.any(Array), "lib-new");
+
+    await enterUserSession({ via: "restore", sessionKey: REMEMBERED.key });
+    expect(mockResolve).toHaveBeenLastCalledWith(expect.any(Array), "lib-old");
   });
 
   it("returns noLibraries when the user has none", async () => {

@@ -1,486 +1,227 @@
-import { enterUserSession } from "@/auth/enter-user-session";
-import { isConnectionFailureKind } from "@/auth/server-connection";
-import { selectAccessMode, useAuthStore } from "@/auth/auth-store";
-import { useApplySessionEntryResolution } from "@/auth/use-apply-session-entry-resolution";
-import { useConfirmRemoveSignIn } from "@/auth/use-confirm-remove-sign-in";
-import { useConfirmSignOut } from "@/auth/use-confirm-sign-out";
-import { authStorage, type RememberedSessionRecord } from "@/auth/auth-storage";
-import { resolveSessionColor } from "@/auth/session-color";
-import { useThemeColors } from "@/theme/use-app-theme";
-import {
-  Button,
-  HStack,
-  Host,
-  Image,
-  List,
-  ProgressView,
-  Section,
-  Spacer,
-  SwipeActions,
-  Text as SwiftText,
-  VStack,
-} from "@expo/ui/swift-ui";
-import {
-  accessibilityLabel,
-  background,
-  buttonStyle,
-  font,
-  foregroundStyle,
-  labelStyle,
-  listRowBackground,
-  padding,
-  scrollContentBackground,
-  tint,
-} from "@expo/ui/swift-ui/modifiers";
-import {
-  router,
-  Stack,
-  useFocusEffect,
-  useIsFocused,
-  useLocalSearchParams,
-} from "expo-router";
+import { getSessionDisplayName, type RememberedSessionRecord } from "@/auth/auth-storage";
+import { getSessionBaseColor } from "@/auth/session-color";
+import { useDangerColor, useThemeColors } from "@/theme/use-app-theme";
+import * as Haptics from "expo-haptics";
 import { SymbolView } from "expo-symbols";
-import { useCallback, useMemo, useState } from "react";
-import { Pressable } from "react-native";
-import { useUniwind } from "uniwind";
+import { useHeaderHeight } from "expo-router/react-navigation";
+import { useRef, useState } from "react";
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+  type ScrollViewInstance,
+} from "react-native";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  useAnimatedStyle,
+  useDerivedValue,
+  withSpring,
+} from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  CARD_HEIGHT,
+  CARD_STRIP_HEIGHT,
+  getCardProps,
+  SignInCard,
+} from "./sign-in-card";
+import { SignInCardInset, SignInCardStatusAction } from "./sign-in-card-controls";
+import { SignInLibraryPanel } from "./sign-in-library-panel";
+import { SignInScreenHeader } from "./sign-in-screen-header";
+import { useSignIns, type SignIns } from "./use-sign-ins";
 
-const resolveParam = (value?: string | string[]) =>
-  Array.isArray(value) ? value[0] : value;
+const SPRING = { damping: 26, stiffness: 240, mass: 0.9 };
+const PANEL_GAP = 18;
 
-const ACTIVE_COLOR = "#16a34a";
-const READY_COLOR = "#2563eb";
-const ERROR_COLOR = "#dc2626";
-const WARNING_COLOR = "#d97706";
+type StackedCardProps = {
+  session: RememberedSessionRecord;
+  signIns: SignIns;
+  top: number;
+  order: number;
+  isOnTop: boolean;
+  onPress: () => void;
+  onSignOut: () => void;
+};
 
+/** One card in the wallet. It springs to `top` when another card is lifted out. */
+function StackedCard({
+  session,
+  signIns,
+  top,
+  order,
+  isOnTop,
+  onPress,
+  onSignOut,
+}: StackedCardProps) {
+  const y = useDerivedValue(() => withSpring(top, SPRING));
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
+  const status = signIns.getStatus(session);
+
+  return (
+    <Animated.View
+      style={[
+        {
+          position: "absolute",
+          left: 0,
+          right: 0,
+          zIndex: order,
+          boxShadow: "0 -2px 12px rgba(0,0,0,0.18)",
+          borderRadius: 22,
+        },
+        style,
+      ]}
+    >
+      <Pressable
+        // On top, the controls on the card are what can be pressed, not the card.
+        accessible={!isOnTop}
+        accessibilityRole="button"
+        accessibilityLabel={`${getSessionDisplayName(session)}, ${
+          status === "active" ? "active sign-in" : status === "ready" ? "not active" : "signed out"
+        }`}
+        accessibilityHint={isOnTop ? undefined : "Shows this sign-in's libraries and options"}
+        onPress={onPress}
+        disabled={isOnTop || signIns.pending !== null}
+      >
+        <SignInCard
+          {...getCardProps(session, status, getSessionBaseColor(session))}
+          {...(isOnTop && {
+            statusAction: (
+              <SignInCardStatusAction
+                session={session}
+                signIns={signIns}
+                onSignOut={onSignOut}
+              />
+            ),
+            inset: <SignInCardInset session={session} signIns={signIns} />,
+          })}
+        />
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+/** Under the card on top: why a switch failed, and the Libraries to open. */
+function CardPanel({ session, signIns }: { session: RememberedSessionRecord; signIns: SignIns }) {
+  const dangerColor = useDangerColor();
+  const message = signIns.error?.sessionKey === session.key ? signIns.error.message : null;
+
+  return (
+    <View style={{ gap: 14 }}>
+      {message ? (
+        <Text accessibilityRole="alert" style={{ color: dangerColor, fontSize: 15 }}>
+          {message}
+        </Text>
+      ) : null}
+      <SignInLibraryPanel session={session} signIns={signIns} />
+    </View>
+  );
+}
+
+/**
+ * Sign-ins as cards in a wallet. The active one is lifted out on top, with its actions on
+ * the card and its Libraries under it; tapping another card lifts that one instead, without switching to it yet.
+ */
 export function SignInListScreen() {
   const themeColors = useThemeColors();
-  const { theme } = useUniwind();
-  const scheme = theme === "dark" ? "dark" : "light";
-  // The same per-sign-in tint the Home screen uses, so a sign-in reads the same in both places.
-  const sessionColor = (session: RememberedSessionRecord) =>
-    resolveSessionColor(session, scheme, themeColors.bg);
-  // This screen stays on the stack under Home after a switch; unmount the native list while it
-  // is covered so SwiftUI is not diffing it as Home loads.
-  const isFocused = useIsFocused();
-  const sessions = useAuthStore((state) => state.rememberedSessions);
-  const activeSessionKey = useAuthStore((state) => state.activeSessionKey);
-  const accessMode = useAuthStore(selectAccessMode);
-  // First-run sign-in is reached from the Welcome Choice, so it can go back there.
-  const canLeaveSignIn =
-    accessMode !== "firstRunSignInRequired" || router.canGoBack();
-  const confirmSignOut = useConfirmSignOut();
-  const applyResolution = useApplySessionEntryResolution();
-  const params = useLocalSearchParams<{
-    mode?: string;
-    returnToLibraryItemId?: string | string[];
-  }>();
-  const mode = typeof params.mode === "string" ? params.mode : "required";
-  const returnToLibraryItemId = resolveParam(params.returnToLibraryItemId);
-  const [pendingSessionKey, setPendingSessionKey] = useState<string | null>(
-    null,
-  );
-  const [localError, setLocalError] = useState<string | null>(null);
-  // Keyed by session; true when a stored password or token lets it be switched to without re-entry.
-  const [canRestoreBySession, setCanRestoreBySession] = useState<
-    Record<string, boolean>
-  >({});
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const signIns = useSignIns();
+  const { activeSession, otherSessions } = signIns;
+  const [pickedKey, setPickedKey] = useState<string | null>(null);
+  const [panelHeight, setPanelHeight] = useState(260);
+  const headerHeight = useHeaderHeight();
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
-  // Re-read on focus too, since the edit screen can store a new password and pop back here.
-  useFocusEffect(
-    useCallback(() => {
-      let cancelled = false;
-      void Promise.all(
-        sessions.map(async (session) => {
-          const secrets = await authStorage.getSessionSecrets(session.key);
-          return [
-            session.key,
-            Boolean(secrets.password || secrets.refreshToken),
-          ] as const;
-        }),
-      ).then((entries) => {
-        if (!cancelled) setCanRestoreBySession(Object.fromEntries(entries));
-      });
-      return () => {
-        cancelled = true;
-      };
-    }, [sessions, activeSessionKey]),
-  );
-  const sortedSessions = useMemo(
-    () =>
-      [...sessions].sort((a, b) => {
-        if (a.key === activeSessionKey) return -1;
-        if (b.key === activeSessionKey) return 1;
-        return a.label.localeCompare(b.label);
-      }),
-    [activeSessionKey, sessions],
-  );
-
-  const openAdd = () => {
-    router.push({
-      pathname: "/login/add",
-      params: {
-        mode,
-        ...(returnToLibraryItemId ? { returnToLibraryItemId } : {}),
-      },
-    } as never);
-  };
-
-  const openEdit = (session: RememberedSessionRecord) => {
-    router.push({
-      pathname: "/login/edit",
-      params: {
-        sessionKey: session.key,
-        mode,
-        ...(returnToLibraryItemId ? { returnToLibraryItemId } : {}),
-      },
-    } as never);
-  };
-
-  const restoreSession = async (session: RememberedSessionRecord) => {
-    if (pendingSessionKey) return;
-
-    setLocalError(null);
-    setPendingSessionKey(session.key);
-    try {
-      const resolution = await enterUserSession({
-        via: "restore",
-        sessionKey: session.key,
-      });
-      await applyResolution(resolution, {
-        returnToLibraryItemId,
-        onError: setLocalError,
-        onFailed: (failure) => {
-          if (!isConnectionFailureKind(failure.kind)) {
-            openEdit(session);
-          }
-        },
-      });
-    } finally {
-      setPendingSessionKey(null);
-    }
-  };
-
-  const confirmRemoveSignIn = useConfirmRemoveSignIn();
-  const confirmRemove = (session: RememberedSessionRecord) =>
-    confirmRemoveSignIn(session, {
-      onPendingChange: (pending) =>
-        setPendingSessionKey(pending ? session.key : null),
-    });
-
-  const switchTo = (session: RememberedSessionRecord) => {
-    // A signed-out sign-in has nothing to restore with, so go straight to entering a password.
-    if (canRestoreBySession[session.key] === false) {
-      openEdit(session);
-      return;
-    }
-    void restoreSession(session);
-  };
-
-  const activeSession = sortedSessions.find(
-    (session) => session.key === activeSessionKey,
-  );
-  const otherSessions = sortedSessions.filter(
-    (session) => session.key !== activeSessionKey,
-  );
+  const sessions = [...(activeSession ? [activeSession] : []), ...otherSessions];
+  // Falls back to the active card when the picked one was deleted.
+  const topSession = sessions.find((session) => session.key === pickedKey) ?? sessions[0];
+  const pile = sessions.filter((session) => session.key !== topSession?.key);
+  const pileTop = CARD_HEIGHT + PANEL_GAP + panelHeight + 28;
+  const pileHeight = pile.length ? CARD_STRIP_HEIGHT * (pile.length - 1) + CARD_HEIGHT : 0;
 
   return (
     <>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: "Sign-Ins",
-          headerLeft: () =>
-            canLeaveSignIn ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Back"
-                onPress={() => router.back()}
-                hitSlop={12}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  marginLeft: -8,
-                  padding: 8,
-                }}
-              >
-                <SymbolView
-                  name="chevron.left"
-                  tintColor={themeColors.accent}
-                  size={24}
-                  weight="semibold"
-                />
-              </Pressable>
-            ) : null,
-        }}
+      <SignInScreenHeader
+        title="Sign-Ins"
+        canLeave={signIns.canLeave}
+        action={{ label: "Add", onPress: signIns.openAdd }}
       />
-      {isFocused ? (
-        <Host style={{ flex: 1, backgroundColor: themeColors.bg }}>
-          <List
-            modifiers={[
-              scrollContentBackground("hidden"),
-              background(themeColors.bg),
-              tint(themeColors.accent),
-            ]}
-          >
-            {activeSession ? (
-              <Section modifiers={[listRowBackground(themeColors.surface)]}>
-                {/* Plain and borderless buttons stay separately tappable within one list row. */}
-                <VStack
-                  alignment="leading"
-                  spacing={4}
-                  modifiers={[padding({ vertical: 8 })]}
-                >
-                  <HStack spacing={6}>
-                    <Image
-                      systemName="checkmark.circle.fill"
-                      color={ACTIVE_COLOR}
-                      size={15}
-                    />
-                    <SwiftText
-                      modifiers={[
-                        font({ size: 13, weight: "bold" }),
-                        foregroundStyle(ACTIVE_COLOR),
-                      ]}
-                    >
-                      SIGNED IN
-                    </SwiftText>
-                    <Spacer />
-                    <HStack spacing={22}>
-                      <Button
-                        label="Sign Out"
-                        systemImage="rectangle.portrait.and.arrow.right"
-                        onPress={() => confirmSignOut(activeSession)}
-                        modifiers={[
-                          buttonStyle("borderless"),
-                          labelStyle("iconOnly"),
-                          font({ size: 20 }),
-                        ]}
-                      />
-                      <Button
-                        label="Remove Sign-In"
-                        systemImage="trash"
-                        role="destructive"
-                        onPress={() => confirmRemove(activeSession)}
-                        modifiers={[
-                          buttonStyle("borderless"),
-                          labelStyle("iconOnly"),
-                          font({ size: 20 }),
-                        ]}
-                      />
-                    </HStack>
-                  </HStack>
-                  <Button
-                    onPress={() => openEdit(activeSession)}
-                    modifiers={[
-                      buttonStyle("plain"),
-                      accessibilityLabel(`Edit ${activeSession.label}`),
-                    ]}
-                  >
-                    <HStack spacing={12} alignment="center">
-                      <VStack alignment="leading" spacing={4}>
-                        <HStack spacing={8}>
-                          <Image
-                            systemName="circle.fill"
-                            color={sessionColor(activeSession)}
-                            size={12}
-                          />
-                          <SwiftText
-                            modifiers={[
-                              font({ size: 26, weight: "bold" }),
-                              foregroundStyle(themeColors.text),
-                            ]}
-                          >
-                            {activeSession.label}
-                          </SwiftText>
-                        </HStack>
-                        <SwiftText
-                          modifiers={[
-                            font({ size: 17 }),
-                            foregroundStyle(themeColors.text),
-                          ]}
-                        >
-                          {activeSession.username}
-                        </SwiftText>
-                        <SwiftText
-                          modifiers={[
-                            font({ size: 15 }),
-                            foregroundStyle(themeColors.textMuted),
-                          ]}
-                        >
-                          {activeSession.serverUrl}
-                        </SwiftText>
-                        {activeSession.needsAttention ? (
-                          <SwiftText
-                            modifiers={[
-                              font({ size: 15, weight: "semibold" }),
-                              foregroundStyle(ERROR_COLOR),
-                            ]}
-                          >
-                            Sign in needs attention
-                          </SwiftText>
-                        ) : null}
-                      </VStack>
-                      <Spacer />
-                      <Image
-                        systemName="chevron.right"
-                        color={themeColors.textMuted}
-                        size={17}
-                      />
-                    </HStack>
-                  </Button>
-                </VStack>
-              </Section>
-            ) : null}
-
-            {otherSessions.length > 0 ? (
-              <Section
-                header={
-                  <SwiftText
-                    modifiers={[
-                      font({ size: 20, weight: "bold" }),
-                      foregroundStyle(themeColors.text),
-                    ]}
-                  >
-                    {activeSession ? "Switch To" : "Sign-Ins"}
-                  </SwiftText>
-                }
-                modifiers={[listRowBackground(themeColors.surface)]}
-                footer={
-                  <SwiftText modifiers={[font({ size: 14 })]}>
-                    {localError ??
-                      "Tap to switch. Swipe left to edit or remove."}
-                  </SwiftText>
-                }
-              >
-                {otherSessions.map((session) => {
-                  const canRestore = canRestoreBySession[session.key];
-                  const isSignedOut = canRestore === false;
-                  const isPending = pendingSessionKey === session.key;
-                  return (
-                    <SwipeActions key={session.key}>
-                      <Button
-                        onPress={() => switchTo(session)}
-                        modifiers={[buttonStyle("plain")]}
-                      >
-                        <HStack
-                          spacing={12}
-                          alignment="center"
-                          modifiers={[padding({ vertical: 4 })]}
-                        >
-                          <Image
-                            systemName="circle.fill"
-                            color={sessionColor(session)}
-                            size={12}
-                          />
-                          <VStack alignment="leading" spacing={3}>
-                            <SwiftText
-                              modifiers={[
-                                font({ size: 19, weight: "semibold" }),
-                                foregroundStyle(themeColors.text),
-                              ]}
-                            >
-                              {session.label}
-                            </SwiftText>
-                            <SwiftText
-                              modifiers={[
-                                font({ size: 15, weight: isSignedOut ? "semibold" : "regular" }),
-                                foregroundStyle(
-                                  isSignedOut ? WARNING_COLOR : themeColors.text,
-                                ),
-                              ]}
-                            >
-                              {isSignedOut
-                                ? "Sign in needed"
-                                : session.username}
-                            </SwiftText>
-                            <SwiftText
-                              modifiers={[
-                                font({ size: 14 }),
-                                foregroundStyle(themeColors.textMuted),
-                              ]}
-                            >
-                              {session.serverUrl}
-                            </SwiftText>
-                            {session.needsAttention ? (
-                              <SwiftText
-                                modifiers={[
-                                  font({ size: 14, weight: "semibold" }),
-                                  foregroundStyle(ERROR_COLOR),
-                                ]}
-                              >
-                                Sign in needs attention
-                              </SwiftText>
-                            ) : null}
-                          </VStack>
-                          <Spacer />
-                          {isPending ? (
-                            <ProgressView />
-                          ) : (
-                            <Image
-                              systemName={
-                                isSignedOut
-                                  ? "lock.fill"
-                                  : "arrow.triangle.2.circlepath.circle.fill"
-                              }
-                              color={
-                                isSignedOut
-                                  ? themeColors.textMuted
-                                  : READY_COLOR
-                              }
-                              size={26}
-                            />
-                          )}
-                        </HStack>
-                      </Button>
-                      <SwipeActions.Actions
-                        edge="trailing"
-                        allowsFullSwipe={false}
-                      >
-                        <Button
-                          label="Remove"
-                          systemImage="trash"
-                          role="destructive"
-                          onPress={() => confirmRemove(session)}
-                        />
-                        <Button
-                          label="Edit"
-                          systemImage="pencil"
-                          onPress={() => openEdit(session)}
-                          // A buttonStyle here hides the action: SwiftUI swipe actions only draw
-                          // plain Buttons. Color it with tint instead.
-                          modifiers={[tint(READY_COLOR)]}
-                        />
-                      </SwipeActions.Actions>
-                    </SwipeActions>
-                  );
-                })}
-              </Section>
-            ) : null}
-
-            <Section
-              modifiers={[listRowBackground(themeColors.surface)]}
-              footer={
-                sortedSessions.length === 0 ? (
-                  <SwiftText modifiers={[font({ size: 14 })]}>
-                    {localError ??
-                      "Add a sign-in to connect to Audiobookshelf."}
-                  </SwiftText>
-                ) : undefined
-              }
+      <ScrollView
+        ref={scrollRef}
+        // Without this, scrollTo stops at 0, which is under the header.
+        scrollToOverflowEnabled
+        style={{ flex: 1, backgroundColor: themeColors.bg }}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24 }}
+      >
+        {topSession ? (
+          <View style={{ height: pileTop + pileHeight }}>
+            <Animated.View
+              // Remounts per card so the options fade over instead of changing in place.
+              key={topSession.key}
+              entering={FadeIn.duration(220).delay(80)}
+              exiting={FadeOut.duration(100)}
+              onLayout={(event) => setPanelHeight(Math.ceil(event.nativeEvent.layout.height))}
+              style={{ position: "absolute", top: CARD_HEIGHT + PANEL_GAP, left: 0, right: 0 }}
             >
-              <Button
-                label="Add Sign-In"
-                systemImage="plus.circle.fill"
-                onPress={openAdd}
-                modifiers={[
-                  buttonStyle("borderless"),
-                  font({ size: 18, weight: "semibold" }),
-                ]}
-              />
-            </Section>
-          </List>
-        </Host>
-      ) : null}
+              <CardPanel session={topSession} signIns={signIns} />
+            </Animated.View>
+            {sessions.map((session) => {
+              const pileIndex = pile.indexOf(session);
+              const isOnTop = pileIndex === -1;
+              return (
+                <StackedCard
+                  key={session.key}
+                  session={session}
+                  signIns={signIns}
+                  top={isOnTop ? 0 : pileTop + pileIndex * CARD_STRIP_HEIGHT}
+                  order={isOnTop ? 0 : pileIndex + 1}
+                  isOnTop={isOnTop}
+                  onPress={() => {
+                    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    setPickedKey(session.key);
+                    // The lifted card goes to the top, which may be scrolled out of view.
+                    scrollRef.current?.scrollTo({ y: -headerHeight, animated: true });
+                  }}
+                  onSignOut={() => {
+                    // Keep this card on top; without a pick, the next one would take its place.
+                    setPickedKey(session.key);
+                    signIns.signOut(session);
+                  }}
+                />
+              );
+            })}
+          </View>
+        ) : (
+          <Pressable
+            accessibilityRole="button"
+            onPress={signIns.openAdd}
+            style={{
+              marginTop: windowHeight * 0.08,
+              height: CARD_HEIGHT,
+              borderRadius: 22,
+              borderCurve: "continuous",
+              borderWidth: 2,
+              borderStyle: "dashed",
+              borderColor: themeColors.textMuted,
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 10,
+              padding: 24,
+            }}
+          >
+            <SymbolView name="plus.circle.fill" tintColor={themeColors.accent} size={36} />
+            <Text style={{ color: themeColors.text, fontSize: 20, fontWeight: "700" }}>
+              Add a Sign-In
+            </Text>
+            <Text style={{ color: themeColors.textMuted, fontSize: 15, textAlign: "center" }}>
+              Connect to your Audiobookshelf server.
+            </Text>
+          </Pressable>
+        )}
+      </ScrollView>
     </>
   );
 }

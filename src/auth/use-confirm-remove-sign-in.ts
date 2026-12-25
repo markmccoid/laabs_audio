@@ -1,5 +1,6 @@
-import type { RememberedSessionRecord } from "./auth-storage";
+import { getSessionDisplayName, type RememberedSessionRecord } from "./auth-storage";
 import { useAuthActions, useAuthStore } from "./auth-store";
+import { describeAlsoSignedOut } from "./use-confirm-sign-out";
 import { useExplicitLogout } from "./use-explicit-logout";
 import { useCallback } from "react";
 import { Alert } from "react-native";
@@ -19,12 +20,12 @@ export const useConfirmRemoveSignIn = () => {
     (session: RememberedSessionRecord, options: ConfirmRemoveOptions = {}) => {
       const isActive = session.key === activeSessionKey;
       Alert.alert(
-        "Remove Sign-In?",
-        `Remove ${session.label}? Downloaded audio and listening data stay on this device.`,
+        `Delete “${getSessionDisplayName(session)}”?`,
+        `${isActive ? `You'll be signed out. ${describeAlsoSignedOut(session)}` : ""}Downloaded audio and listening data stay on this device.`,
         [
           { text: "Cancel", style: "cancel" },
           {
-            text: "Remove",
+            text: "Delete",
             style: "destructive",
             onPress: () => {
               void (async () => {

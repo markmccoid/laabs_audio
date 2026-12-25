@@ -4,6 +4,7 @@ import { router, useSegments } from "expo-router";
 import { useAuthActions, useAuthStore } from "../auth/auth-store";
 import { useExplicitLogout } from "../auth/use-explicit-logout";
 import { useLibraryActivationStore } from "../auth/library-activation-store";
+import { useSignInSwitchStore } from "../auth/sign-in-switch-store";
 import { useActivateLibrarySelection } from "../hooks/use-activate-library-selection";
 import { useLibrarySelection } from "../hooks/use-library-selection";
 import { useHomeSessionSwitch } from "./Home/home-session-switch-store";
@@ -21,6 +22,7 @@ export const LibrarySelectionGate = () => {
   const logout = useExplicitLogout();
   const activationStatus = useLibraryActivationStore((state) => state.status);
   const pendingHomeSessionKey = useHomeSessionSwitch((state) => state.pendingSessionKey);
+  const isSignInSwitchPending = useSignInSwitchStore((state) => state.pending !== null);
   const activateLibrarySelection = useActivateLibrarySelection();
   const segments = useSegments();
 
@@ -64,8 +66,9 @@ export const LibrarySelectionGate = () => {
 
   useEffect(() => {
     // Validate or resolve the Active Library after Libraries are known.
-    // The Home switcher owns resolution and activation while its request is pending.
-    if (pendingHomeSessionKey) return;
+    // The Home switcher and the Sign-Ins screens own resolution and activation while their
+    // request is pending.
+    if (pendingHomeSessionKey || isSignInSwitchPending) return;
     if (status !== "authenticated") return;
     if (loginRequired) return;
     if (!isFetched) return;
@@ -82,7 +85,6 @@ export const LibrarySelectionGate = () => {
     }
 
     const rootSegment = segments[0];
-    const canOpenPicker = rootSegment !== "library-picker" && rootSegment !== "login";
     const active = libraries.find((library) => library.id === activeLibraryId);
     if (active) {
       const actualMediaType = active.mediaType.trim().toLowerCase();
@@ -121,12 +123,13 @@ export const LibrarySelectionGate = () => {
       return;
     }
 
-    if (!canOpenPicker) return;
-    if (promptRef.current === userKey) return;
-
     // Multiple Libraries require explicit Library Selection before setting Active Library.
-    router.push("/library-picker");
+    // Sign-Ins lists them, so being there counts as asked: leaving without picking one must not
+    // send the user straight back. Home then offers the choice.
+    const alreadyAsked =
+      promptRef.current === userKey || rootSegment === "library-picker" || rootSegment === "login";
     promptRef.current = userKey;
+    if (!alreadyAsked) router.push("/login");
   }, [
     activeLibraryId,
     activeLibraryMediaType,
@@ -140,6 +143,7 @@ export const LibrarySelectionGate = () => {
     isError,
     libraries,
     loginRequired,
+    isSignInSwitchPending,
     pendingHomeSessionKey,
     segments,
     selectLibrary,
@@ -154,7 +158,9 @@ export const LibrarySelectionGate = () => {
     !isFetching &&
     !isError &&
     !activeLibraryId &&
-    libraries.length === 0
+    libraries.length === 0 &&
+    // The Sign-Ins screens say this themselves.
+    segments[0] !== "login"
   ) {
     return (
       <View className="absolute inset-0 z-50 items-center justify-center bg-bg px-6">

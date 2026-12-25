@@ -41,7 +41,8 @@ export const LibraryActivationOverlay = () => {
   const handleCancel = () => {
     clear();
     if (!previousActiveLibraryId || !previousActiveLibraryReady) {
-      router.replace({ pathname: "/library-picker", params: { mode: "setup" } });
+      // Sign-Ins lists the Libraries, so another one can be picked there.
+      router.push("/login");
     }
   };
 

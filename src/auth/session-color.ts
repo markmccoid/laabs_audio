@@ -98,6 +98,12 @@ export const getDefaultSessionColor = (key: string) =>
   SESSION_COLOR_PALETTE[hashString(key) % SESSION_COLOR_PALETTE.length] ??
   DEFAULT_LIGHT_ACCENT_COLOR;
 
+/** A palette color none of `sessions` uses yet, or null when every one is taken. */
+export const getUnusedSessionColor = (sessions: readonly { key: string; color: string | null }[]) => {
+  const used = new Set(sessions.map(getSessionBaseColor));
+  return SESSION_COLOR_PALETTE.find((color) => !used.has(color)) ?? null;
+};
+
 /** The light-mode base color for a session: the user's choice, else the auto default. */
 export const getSessionBaseColor = (session: { key: string; color: string | null }) =>
   normalizeAccentHex(session.color) ?? getDefaultSessionColor(session.key);

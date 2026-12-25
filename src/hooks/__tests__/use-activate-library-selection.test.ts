@@ -10,7 +10,7 @@ const mockActivationStart = jest.fn();
 const mockActivationFail = jest.fn();
 const mockActivationClear = jest.fn();
 const mockEndPlayback = jest.fn(async () => undefined);
-const mockRouterReplace = jest.fn();
+const mockRouterDismissTo = jest.fn();
 
 const mockAuthState = {
   activeLibraryId: "lib-podcasts" as string | null,
@@ -51,7 +51,7 @@ jest.mock("@/player/player-service", () => ({
   playerService: { endActivePlaybackForLibrarySwitch: () => mockEndPlayback() },
 }));
 jest.mock("expo-router", () => ({
-  router: { replace: (...args: unknown[]) => mockRouterReplace(...args) },
+  router: { dismissTo: (...args: unknown[]) => mockRouterDismissTo(...args) },
 }));
 
 const podcastLibrary = {
@@ -96,7 +96,7 @@ describe("Active Library activation selection", () => {
 
     await runLibraryActivationSelection(bookLibrary);
 
-    expect(mockRouterReplace).toHaveBeenCalledWith("/(tabs)/(home)");
+    expect(mockRouterDismissTo).toHaveBeenCalledWith("/(tabs)/(home)");
     expect(mockActivateLibrary).not.toHaveBeenCalled();
     expect(mockEndPlayback).not.toHaveBeenCalled();
     expect(mockSetActiveLibrary).not.toHaveBeenCalled();
@@ -117,7 +117,7 @@ describe("Active Library activation selection", () => {
   it("keeps the current Home route during a switch from its sign-in pill", async () => {
     await runLibraryActivationSelection(podcastLibrary, { stayOnHome: true });
 
-    expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(mockRouterDismissTo).not.toHaveBeenCalled();
     expect(mockActivateLibrary).toHaveBeenCalled();
   });
 
@@ -128,7 +128,7 @@ describe("Active Library activation selection", () => {
       await jest.advanceTimersByTimeAsync(179);
       expect(mockActivationStart).toHaveBeenCalledWith(bookLibrary);
       expect(mockActivateLibrary).not.toHaveBeenCalled();
-      expect(mockRouterReplace).not.toHaveBeenCalled();
+      expect(mockRouterDismissTo).not.toHaveBeenCalled();
 
       await jest.advanceTimersByTimeAsync(1);
       await selection;
@@ -139,7 +139,7 @@ describe("Active Library activation selection", () => {
         mediaType: bookLibrary.mediaType,
       });
       expect(mockActivationClear).toHaveBeenCalled();
-      expect(mockRouterReplace).not.toHaveBeenCalled();
+      expect(mockRouterDismissTo).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
@@ -152,7 +152,7 @@ describe("Active Library activation selection", () => {
 
     await runLibraryActivationSelection(bookLibrary, { stayOnHome: true });
 
-    expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(mockRouterDismissTo).not.toHaveBeenCalled();
     expect(mockActivateLibrary).not.toHaveBeenCalled();
   });
 

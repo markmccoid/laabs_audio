@@ -2,16 +2,14 @@ import { recordTimingLog } from "../data/sqlite/timing-logger";
 import { markSwitchGate } from "../utils/switch-trace";
 import type { Library } from "../types/absTypes";
 import { AuthError, authService } from "./auth-service";
-import { getJwtExpiry, isTokenExpired } from "./auth-token";
 import { authStore } from "./auth-store";
 import {
   authStorage,
   getDefaultSessionLabel,
   getSessionKey,
-  type RememberedSessionRecord,
-  type SessionSecrets,
 } from "./auth-storage";
 import { fetchLibrariesForResolution, resolveLibrarySelection } from "./library-resolution";
+import { authenticateRestore, waitForInactiveSessionTokens } from "./restore-session-tokens";
 import { prepareForSignInChange, scheduleAssistantSurfaceContent } from "./session-boundary";
 
 /**
@@ -30,7 +28,12 @@ import { prepareForSignInChange, scheduleAssistantSurfaceContent } from "./sessi
  * it to routes and runs Library Activation.
  */
 export type UserSessionEntryRequest =
-  | { via: "restore"; sessionKey: string }
+  | {
+      via: "restore";
+      sessionKey: string;
+      /** The Library the user picked for this sign-in; wins over its remembered Library. */
+      libraryId?: string | null;
+    }
   | {
       via: "credentials";
       username: string;
@@ -38,6 +41,8 @@ export type UserSessionEntryRequest =
       serverUrl: string;
       label?: string | null;
       color?: string | null;
+      /** The Library to reopen when a remembered sign-in is signed in again. */
+      libraryId?: string | null;
     };
 
 export type SessionEntryFailureKind =
@@ -76,68 +81,11 @@ const toServerUnavailableFailure = (sessionKey?: string): SessionEntryResolution
   ...(sessionKey ? { sessionKey } : {}),
 });
 
-const toMessage = (error: unknown, fallback: string) =>
-  error instanceof Error && error.message.trim() ? error.message : fallback;
-
-// Phase 1 (restore): obtain valid tokens via remembered refresh token, then remembered
-// password as a fallback. A NETWORK_ERROR propagates so the caller reports offline; any
-// other failure resolves to null so the entry surfaces as "needs attention". Returns null
-// when neither path yields tokens.
-// A stored access token with at least this much life left is reused instead of refreshed.
-const RESTORE_MIN_TOKEN_LIFETIME_MS = 5 * 60 * 1000;
-
-const authenticateRestore = async (
-  session: RememberedSessionRecord,
-  secrets: SessionSecrets,
-): Promise<{ accessToken: string; refreshToken: string } | null> => {
-  // Skip the network round trip when the remembered access token is still comfortably valid
-  // (it cost 0.8–1.8 s per session switch). If the server has revoked it anyway, authFetch
-  // answers the first 401 with a forced refresh and a retry.
-  const storedExpiresAt = getJwtExpiry(secrets.accessToken);
-  if (
-    secrets.accessToken &&
-    secrets.refreshToken &&
-    storedExpiresAt &&
-    !isTokenExpired(storedExpiresAt, RESTORE_MIN_TOKEN_LIFETIME_MS)
-  ) {
-    return { accessToken: secrets.accessToken, refreshToken: secrets.refreshToken };
+const toMessage = (error: unknown, fallback: string) => {
+  if (error instanceof AuthError && error.code === "UNAUTHORIZED") {
+    return "The username or password is incorrect.";
   }
-
-  let tokens: { accessToken: string; refreshToken: string } | null = null;
-
-  if (secrets.refreshToken) {
-    try {
-      tokens = await authService.refresh(session.serverUrl, secrets.refreshToken);
-    } catch (error) {
-      if (isNetworkError(error)) throw error;
-      tokens = null;
-    }
-  }
-
-  if (!tokens && secrets.password) {
-    try {
-      const loginResult = await authService.login({
-        username: session.username,
-        password: secrets.password,
-        serverUrl: session.serverUrl,
-      });
-      if (loginResult.userId !== session.userId) {
-        throw new AuthError(
-          "Sign-in returned a different Audiobookshelf user",
-          "INVALID_RESPONSE",
-        );
-      }
-      tokens = {
-        accessToken: loginResult.accessToken,
-        refreshToken: loginResult.refreshToken,
-      };
-    } catch (error) {
-      if (isNetworkError(error)) throw error;
-      tokens = null;
-    }
-  }
-
-  return tokens;
+  return error instanceof Error && error.message.trim() ? error.message : fallback;
 };
 
 type ConfirmedIdentity = {
@@ -183,6 +131,8 @@ const runEntry = async (req: UserSessionEntryRequest): Promise<SessionEntryResol
         };
       }
 
+      // A Sign-Ins screen may be refreshing this sign-in's tokens to list its Libraries.
+      await waitForInactiveSessionTokens(session.key);
       const secrets = await authStorage.getSessionSecrets(session.key);
       markSwitchGate("restore_secrets_read");
       const restored = await authenticateRestore(session, secrets);
@@ -205,7 +155,8 @@ const runEntry = async (req: UserSessionEntryRequest): Promise<SessionEntryResol
         serverUrl: session.serverUrl,
         tokens: restored,
         hasPassword: Boolean(secrets.password),
-        libraryHint: session.activeLibraryId ?? (isSameUser ? prevActiveLibraryId : null),
+        libraryHint:
+          req.libraryId ?? session.activeLibraryId ?? (isSameUser ? prevActiveLibraryId : null),
       };
     } else {
       const normalizedServerUrl = authService.normalizeServerUrl(req.serverUrl);
@@ -245,7 +196,7 @@ const runEntry = async (req: UserSessionEntryRequest): Promise<SessionEntryResol
           refreshToken: loginResult.refreshToken,
         },
         hasPassword: true,
-        libraryHint: null,
+        libraryHint: req.libraryId ?? null,
       };
     }
   } catch (error) {

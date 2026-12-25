@@ -1,4 +1,5 @@
 import { useAuthActions, useAuthStore } from "@/auth/auth-store";
+import { goHome } from "@/navigation/go-home";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { SymbolView } from "expo-symbols";
@@ -82,7 +83,7 @@ export const WelcomeChoiceScreen = () => {
 
   const useOwnFiles = () => {
     chooseImportedOnly();
-    router.replace("/(tabs)/(home)");
+    goHome();
   };
 
   return (

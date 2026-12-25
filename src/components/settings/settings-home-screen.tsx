@@ -1,3 +1,4 @@
+import { getSessionDisplayName } from "@/auth/auth-storage";
 import { selectAccessMode, useAuthStore } from "@/auth/auth-store";
 import { isLocalOnlyAccessMode } from "@/auth/local-only-access-mode";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
@@ -126,12 +127,14 @@ export const SettingsHomeScreen = () => {
   const isImportedOnly = useAuthStore((state) => selectAccessMode(state) === "importedOnly");
   const isLocalOnly = useAuthStore((state) => isLocalOnlyAccessMode(selectAccessMode(state)));
   const hasRememberedSessions = useAuthStore((state) => state.rememberedSessions.length > 0);
-  const storedUsername = useAuthStore((state) => state.storedUsername);
+  const activeSession = useAuthStore((state) =>
+    state.rememberedSessions.find((session) => session.key === state.activeSessionKey),
+  );
   const serverUrl = useAuthStore((state) => state.serverUrl);
 
   const signInsSubtitle =
-    isAuthenticated && storedUsername && serverUrl
-      ? `${storedUsername} \n${serverUrl.replace(/^https?:\/\//, "")}`
+    isAuthenticated && activeSession && serverUrl
+      ? `${getSessionDisplayName(activeSession)} \n${serverUrl.replace(/^https?:\/\//, "")}`
       : "Add, switch, edit, or remove Audiobookshelf sign-ins";
 
   return (
