@@ -60,6 +60,8 @@ type AccountSectionProps = {
   hint?: string;
   /** A full-width button under the fields, for a form without a header button. */
   action?: { label: string; onPress: () => void };
+  /** Runs on the password's Go key when there is no `action`, such as with a toolbar button. */
+  onGo?: () => void;
 };
 
 /**
@@ -73,6 +75,7 @@ export function SignInAccountSection({
   title = "Account",
   hint,
   action,
+  onGo = action?.onPress,
 }: AccountSectionProps) {
   const themeColors = useThemeColors();
   const dangerColor = useDangerColor();
@@ -172,9 +175,9 @@ export function SignInAccountSection({
           modifiers={[
             multilineTextAlignment("trailing"),
             textContentType("password"),
-            submitLabel(action ? "go" : "done"),
+            submitLabel(onGo ? "go" : "done"),
             onSubmit(() => {
-              if (action && form.canSignIn && !form.isBusy) action.onPress();
+              if (onGo && form.canSignIn && !form.isBusy) onGo();
             }),
           ]}
         />
