@@ -25,6 +25,7 @@ import {
   disabled,
   font,
   foregroundStyle,
+  frame,
   keyboardType,
   listRowBackground,
   multilineTextAlignment,
@@ -304,6 +305,8 @@ export function SessionLibraryRows({
                 systemName={getLibrarySymbol(library.mediaType)}
                 color={isActive && isCurrent ? themeColors.accent : themeColors.textMuted}
                 size={17}
+                // The symbols differ in width; keep the names in line.
+                modifiers={[frame({ width: 26 })]}
               />
               <SwiftText
                 modifiers={[
