@@ -104,7 +104,8 @@ than before they tried:
 `enterUserSession` is **navigation-free** and guards against concurrent entries (one in flight at a
 time). Callers use `useApplySessionEntryResolution()` to turn the outcome into navigation: `activate`
 runs the shared `activateLibrarySelection` (Library Activation, ADR-0009); `needsLibrarySelection`
-pushes `/library-picker`; `noLibraries`/`failed` surface the message (the list/edit screens
+pushes `/library-picker` unless the caller lists the Libraries itself (the Sign-Ins screens do);
+`noLibraries`/`failed` surface the message (the list/edit screens
 additionally open the edit form on a non-offline failure).
 
 ### Crossing the User Session boundary (`session-boundary.ts`)

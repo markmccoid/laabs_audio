@@ -2,6 +2,7 @@ import { authStorage, type RememberedSessionRecord } from "@/auth/auth-storage";
 import { authStore, selectAccessMode, useAuthStore } from "@/auth/auth-store";
 import { enterUserSession } from "@/auth/enter-user-session";
 import { libraryActivationStore } from "@/auth/library-activation-store";
+import { isConnectionFailureKind } from "@/auth/server-connection";
 import { restorePreviousSession } from "@/auth/restore-previous-session";
 import { resolveSessionColor } from "@/auth/session-color";
 import { signInSwitchStore, useSignInSwitchStore } from "@/auth/sign-in-switch-store";
@@ -12,9 +13,10 @@ import { runLibraryActivationSelection } from "@/hooks/use-activate-library-sele
 import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import type { Library } from "@/types/absTypes";
 import * as Haptics from "expo-haptics";
-import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { router, useCanGoBack, useFocusEffect, useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
+import { getServerHost } from "./sign-in-display";
 
 export type SignInStatus = "active" | "ready" | "signInNeeded";
 
@@ -41,6 +43,7 @@ export const useSignIns = () => {
   const isAuthenticated = useAuthStore((state) => state.status === "authenticated");
   const accessMode = useAuthStore(selectAccessMode);
   const pending = useSignInSwitchStore((state) => state.pending);
+  const canGoBack = useCanGoBack();
   const applyResolution = useApplySessionEntryResolution();
   const confirmSignOut = useConfirmSignOut();
   const confirmRemoveSignIn = useConfirmRemoveSignIn();
@@ -73,6 +76,20 @@ export const useSignIns = () => {
         cancelled = true;
       };
     }, [sessions]),
+  );
+
+  // Once the server answers again, an earlier "can't reach" message is out of date.
+  useEffect(
+    () =>
+      authStore.subscribe((state, previous) => {
+        if (
+          state.serverConnectionStatus === "reachable" &&
+          previous.serverConnectionStatus !== "reachable"
+        ) {
+          setError(null);
+        }
+      }),
+    [],
   );
 
   const activeSession = sessions.find((session) => session.key === activeSessionKey) ?? null;
@@ -144,7 +161,16 @@ export const useSignIns = () => {
         onError: (message) => setError({ sessionKey: session.key, message }),
         onNeedsLibrarySelection: () => options.onNeedsLibrary?.(),
         onFailed: (failure) => {
-          if (failure.kind === "needsAttention") askForPassword(session);
+          if (failure.kind === "needsAttention") {
+            askForPassword(session);
+            return;
+          }
+          if (!isConnectionFailureKind(failure.kind)) return;
+          const reason =
+            failure.kind === "offline"
+              ? "You're offline."
+              : `Can't reach ${getServerHost(session.serverUrl)}.`;
+          setError({ sessionKey: session.key, message: `${reason} The sign-in was not switched.` });
         },
       });
 
@@ -182,7 +208,7 @@ export const useSignIns = () => {
     signOut: confirmSignOut,
     remove: confirmRemoveSignIn,
     // First-run sign-in is reached from the Welcome Choice, so it can go back there.
-    canLeave: accessMode !== "firstRunSignInRequired" || router.canGoBack(),
+    canLeave: accessMode !== "firstRunSignInRequired" || canGoBack,
   };
 };
 

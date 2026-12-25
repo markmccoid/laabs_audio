@@ -66,12 +66,12 @@ Settings > Sign-Ins shows every remembered sign-in, and which one is active. Lib
 - Choosing a Library of the active sign-in opens that Library and goes to Home.
 - Choosing a Library of another sign-in switches to that sign-in and opens the Library, in one step. Looking at another sign-in's Libraries does not switch to it.
 - Switching to a sign-in without choosing a Library reopens the Library it was last on.
-- After adding a sign-in with several Libraries, the user picks one on the same screen. A single Library opens by itself.
+- After adding a sign-in with several Libraries, the user picks one in Sign-Ins. A single Library opens by itself.
 - Changing a sign-in's name, color, or password stays on the Sign-Ins screens. A new password is checked with the server before it is saved.
 - If a switch cannot finish, the sign-in that was active stays active.
 - Signing out also signs out other sign-ins of the same Audiobookshelf user, and the confirmation names them.
 
-The Library sheet is still used from Home, and as a safety net when a user leaves Sign-Ins without choosing a Library.
+A user who leaves Sign-Ins without choosing a Library sees "No Library Selected" on Home, with a button back to Sign-Ins. The Library sheet is still used from a book page, and by Home's sign-in switcher when a sign-in has no last Library.
 
 ## If Loading Fails
 

@@ -191,7 +191,11 @@ export const useSignInForm = (session?: RememberedSessionRecord) => {
     label,
     setLabel,
     password,
-    setPassword,
+    // An error is about the password that was tried, not the one being typed now.
+    setPassword: (value: string) => {
+      setPassword(value);
+      setError(null);
+    },
     savedPassword,
     color,
     setColor: (value: string | null) =>

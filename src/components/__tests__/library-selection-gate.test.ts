@@ -1,11 +1,13 @@
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { LibrarySelectionGate } from "../library-selection-gate";
+import { router } from "expo-router";
 import { signInSwitchStore } from "../../auth/sign-in-switch-store";
 import { homeSessionSwitchStore } from "../Home/home-session-switch-store";
 
 const mockClearActiveLibrary = jest.fn();
 const mockRefetch = jest.fn();
+let mockSegments = ["(tabs)", "(home)"];
 const mockSelectLibrary = jest.fn();
 const mockActivateLibrarySelection = jest.fn();
 
@@ -31,7 +33,7 @@ const mockLibrarySelection = {
 
 jest.mock("expo-router", () => ({
   router: { push: jest.fn() },
-  useSegments: () => ["(tabs)", "(home)"],
+  useSegments: () => mockSegments,
 }));
 
 jest.mock("../../auth/auth-store", () => ({
@@ -65,6 +67,7 @@ describe("LibrarySelectionGate", () => {
     mockAuthState.activeLibraryReady = true;
     mockLibrarySelection.libraries = [];
     mockLibrarySelection.isError = true;
+    mockSegments = ["(tabs)", "(home)"];
     homeSessionSwitchStore.getState().actions.clear();
     signInSwitchStore.getState().actions.clear();
   });
@@ -84,6 +87,44 @@ describe("LibrarySelectionGate", () => {
 
     await act(async () => signInSwitchStore.getState().actions.clear());
     expect(mockActivateLibrarySelection).toHaveBeenCalledTimes(1);
+    await act(async () => renderer?.unmount());
+  });
+
+  const showWithoutLibrary = () => {
+    mockAuthState.activeLibraryId = "";
+    mockAuthState.activeLibraryReady = false;
+    mockLibrarySelection.isError = false;
+    mockLibrarySelection.libraries = [
+      { id: "library-1", name: "Books", mediaType: "book" },
+      { id: "library-2", name: "Shows", mediaType: "podcast" },
+    ];
+  };
+
+  it("opens Sign-Ins once to pick between several Libraries", async () => {
+    showWithoutLibrary();
+    let renderer: ReactTestRenderer | null = null;
+    await act(async () => {
+      renderer = create(React.createElement(LibrarySelectionGate));
+    });
+    mockSegments = ["(tabs)", "settings"];
+    await act(async () => renderer?.update(React.createElement(LibrarySelectionGate)));
+
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith("/login");
+    await act(async () => renderer?.unmount());
+  });
+
+  it("does not send a user back to Sign-Ins after they leave without picking", async () => {
+    showWithoutLibrary();
+    mockSegments = ["login"];
+    let renderer: ReactTestRenderer | null = null;
+    await act(async () => {
+      renderer = create(React.createElement(LibrarySelectionGate));
+    });
+    mockSegments = ["(tabs)", "settings"];
+    await act(async () => renderer?.update(React.createElement(LibrarySelectionGate)));
+
+    expect(router.push).not.toHaveBeenCalled();
     await act(async () => renderer?.unmount());
   });
 

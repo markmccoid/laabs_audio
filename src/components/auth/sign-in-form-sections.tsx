@@ -162,7 +162,6 @@ export function SignInAccountSection({
           label={form.isBusy ? "Signing In…" : action.label}
           onPress={action.onPress}
           modifiers={[
-            buttonStyle("borderless"),
             font({ textStyle: "headline" }),
             disabled(form.isBusy || !form.canSignIn),
           ]}
@@ -171,6 +170,8 @@ export function SignInAccountSection({
     </Section>
   );
 }
+
+// Row buttons keep the default style: "borderless" makes only the label tappable, not the row.
 
 /** Name and color, which only change how the sign-in looks in this app. */
 export function SignInDisplaySection({ form }: { form: SignInForm }) {
@@ -203,7 +204,6 @@ export function SignInDisplaySection({ form }: { form: SignInForm }) {
         <Button
           label="Use Automatic Color"
           onPress={() => form.setColor(null)}
-          modifiers={[buttonStyle("borderless")]}
         />
       ) : null}
     </Section>
@@ -243,7 +243,7 @@ export function SessionLibraryRows({
         label="Sign In to See Libraries"
         systemImage="key.fill"
         onPress={onSignIn}
-        modifiers={[buttonStyle("borderless"), disabled(!onSignIn)]}
+        modifiers={[disabled(!onSignIn)]}
       />
     );
   }
