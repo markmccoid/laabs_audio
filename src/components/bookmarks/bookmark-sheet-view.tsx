@@ -5,13 +5,14 @@ import {
   type TrimWindow,
 } from "@/bookmarks/bookmark-sheet-model";
 import { formatBookmarkDraftDuration, formatBookmarkDraftTime } from "@/bookmarks/bookmark-draft";
-import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
+import { useDangerColor, useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { BookmarkTape, type TapeEdge } from "./bookmark-tape";
+import { resolveClipMarkerColors } from "./clip-marker-colors";
 
 /**
  * The two-detent Bookmark Sheet (ADR 0047 as revised by the plan review).
@@ -89,11 +90,6 @@ export type BookmarkSheetViewActions = {
   onExportTranscript: () => void;
 };
 
-const OUT_HANDLE_COLOR = "#c9812b";
-/** Playhead red, tuned per theme: deep on the light background, softer on dark. */
-const PLAYHEAD_COLOR_LIGHT = "#c62828";
-const PLAYHEAD_COLOR_DARK = "#ff6b5e";
-
 /** How much larger the playhead readout grows while the playhead dot is held. */
 const PLAYHEAD_READOUT_ENGAGED_SCALE = 0.45;
 
@@ -109,7 +105,23 @@ export const BookmarkSheetView = ({
   const themeColors = useThemeColors();
   const insets = useSafeAreaInsets();
   const isDark = useIsDarkTheme();
-  const playheadColor = isDark ? PLAYHEAD_COLOR_DARK : PLAYHEAD_COLOR_LIGHT;
+  const dangerColor = useDangerColor();
+  const markerColors = resolveClipMarkerColors(isDark);
+  const playheadColor = markerColors.playhead;
+  // On dark, a lighter track around a darker selected tab reads backwards: fill the tab instead.
+  const modeSwitchColors = isDark
+    ? {
+        track: themeColors.surface,
+        selected: themeColors.accent,
+        selectedText: themeColors.accentForeground,
+        selectedIcon: themeColors.accentForeground,
+      }
+    : {
+        track: themeColors.border,
+        selected: themeColors.surface,
+        selectedText: themeColors.text,
+        selectedIcon: themeColors.accent,
+      };
   const [nudgeEdge, setNudgeEdge] = useState<TapeEdge | null>(null);
   /** Live position while the playhead dot is being dragged. */
   const [draggedPlayheadSeconds, setDraggedPlayheadSeconds] = useState<number | null>(null);
@@ -214,7 +226,7 @@ export const BookmarkSheetView = ({
         borderRadius: 12,
         borderCurve: "continuous",
         borderWidth: 1,
-        borderColor: model.title.trim() ? themeColors.border : "#dc2626",
+        borderColor: model.title.trim() ? themeColors.border : dangerColor,
         backgroundColor: themeColors.surface,
         paddingHorizontal: 12,
       }}
@@ -246,7 +258,7 @@ export const BookmarkSheetView = ({
           flexDirection: "row",
           borderRadius: 10,
           borderCurve: "continuous",
-          backgroundColor: themeColors.border,
+          backgroundColor: modeSwitchColors.track,
           padding: 2,
         }}
       >
@@ -268,17 +280,17 @@ export const BookmarkSheetView = ({
                 paddingVertical: 6,
                 borderRadius: 8,
                 borderCurve: "continuous",
-                backgroundColor: selected ? themeColors.surface : "transparent",
+                backgroundColor: selected ? modeSwitchColors.selected : "transparent",
               }}
             >
               <SymbolView
                 name={option === "point" ? "bookmark.fill" : "scissors"}
                 size={13}
-                tintColor={selected ? themeColors.accent : themeColors.textMuted}
+                tintColor={selected ? modeSwitchColors.selectedIcon : themeColors.textMuted}
               />
               <Text
                 style={{
-                  color: selected ? themeColors.text : themeColors.textMuted,
+                  color: selected ? modeSwitchColors.selectedText : themeColors.textMuted,
                   fontSize: 13,
                   fontWeight: "700",
                 }}
@@ -312,9 +324,11 @@ export const BookmarkSheetView = ({
           alignItems: align === "left" ? "flex-start" : "flex-end",
           borderRadius: 10,
           borderCurve: "continuous",
-          paddingHorizontal: 8,
-          paddingVertical: 4,
-          backgroundColor: selected ? themeColors.border : "transparent",
+          borderWidth: 1,
+          borderColor: selected ? themeColors.border : "transparent",
+          paddingHorizontal: 7,
+          paddingVertical: 3,
+          backgroundColor: selected ? themeColors.surface : "transparent",
         }}
       >
         <Text style={{ color, fontSize: 10, fontWeight: "800", letterSpacing: 0.6 }}>{label}</Text>
@@ -373,7 +387,7 @@ export const BookmarkSheetView = ({
           <>
             {readout("start", "START", model.startSeconds, themeColors.accent, "left")}
             {renderPlayheadReadout()}
-            {readout("end", "END", model.endSeconds, OUT_HANDLE_COLOR, "right")}
+            {readout("end", "END", model.endSeconds, markerColors.end, "right")}
           </>
         ) : (
           <>
@@ -495,7 +509,7 @@ export const BookmarkSheetView = ({
             accessibilityLabel: isClip
               ? "Set clip end at the playhead"
               : "Turn this bookmark into a clip ending at the playhead",
-            tint: OUT_HANDLE_COLOR,
+            tint: markerColors.end,
           })}
         </View>
         {model.preview.reason ? (
@@ -679,7 +693,8 @@ export const BookmarkSheetView = ({
           bg: themeColors.bg,
           accent: themeColors.accent,
           accentForeground: themeColors.accentForeground,
-          outHandle: OUT_HANDLE_COLOR,
+          outHandle: markerColors.end,
+          onOutHandle: markerColors.onEnd,
           playhead: playheadColor,
         }}
         onWindowChange={actions.onWindowChange}

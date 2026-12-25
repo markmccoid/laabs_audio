@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-24` `pending` - Player sheets match the main player's cover color:
+  - Rate, Sleep Timer, Ambient, Chapters, Bookmarks, Add Bookmark, Bookmark Details and the episode bookmark screens now use the main player's cover color, with light text and white main buttons, in both light and dark mode.
+  - Opened from a book page or Read Along, these sheets keep the normal light or dark theme.
+  - Clip editor: the start, end and playhead markers have clearly different colors, and handle grips, the Point/Clip switch and the selected time are easier to see. The end marker is also darker in the light theme.
+  - Error text in dark mode and text fields on the episode Bookmark Details screen are readable again.
+  Tester focus: no native build needed. In light and dark mode, open every sheet from the player with a few differently colored covers, and check that all text and the grab handle are easy to see. Trim a clip and check the handles, playhead and selected times. Open Chapters and Bookmarks from a book page and confirm they use the normal theme. Repeat the bookmark screens with a podcast episode.
 - `2026-12-23` `pending` - Send a seek to the server soon after it is made, also while paused:
   - Moving the slider, skipping, or jumping to a chapter saved the new position on the device, but the app could mistake the end of its own seek for a newer one and never send it. The server then got it only at the next pause, regular sync, or app launch.
   - Now the position is sent as soon as the seek is saved, for books and podcast episodes. During quick repeated seeks or skips, a seek that a newer one replaces is not sent.

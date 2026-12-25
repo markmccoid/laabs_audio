@@ -1,3 +1,4 @@
+import { PlayerSheetTheme } from "@/components/main-player/player-sheet-theme";
 import Scrubber from "@/components/sliders/scrubber";
 import { playerService, usePlaybackStore } from "@/player";
 import { useBookPlaybackRate, useDeviceBooksActions } from "@/store/device-books-store";
@@ -17,7 +18,7 @@ const clampRate = (value: number, minRate: number, maxRate: number) =>
 const normalizeRate = (value: number, minRate: number, maxRate: number) =>
   Number(clampRate(value, minRate, maxRate).toFixed(2));
 
-export default function PlayerRateRoute() {
+const PlayerRateSheet = () => {
   const params = useLocalSearchParams<{ libraryItemId?: string | string[] }>();
   const themeColors = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -277,5 +278,13 @@ export default function PlayerRateRoute() {
         </Text>
       </Pressable>
     </View>
+  );
+};
+
+export default function PlayerRateRoute() {
+  return (
+    <PlayerSheetTheme>
+      <PlayerRateSheet />
+    </PlayerSheetTheme>
   );
 }

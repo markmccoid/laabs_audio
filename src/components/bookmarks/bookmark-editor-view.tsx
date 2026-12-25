@@ -3,7 +3,7 @@ import {
   formatBookmarkDraftDuration,
   formatBookmarkDraftTime,
 } from "@/bookmarks/bookmark-draft";
-import { useThemeColors } from "@/theme/use-app-theme";
+import { useDangerColor, useThemeColors } from "@/theme/use-app-theme";
 import { SymbolView } from "expo-symbols";
 import {
   Pressable,
@@ -60,6 +60,7 @@ export const BookmarkEditorView = ({
   actions: BookmarkEditorActions;
 }) => {
   const themeColors = useThemeColors();
+  const dangerColor = useDangerColor();
   const insets = useSafeAreaInsets();
   const isClip = model.draft.kind === "clip" && model.draft.endTimeSeconds !== null;
   const clipDurationSeconds = isClip
@@ -79,7 +80,7 @@ export const BookmarkEditorView = ({
         : "Bookmark Detail";
   const saveLabel =
     model.isSaving ? "Saving..." : model.mode === "add" && isClip ? "Save Clip" : "Save";
-  const fieldBackgroundColor = model.mode === "detail" ? "#FFFFFF" : themeColors.surface;
+  const fieldBackgroundColor = themeColors.surface;
   const titleIsRequired = model.mode === "add" && !model.draft.title.trim();
   const canEditClip =
     model.targetAvailable && !model.isBusy && Boolean(model.draft.title.trim());
@@ -134,7 +135,7 @@ export const BookmarkEditorView = ({
           borderRadius: 12,
           borderCurve: "continuous",
           borderWidth: titleIsRequired ? 2 : 1,
-          borderColor: titleIsRequired ? "#dc2626" : themeColors.border,
+          borderColor: titleIsRequired ? dangerColor : themeColors.border,
           backgroundColor: fieldBackgroundColor,
           color: themeColors.text,
           paddingHorizontal: 12,

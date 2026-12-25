@@ -59,6 +59,8 @@ export type BookmarkTapeColors = {
   accent: string;
   accentForeground: string;
   outHandle: string;
+  /** Grip lines on the OUT bracket. */
+  onOutHandle: string;
   playhead: string;
 };
 
@@ -1087,9 +1089,9 @@ export const BookmarkTape = ({
             style={[{ position: "absolute", left: 0, top: RULER_HEIGHT - 2, height: TRACK_HEIGHT + 2, width: 28 }, inHandleStyle]}
           >
             {kind === "clip" ? (
-              <BracketShape color={colors.accent} side="in" />
+              <BracketShape color={colors.accent} gripColor={colors.accentForeground} side="in" />
             ) : (
-              <PinShape color={colors.accent} />
+              <PinShape color={colors.accent} ringColor={colors.accentForeground} />
             )}
           </Animated.View>
           {kind === "clip" ? (
@@ -1097,7 +1099,7 @@ export const BookmarkTape = ({
               pointerEvents="none"
               style={[{ position: "absolute", left: 0, top: RULER_HEIGHT - 2, height: TRACK_HEIGHT + 2, width: 28 }, outHandleStyle]}
             >
-              <BracketShape color={colors.outHandle} side="out" />
+              <BracketShape color={colors.outHandle} gripColor={colors.onOutHandle} side="out" />
             </Animated.View>
           ) : null}
         </View>
@@ -1243,7 +1245,15 @@ const ChapterMark = ({
   );
 };
 
-const BracketShape = ({ color, side }: { color: string; side: "in" | "out" }) => (
+const BracketShape = ({
+  color,
+  gripColor,
+  side,
+}: {
+  color: string;
+  gripColor: string;
+  side: "in" | "out";
+}) => (
   <View style={{ flex: 1, alignItems: "center" }}>
     <View style={{ position: "absolute", top: 0, bottom: 0, left: 13, width: 3, backgroundColor: color }} />
     <View
@@ -1281,14 +1291,14 @@ const BracketShape = ({ color, side }: { color: string; side: "in" | "out" }) =>
         gap: 3,
       }}
     >
-      <View style={{ width: 7, height: 1.5, backgroundColor: "rgba(255,255,255,0.8)" }} />
-      <View style={{ width: 7, height: 1.5, backgroundColor: "rgba(255,255,255,0.8)" }} />
-      <View style={{ width: 7, height: 1.5, backgroundColor: "rgba(255,255,255,0.8)" }} />
+      <View style={{ width: 7, height: 1.5, backgroundColor: gripColor, opacity: 0.8 }} />
+      <View style={{ width: 7, height: 1.5, backgroundColor: gripColor, opacity: 0.8 }} />
+      <View style={{ width: 7, height: 1.5, backgroundColor: gripColor, opacity: 0.8 }} />
     </View>
   </View>
 );
 
-const PinShape = ({ color }: { color: string }) => (
+const PinShape = ({ color, ringColor }: { color: string; ringColor: string }) => (
   <View style={{ flex: 1 }}>
     <View style={{ position: "absolute", top: 0, bottom: 0, left: 13, width: 3, backgroundColor: color }} />
     <View
@@ -1301,7 +1311,7 @@ const PinShape = ({ color }: { color: string }) => (
         borderRadius: 10,
         backgroundColor: color,
         borderWidth: 3,
-        borderColor: "rgba(255,255,255,0.85)",
+        borderColor: ringColor,
       }}
     />
   </View>

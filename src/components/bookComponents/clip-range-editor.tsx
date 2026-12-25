@@ -1,4 +1,4 @@
-import { useThemeColors } from "@/theme/use-app-theme";
+import { useDangerColor, useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -27,6 +27,7 @@ export const ClipRangeEditor = ({
   onScrubbingChange,
 }: Props) => {
   const themeColors = useThemeColors();
+  const dangerColor = useDangerColor();
   const resolvedMediaDurationSeconds = mediaDurationSeconds ?? bookDurationSeconds ?? 0;
 
   const renderStepButton = (label: "-5s" | "+5s", onPress: () => void) => (
@@ -154,7 +155,7 @@ export const ClipRangeEditor = ({
         )}
       </View>
       {draft.validationMessage ? (
-        <Text selectable style={{ color: "#dc2626", fontSize: 12, textAlign: "center" }}>
+        <Text selectable style={{ color: dangerColor, fontSize: 12, textAlign: "center" }}>
           {draft.validationMessage}
         </Text>
       ) : (
