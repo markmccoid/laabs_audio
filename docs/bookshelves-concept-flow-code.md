@@ -92,7 +92,7 @@ Missing playlist shelf policy:
 - Reconciliation may mark a playlist shelf `syncState: "missing"` when the server no longer returns it.
 - `useHomeShelves()` filters missing playlist shelves out of the general shelf model.
 - `useShelfMembershipOptions()` filters missing playlist shelves out of card menus and book detail membership management.
-- The Settings editor refuses direct editing of missing playlist shelves and shows the generic missing shelf state if opened through a stale route.
+- A missing playlist is never offered when adding a Playlist Shelf.
 - Future cleanup should remove missing playlist shelf records during playlist reconciliation once the server absence is confirmed.
 
 ### Settings store (`settings-store`) for Home presentation + Discover snapshot
@@ -236,23 +236,27 @@ Additional behavior:
 
 ### Settings routes
 - `src/app/(tabs)/settings/bookshelves.tsx`
-- `src/app/(tabs)/settings/bookshelf-editor.tsx`
 
 ### Settings screens/components
 - List + reorder + create entrypoint:
   - `src/components/settings/bookshelves/bookshelves-screen.tsx`
-- Editor sheet for visibility/count/name/delete:
-  - `src/components/settings/bookshelves/bookshelf-editor-sheet.tsx`
-- Supporting components:
+- One list in two parts, On Home and Not on Home, with a + menu that adds shelves and lists the playlists to pick from:
+  - `src/components/settings/bookshelves/bookshelves-settings-view.tsx`
+- Row for each shelf, named in place, and its menu (count, rename, convert, remove, delete):
   - `src/components/settings/bookshelves/bookshelf-list-item.tsx`
-  - `src/components/settings/bookshelves/count-stepper.tsx`
+  - `src/components/settings/bookshelves/bookshelf-row-menu.tsx`
+- Name rules and the check against the server's playlists:
+  - `src/library/shelf-names.ts`
+  - `src/components/settings/bookshelves/bookshelf-settings-model.ts` (`getShelfNameError`)
+  - `src/components/settings/bookshelves/use-server-playlists.ts`
 
 Behavior:
 - Settings lists all derived shelves, custom shelves, and non-missing playlist shelves for the Active Library.
-- Suppressed playlist shelves appear under “Hidden from app” and can be restored.
+- Suppressed playlist shelves appear under “Removed from App” and can be restored.
 - Missing playlist shelves do not appear in the main list or the hidden list.
 - Reordering persists visible/non-suppressed order, while preserving suppressed playlist IDs at the end of stored order.
-- Creating a Playlist Shelf creates an Audiobookshelf playlist when Done is pressed.
+- Adding a Playlist Shelf offers the server's playlists that were removed from the app, or creates a new Audiobookshelf playlist. New shelves go first and are shown on Home.
+- No two shelves can have the same name, ignoring capitals and spacing. Built-in shelves and playlists removed from the app count. Audiobookshelf itself allows playlists with the same name, so the server's playlists are loaded again right before one is created.
 
 ## Key Design Decisions
 1. Offline-first local bookshelf derivation from cache/state (no personalized endpoint dependency).

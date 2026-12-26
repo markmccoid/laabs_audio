@@ -47,19 +47,6 @@ const SettingLayout = () => {
         name="shadow-sqlite"
         options={{ title: "Shadow SQLite", headerTransparent: true }}
       />
-      <Stack.Screen
-        name="bookshelf-editor"
-        options={{
-          headerShown: false,
-          presentation: "formSheet",
-          animation: "slide_from_bottom",
-          sheetGrabberVisible: true,
-          sheetCornerRadius: 20,
-          contentStyle: {
-            backgroundColor: "transparent",
-          },
-        }}
-      />
       <Stack.Screen name="testRoute" />
     </Stack>
   );

@@ -6,6 +6,7 @@ import { playlistsApi } from "../api/playlists-api";
 import { useActiveLibraryExperience } from "../auth/active-library-experience";
 import { selectAccessMode, useAuthStore } from "../auth/auth-store";
 import { isLocalOnlyAccessMode } from "../auth/local-only-access-mode";
+import { BUILT_IN_BOOK_SHELF_TITLES } from "../library/shelf-names";
 import { sqliteHomeRepository } from "../data/sqlite/home-repository";
 import { sqliteRefreshCoordinator } from "../data/sqlite/refresh-coordinator";
 import { sqliteSearchRepository } from "../data/sqlite/search-repository";
@@ -486,7 +487,7 @@ export const useHomeShelves = () => {
     () => ({
       kind: "derived",
       id: "imported",
-      title: "Imported",
+      title: BUILT_IN_BOOK_SHELF_TITLES.imported,
       books: importedBookListData.books,
       homeItemCount: shelfSettingsById.imported?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
       isVisible: shelfSettingsById.imported?.isVisible ?? true,
@@ -761,7 +762,7 @@ export const useHomeShelves = () => {
           {
             kind: "derived",
             id: "continueListening",
-            title: "Continue Listening",
+            title: BUILT_IN_BOOK_SHELF_TITLES.continueListening,
             books: continueListening,
             homeItemCount:
               shelfSettingsById.continueListening?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
@@ -771,7 +772,7 @@ export const useHomeShelves = () => {
           {
             kind: "derived",
             id: "recentlyAdded",
-            title: "Recently Added",
+            title: BUILT_IN_BOOK_SHELF_TITLES.recentlyAdded,
             books: isCatalogFilling ? EMPTY_CATALOG : recentlyAdded,
             homeItemCount:
               shelfSettingsById.recentlyAdded?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
@@ -783,7 +784,7 @@ export const useHomeShelves = () => {
           {
             kind: "derived",
             id: "discover",
-            title: "Discover",
+            title: BUILT_IN_BOOK_SHELF_TITLES.discover,
             books: isCatalogFilling ? EMPTY_CATALOG : discover,
             homeItemCount: shelfSettingsById.discover?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
             isVisible: shelfSettingsById.discover?.isVisible ?? true,
@@ -792,7 +793,7 @@ export const useHomeShelves = () => {
           {
             kind: "derived",
             id: "downloaded",
-            title: "Downloaded",
+            title: BUILT_IN_BOOK_SHELF_TITLES.downloaded,
             books: downloaded,
             homeItemCount:
               shelfSettingsById.downloaded?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
@@ -894,7 +895,7 @@ export const useHomeShelves = () => {
       {
         kind: "derived",
         id: "continueListening",
-        title: "Continue Listening",
+        title: BUILT_IN_BOOK_SHELF_TITLES.continueListening,
         books: localContinueListening,
         homeItemCount:
           shelfSettingsById.continueListening?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
@@ -907,7 +908,7 @@ export const useHomeShelves = () => {
             {
               kind: "derived" as const,
               id: "downloaded" as const,
-              title: "Downloaded",
+              title: BUILT_IN_BOOK_SHELF_TITLES.downloaded,
               books: offlineDownloaded,
               homeItemCount:
                 shelfSettingsById.downloaded?.homeItemCount ?? DEFAULT_HOME_SHELF_ITEM_COUNT,
