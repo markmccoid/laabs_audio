@@ -125,10 +125,15 @@ export const useSignIns = () => {
   /**
    * Make a sign-in active and go Home, on `library` or else the Library it was last on. When
    * neither settles it, `onNeedsLibrary` runs with the sign-in active and its Libraries to pick.
+   * `leaveAfter` holds back going Home, so an animation on the screen can finish first.
    */
   const switchTo = async (
     session: RememberedSessionRecord,
-    options: { library?: Library; onNeedsLibrary?: () => void } = {},
+    options: {
+      library?: Library;
+      onNeedsLibrary?: () => void;
+      leaveAfter?: Promise<void>;
+    } = {},
   ) => {
     if (signInSwitchStore.getState().pending) return;
     if (getStatus(session) === "signInNeeded") {
@@ -143,6 +148,7 @@ export const useSignIns = () => {
     const switchesSession = previous.activeSessionKey !== session.key;
     try {
       if (!switchesSession && options.library) {
+        await options.leaveAfter;
         await runLibraryActivationSelection(options.library, { returnToLibraryItemId });
         return;
       }
@@ -156,6 +162,7 @@ export const useSignIns = () => {
       if (resolution.outcome === "failed" || resolution.outcome === "noLibraries") {
         await restorePreviousSession(previous, session.key);
       }
+      await options.leaveAfter;
       await applyResolution(resolution, {
         returnToLibraryItemId,
         onError: (message) => setError({ sessionKey: session.key, message }),
@@ -204,8 +211,11 @@ export const useSignIns = () => {
     openAdd,
     openEdit,
     switchTo,
-    openLibrary: (session: RememberedSessionRecord, library: Library) =>
-      switchTo(session, { library }),
+    openLibrary: (
+      session: RememberedSessionRecord,
+      library: Library,
+      options: { leaveAfter?: Promise<void> } = {},
+    ) => switchTo(session, { library, ...options }),
     signOut: confirmSignOut,
     remove: confirmRemoveSignIn,
     // First-run sign-in is reached from the Welcome Choice, so it can go back there.

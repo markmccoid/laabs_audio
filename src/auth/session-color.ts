@@ -12,6 +12,8 @@ export type ColorScheme = "light" | "dark";
  * 3.0 is the AA threshold for large/bold text, which the Home username button is.
  */
 const MIN_CONTRAST_RATIO = 3;
+/** The AA threshold for text at body size. */
+const MIN_TEXT_CONTRAST_RATIO = 4.5;
 
 /** Representative surface colors per scheme, used when a caller doesn't pass one. */
 const SCHEME_BACKGROUND: Record<ColorScheme, string> = {
@@ -40,19 +42,20 @@ const mixTowardChannel = (color: string, targetChannel: number, amount: number) 
 
 /**
  * Nudge a tint toward white (dark scheme) or black (light scheme) until it clears
- * MIN_CONTRAST_RATIO against the given background, so a near-background user pick stays
+ * `minContrastRatio` against the given background, so a near-background user pick stays
  * legible. Returns the color unchanged when it already has enough contrast.
  */
 export const ensureReadableTint = (
   color: string,
   scheme: ColorScheme,
   backgroundHex?: string,
+  minContrastRatio = MIN_CONTRAST_RATIO,
 ) => {
   const background = normalizeAccentHex(backgroundHex) ?? SCHEME_BACKGROUND[scheme];
   const backgroundLuminance = getRelativeLuminance(background);
   const base = normalizeAccentHex(color) ?? color;
 
-  if (contrastRatio(getRelativeLuminance(base), backgroundLuminance) >= MIN_CONTRAST_RATIO) {
+  if (contrastRatio(getRelativeLuminance(base), backgroundLuminance) >= minContrastRatio) {
     return base;
   }
 
@@ -61,7 +64,7 @@ export const ensureReadableTint = (
   let candidate = base;
   for (let step = 1; step <= STEPS; step += 1) {
     candidate = mixTowardChannel(base, targetChannel, step / STEPS);
-    if (contrastRatio(getRelativeLuminance(candidate), backgroundLuminance) >= MIN_CONTRAST_RATIO) {
+    if (contrastRatio(getRelativeLuminance(candidate), backgroundLuminance) >= minContrastRatio) {
       break;
     }
   }
@@ -126,4 +129,27 @@ export const resolveSessionColor = (
   const userColor = normalizeAccentHex(session.color);
   const base = userColor ?? resolveColorForScheme(getDefaultSessionColor(session.key), scheme);
   return ensureReadableTint(base, scheme, backgroundHex);
+};
+
+/** Colors for the tray of Libraries that comes out from behind a sign-in's card. */
+export const getSessionTrayColors = (baseHex: string, scheme: ColorScheme) => {
+  const isDark = scheme === "dark";
+  const lighten = (amount: number) => mixTowardChannel(baseHex, 255, amount);
+  const background = isDark ? mixTowardChannel(baseHex, 0, 0.7) : lighten(0.86);
+  const tint = ensureReadableTint(isDark ? lighten(0.5) : baseHex, scheme, background);
+
+  return {
+    background,
+    /** Icons and the checkmark. */
+    tint,
+    /** Secondary text. */
+    muted: ensureReadableTint(
+      isDark ? lighten(0.75) : baseHex,
+      scheme,
+      background,
+      MIN_TEXT_CONTRAST_RATIO,
+    ),
+    edge: `${tint}66`,
+    divider: `${tint}4D`,
+  };
 };
