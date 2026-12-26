@@ -9,10 +9,16 @@ import {
 } from "@/components/LibraryTab/list-detail-editor";
 import { useWindowedItemSummaries } from "@/data/sqlite/use-windowed-item-summaries";
 import { useBookListIndicators } from "@/hooks/use-book-list-indicators";
+import { useHomeShelfScopeKey } from "@/hooks/use-home-shelf-scope-key";
 import { useLibraryPlaylists } from "@/hooks/use-library-playlists";
+import { BUILT_IN_BOOK_SHELF_TITLES, isSameShelfName } from "@/library/shelf-names";
 import { queryClient } from "@/query/query-client";
 import { queryKeys } from "@/query/query-keys";
-import { useDeviceBooksActions } from "@/store/device-books-store";
+import {
+  deviceBooksStore,
+  selectCustomShelvesByScope,
+  useDeviceBooksActions,
+} from "@/store/device-books-store";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { FlashList } from "@shopify/flash-list";
 import { Stack } from "expo-router";
@@ -33,6 +39,7 @@ export const PlaylistDetailScreen = ({ playlistId }: PlaylistDetailScreenProps) 
   const themeColors = useThemeColors();
   const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
   const activeLibraryUserKey = useAuthStore((state) => state.activeLibraryUserKey);
+  const shelfScopeKey = useHomeShelfScopeKey();
   const { upsertPlaylistsFromServer } = useDeviceBooksActions();
   const [editSession, setEditSession] = useState<PlaylistEditSession | null>(null);
   const [isSavePending, setIsSavePending] = useState(false);
@@ -92,6 +99,23 @@ export const PlaylistDetailScreen = ({ playlistId }: PlaylistDetailScreenProps) 
     const nextBookIds = editSession.bookIds;
     const nameChanged = nextName !== playlist.name;
     const itemsChanged = !arraysMatch(playlistBookIds, nextBookIds);
+    // The playlist is also a shelf, and no two shelves can have the same name.
+    const sameName = nameChanged
+      ? [
+          ...Object.values(BUILT_IN_BOOK_SHELF_TITLES),
+          ...selectCustomShelvesByScope(deviceBooksStore.getState(), shelfScopeKey).map(
+            (shelf) => shelf.name,
+          ),
+          ...playlists.filter(({ id }) => id !== playlist.id).map(({ name }) => name),
+        ].find((name) => isSameShelfName(name, nextName))
+      : undefined;
+    if (sameName) {
+      Alert.alert(
+        "Name already in use",
+        `You already have a shelf or playlist named “${sameName}”. Use another name.`,
+      );
+      return;
+    }
     const optimisticPlaylist: PlaylistSummary = {
       ...playlist,
       name: nextName,
@@ -139,6 +163,8 @@ export const PlaylistDetailScreen = ({ playlistId }: PlaylistDetailScreenProps) 
     isSavePending,
     playlist,
     playlistBookIds,
+    playlists,
+    shelfScopeKey,
     upsertPlaylistsFromServer,
   ]);
 

@@ -4,6 +4,13 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-25` `pending` - Bookshelf settings in one list, and no more shelves with the same name:
+  - Settings > Bookshelves is now one list in two parts, On Home and Not on Home. A colored band and icon show each shelf's type: Built-in, Device-only or Playlist. The minus and plus buttons take a shelf off Home or put it on.
+  - There is no separate editor page. Tapping a shelf opens a menu with its settings, and a shelf is named right in its row.
+  - The + menu adds shelves. For a Playlist Shelf it lists the playlists you removed from the app, so you can add one back instead of making a second one with the same name.
+  - Two shelves can't have the same name. Capitals and extra spaces don't count as a difference, and built-in shelves and playlists removed from the app count too. This also covers renaming a playlist in the Lists tab, Make Playlist and Restore.
+  - New shelves go to the top and are shown on Home. Before, a new playlist shelf in a book library started hidden.
+  Tester focus: no native build needed. Remove a playlist from the app, try to make a shelf with its name in other capitals, then add it back from the + menu. Make a playlist on the Audiobookshelf website, then try to make one with the same name in the app. Convert a device-only shelf to a playlist. Add, rename, reorder and delete shelves in a book library and a podcast library, and in dark mode.
 - `2026-12-25` `pending` - Sign-ins, new Wallet screens:
   - Settings > Sign-Ins shows each sign-in as a card in its own color. The active card is on top, with its libraries under it.
   - Tapping another card lifts it to the top to look at it, without switching. Switch, or any of its libraries, makes it active and opens Home.
