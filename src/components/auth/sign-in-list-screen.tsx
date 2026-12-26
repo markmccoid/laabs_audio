@@ -1,11 +1,13 @@
 import { getSessionDisplayName, type RememberedSessionRecord } from "@/auth/auth-storage";
 import { getSessionBaseColor } from "@/auth/session-color";
-import { useDangerColor, useThemeColors } from "@/theme/use-app-theme";
+import { useThemeColors } from "@/theme/use-app-theme";
+import type { Library } from "@/types/absTypes";
 import * as Haptics from "expo-haptics";
 import { SymbolView } from "expo-symbols";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Pressable,
   ScrollView,
   Text,
@@ -14,7 +16,7 @@ import {
   type ScrollViewInstance,
 } from "react-native";
 import Animated, {
-  FadeIn,
+  FadeInUp,
   FadeOut,
   useAnimatedStyle,
   useDerivedValue,
@@ -28,12 +30,19 @@ import {
   SignInCard,
 } from "./sign-in-card";
 import { SignInCardInset, SignInCardStatusAction } from "./sign-in-card-controls";
-import { SignInLibraryPanel } from "./sign-in-library-panel";
+import {
+  LIBRARY_TRAY_LIP,
+  LIBRARY_TRAY_OVERLAP,
+  LIBRARY_TRAY_SETTLE_MS,
+  LIBRARY_TRAY_SPRING,
+  SignInLibraryTray,
+  SignInLibraryWindow,
+} from "./sign-in-library-tray";
 import { SignInScreenHeader } from "./sign-in-screen-header";
 import { useSignIns, type SignIns } from "./use-sign-ins";
 
-const SPRING = { damping: 26, stiffness: 240, mass: 0.9 };
-const PANEL_GAP = 18;
+const TRAY_TOP = CARD_HEIGHT - LIBRARY_TRAY_OVERLAP;
+const PILE_GAP = 28;
 
 type StackedCardProps = {
   session: RememberedSessionRecord;
@@ -41,7 +50,10 @@ type StackedCardProps = {
   top: number;
   order: number;
   isOnTop: boolean;
+  isTrayOpen: boolean;
+  openingLibrary: Library | null;
   onPress: () => void;
+  onToggleTray: () => void;
   onSignOut: () => void;
 };
 
@@ -52,10 +64,13 @@ function StackedCard({
   top,
   order,
   isOnTop,
+  isTrayOpen,
+  openingLibrary,
   onPress,
+  onToggleTray,
   onSignOut,
 }: StackedCardProps) {
-  const y = useDerivedValue(() => withSpring(top, SPRING));
+  const y = useDerivedValue(() => withSpring(top, LIBRARY_TRAY_SPRING));
   const style = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
   const status = signIns.getStatus(session);
 
@@ -67,7 +82,8 @@ function StackedCard({
           left: 0,
           right: 0,
           zIndex: order,
-          boxShadow: "0 -2px 12px rgba(0,0,0,0.18)",
+          // On top it falls on the tray, which comes out from behind the card.
+          boxShadow: isOnTop ? "0 5px 12px rgba(0,0,0,0.32)" : "0 -2px 12px rgba(0,0,0,0.18)",
           borderRadius: 22,
         },
         style,
@@ -86,6 +102,15 @@ function StackedCard({
       >
         <SignInCard
           {...getCardProps(session, status, getSessionBaseColor(session))}
+          footer={
+            <SignInLibraryWindow
+              session={session}
+              signIns={signIns}
+              openingLibrary={openingLibrary}
+              isOpen={isOnTop && isTrayOpen}
+              onPress={isOnTop ? onToggleTray : undefined}
+            />
+          }
           {...(isOnTop && {
             statusAction: (
               <SignInCardStatusAction
@@ -102,26 +127,10 @@ function StackedCard({
   );
 }
 
-/** Under the card on top: why a switch failed, and the Libraries to open. */
-function CardPanel({ session, signIns }: { session: RememberedSessionRecord; signIns: SignIns }) {
-  const dangerColor = useDangerColor();
-  const message = signIns.error?.sessionKey === session.key ? signIns.error.message : null;
-
-  return (
-    <View style={{ gap: 14 }}>
-      {message ? (
-        <Text accessibilityRole="alert" style={{ color: dangerColor, fontSize: 15 }}>
-          {message}
-        </Text>
-      ) : null}
-      <SignInLibraryPanel session={session} signIns={signIns} />
-    </View>
-  );
-}
-
 /**
  * Sign-ins as cards in a wallet. The active one is lifted out on top, with its actions on
- * the card and its Libraries under it; tapping another card lifts that one instead, without switching to it yet.
+ * the card and its Libraries in a tray that slides out from behind it; tapping another card
+ * lifts that one instead, without switching to it yet.
  */
 export function SignInListScreen() {
   const themeColors = useThemeColors();
@@ -130,7 +139,10 @@ export function SignInListScreen() {
   const signIns = useSignIns();
   const { activeSession, otherSessions } = signIns;
   const [pickedKey, setPickedKey] = useState<string | null>(null);
-  const [panelHeight, setPanelHeight] = useState(260);
+  const [isTrayOpen, setIsTrayOpen] = useState(false);
+  const [trayHeight, setTrayHeight] = useState(200);
+  const [pickedLibrary, setPickedLibrary] = useState<Library | null>(null);
+  const [shownError, setShownError] = useState(signIns.error);
   const headerHeight = useHeaderHeight();
   const scrollRef = useRef<ScrollViewInstance>(null);
 
@@ -138,8 +150,34 @@ export function SignInListScreen() {
   // Falls back to the active card when the picked one was deleted.
   const topSession = sessions.find((session) => session.key === pickedKey) ?? sessions[0];
   const pile = sessions.filter((session) => session.key !== topSession?.key);
-  const pileTop = CARD_HEIGHT + PANEL_GAP + panelHeight + 28;
+  const trayBottom = isTrayOpen ? TRAY_TOP + trayHeight : CARD_HEIGHT + LIBRARY_TRAY_LIP;
+  const pileTop = trayBottom + PILE_GAP;
   const pileHeight = pile.length ? CARD_STRIP_HEIGHT * (pile.length - 1) + CARD_HEIGHT : 0;
+
+  // An error is shown in the tray, so bring the tray out for a new one.
+  if (signIns.error !== shownError) {
+    setShownError(signIns.error);
+    if (signIns.error) setIsTrayOpen(true);
+  }
+
+  // VoiceOver doesn't read text that appears by itself.
+  useEffect(() => {
+    if (signIns.error) AccessibilityInfo.announceForAccessibility(signIns.error.message);
+  }, [signIns.error]);
+
+  const toggleTray = () => {
+    void Haptics.selectionAsync();
+    setIsTrayOpen((isOpen) => !isOpen);
+  };
+
+  const openLibrary = (session: RememberedSessionRecord, library: Library) => {
+    setPickedLibrary(library);
+    setIsTrayOpen(false);
+    // Opening it goes Home, so let the tray go in first.
+    void signIns.openLibrary(session, library, {
+      leaveAfter: new Promise((resolve) => setTimeout(resolve, LIBRARY_TRAY_SETTLE_MS)),
+    });
+  };
 
   return (
     <>
@@ -159,14 +197,20 @@ export function SignInListScreen() {
         {topSession ? (
           <View style={{ height: pileTop + pileHeight }}>
             <Animated.View
-              // Remounts per card so the options fade over instead of changing in place.
+              // Remounts per card so its tray comes out with it instead of changing in place.
               key={topSession.key}
-              entering={FadeIn.duration(220).delay(80)}
+              entering={FadeInUp.duration(220).delay(80)}
               exiting={FadeOut.duration(100)}
-              onLayout={(event) => setPanelHeight(Math.ceil(event.nativeEvent.layout.height))}
-              style={{ position: "absolute", top: CARD_HEIGHT + PANEL_GAP, left: 0, right: 0 }}
+              style={{ position: "absolute", top: TRAY_TOP, left: 0, right: 0 }}
             >
-              <CardPanel session={topSession} signIns={signIns} />
+              <SignInLibraryTray
+                session={topSession}
+                signIns={signIns}
+                isOpen={isTrayOpen}
+                onPick={(library) => openLibrary(topSession, library)}
+                onToggle={toggleTray}
+                onHeightChange={setTrayHeight}
+              />
             </Animated.View>
             {sessions.map((session) => {
               const pileIndex = pile.indexOf(session);
@@ -179,9 +223,18 @@ export function SignInListScreen() {
                   top={isOnTop ? 0 : pileTop + pileIndex * CARD_STRIP_HEIGHT}
                   order={isOnTop ? 0 : pileIndex + 1}
                   isOnTop={isOnTop}
+                  isTrayOpen={isTrayOpen}
+                  openingLibrary={
+                    signIns.pending?.sessionKey === session.key &&
+                    signIns.pending.libraryId === pickedLibrary?.id
+                      ? pickedLibrary
+                      : null
+                  }
+                  onToggleTray={toggleTray}
                   onPress={() => {
                     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                     setPickedKey(session.key);
+                    setIsTrayOpen(false);
                     // The lifted card goes to the top, which may be scrolled out of view.
                     scrollRef.current?.scrollTo({ y: -headerHeight, animated: true });
                   }}

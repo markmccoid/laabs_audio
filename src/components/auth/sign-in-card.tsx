@@ -5,10 +5,10 @@ import { LinearGradient } from "expo-linear-gradient";
 import { SymbolView } from "expo-symbols";
 import type { ReactNode } from "react";
 import { Text, useWindowDimensions, View } from "react-native";
-import { getLibrarySymbol, getServerHost } from "./sign-in-display";
+import { getServerHost } from "./sign-in-display";
 import type { SignInStatus } from "./use-sign-ins";
 
-export const CARD_HEIGHT = 208;
+export const CARD_HEIGHT = 220;
 /** The part of a card that stays visible when another card covers it. */
 export const CARD_STRIP_HEIGHT = 68;
 const CARD_RADIUS = 22;
@@ -32,12 +32,12 @@ export type SignInCardProps = {
   host: string;
   color: string;
   status?: SignInStatus;
-  libraryName?: string | null;
-  libraryMediaType?: string | null;
   /** Goes next to the status badge in the top corner. */
   statusAction?: ReactNode;
-  /** Replaces the waveform in the bottom corner. */
+  /** Replaces the waveform, next to the username and server. */
   inset?: ReactNode;
+  /** Goes along the bottom, below the username and server. */
+  footer?: ReactNode;
 };
 
 // Dark, because on a card white is for what can be tapped.
@@ -78,10 +78,9 @@ export function SignInCard({
   host,
   color,
   status,
-  libraryName,
-  libraryMediaType,
   statusAction,
   inset,
+  footer,
 }: SignInCardProps) {
   const { fontScale } = useWindowDimensions();
   const textScale = Math.min(fontScale, COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER);
@@ -90,7 +89,9 @@ export function SignInCard({
   // Wrap a long name between words, but never inside one.
   const canWrapName = isLongName && name.split(/\s+/).every((word) => word.length <= 16);
   // Side by side, a badge and an action leave room for about twelve characters.
-  const isStatusStacked = hasBadge && Boolean(statusAction) && name.length * textScale > 12;
+  // Larger text takes up more room in both, so the scale counts twice.
+  const isStatusStacked =
+    hasBadge && Boolean(statusAction) && name.length * textScale * textScale > 12;
   // Judge the text color on the lighter end, where the name and status sit.
   const top = shade(color, 0.1);
   const ink = getAccentForegroundColor(top) === "#000000" ? "#000000" : "#FFFFFF";
@@ -116,7 +117,7 @@ export function SignInCard({
           style={{
             position: "absolute",
             right: 20,
-            bottom: 20,
+            bottom: footer ? 72 : 20,
             height: 72,
             flexDirection: "row",
             alignItems: "flex-end",
@@ -176,27 +177,15 @@ export function SignInCard({
 
       <View
         style={{
-          flex: 1,
+          marginTop: "auto",
           paddingHorizontal: 20,
-          paddingBottom: 18,
+          paddingBottom: footer ? 14 : 18,
           flexDirection: "row",
-          alignItems: "flex-end",
+          alignItems: "center",
           gap: 12,
         }}
       >
         <View style={{ flex: 1 }}>
-          {libraryName ? (
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 7, marginBottom: 10 }}>
-              <SymbolView name={getLibrarySymbol(libraryMediaType)} tintColor={ink} size={16} />
-              <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-                style={{ color: ink, fontSize: 16, fontWeight: "600", flexShrink: 1 }}
-              >
-                {libraryName}
-              </Text>
-            </View>
-          ) : null}
           <Text
             numberOfLines={1}
             maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
@@ -215,6 +204,7 @@ export function SignInCard({
         </View>
         {inset}
       </View>
+      {footer}
     </View>
   );
 }
@@ -229,6 +219,4 @@ export const getCardProps = (
   host: getServerHost(session.serverUrl),
   color,
   status,
-  libraryName: session.activeLibraryName,
-  libraryMediaType: session.activeLibraryMediaType,
 });
