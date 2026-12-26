@@ -5,8 +5,9 @@ import type { Library } from "@/types/absTypes";
 import * as Haptics from "expo-haptics";
 import { SymbolView } from "expo-symbols";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  AccessibilityInfo,
   Pressable,
   ScrollView,
   Text,
@@ -158,6 +159,11 @@ export function SignInListScreen() {
     setShownError(signIns.error);
     if (signIns.error) setIsTrayOpen(true);
   }
+
+  // VoiceOver doesn't read text that appears by itself.
+  useEffect(() => {
+    if (signIns.error) AccessibilityInfo.announceForAccessibility(signIns.error.message);
+  }, [signIns.error]);
 
   const toggleTray = () => {
     void Haptics.selectionAsync();

@@ -81,7 +81,9 @@ export function LibraryRows({
       <Pressable
         key={library.id}
         accessibilityRole="button"
-        accessibilityLabel={`${library.name}, ${getLibraryKind(library.mediaType)}`}
+        accessibilityLabel={`${library.name}, ${getLibraryKind(library.mediaType)}${
+          isCurrent && !isActive ? ", last used" : ""
+        }`}
         accessibilityHint={
           isActive ? "Opens this library" : "Switches to this sign-in and opens this library"
         }

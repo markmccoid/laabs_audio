@@ -89,7 +89,9 @@ export function SignInCard({
   // Wrap a long name between words, but never inside one.
   const canWrapName = isLongName && name.split(/\s+/).every((word) => word.length <= 16);
   // Side by side, a badge and an action leave room for about twelve characters.
-  const isStatusStacked = hasBadge && Boolean(statusAction) && name.length * textScale > 12;
+  // Larger text takes up more room in both, so the scale counts twice.
+  const isStatusStacked =
+    hasBadge && Boolean(statusAction) && name.length * textScale * textScale > 12;
   // Judge the text color on the lighter end, where the name and status sit.
   const top = shade(color, 0.1);
   const ink = getAccentForegroundColor(top) === "#000000" ? "#000000" : "#FFFFFF";
