@@ -9,6 +9,7 @@ import { BOOKSHELF_KINDS, type BookshelfKind } from "./bookshelf-kinds";
 import { BookshelfRowMenu } from "./bookshelf-row-menu";
 import type {
   BookshelfSettingsItem,
+  BookshelfSyncStatus,
   BookshelvesSettingsController,
 } from "./bookshelf-settings-types";
 
@@ -110,6 +111,63 @@ export const BookshelfRowFrame = ({
         ) : null}
       </View>
     </View>
+  );
+};
+
+type RowTitleProps = {
+  title: string;
+  kind: BookshelfKind;
+  /** Shown instead of `detail`. */
+  syncStatus: BookshelfSyncStatus | null;
+  /** Like "12 books". */
+  detail: string;
+  /** After the detail. */
+  children?: ReactNode;
+};
+
+/** A shelf's name, with its type and a detail under it. */
+export const BookshelfRowTitle = ({
+  title,
+  kind,
+  syncStatus,
+  detail,
+  children,
+}: RowTitleProps) => {
+  const themeColors = useThemeColors();
+  const tint = useKindTint(kind);
+  return (
+    <>
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+        style={{ color: themeColors.text, fontSize: 16, fontWeight: "600" }}
+      >
+        {title}
+      </Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Text
+          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+          style={{ color: tint, fontSize: 13, fontWeight: "600" }}
+        >
+          {kind.label}
+        </Text>
+        {syncStatus ? (
+          <SymbolView
+            name={SYNC_SYMBOLS[syncStatus.tone]}
+            tintColor={themeColors.textMuted}
+            size={12}
+          />
+        ) : null}
+        <Text
+          numberOfLines={1}
+          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+          style={{ flexShrink: 1, color: themeColors.textMuted, fontSize: 13 }}
+        >
+          {syncStatus?.label ?? detail}
+        </Text>
+        {children}
+      </View>
+    </>
   );
 };
 
@@ -218,7 +276,6 @@ export const BookshelfListItem = ({
 }: BookshelfListItemProps) => {
   const themeColors = useThemeColors();
   const kind = BOOKSHELF_KINDS[shelf.kindTone];
-  const tint = useKindTint(kind);
   const isOnHome = shelf.isVisible;
 
   return (
@@ -249,40 +306,18 @@ export const BookshelfListItem = ({
               accessibilityHint="Opens this shelf's settings"
               style={{ height: ROW_HEIGHT - 1, justifyContent: "center" }}
             >
-              <Text
-                numberOfLines={1}
-                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-                style={{ color: themeColors.text, fontSize: 16, fontWeight: "600" }}
+              <BookshelfRowTitle
+                title={shelf.title}
+                kind={kind}
+                syncStatus={shelf.syncStatus}
+                detail={`${shelf.homeItemCount} items`}
               >
-                {shelf.title}
-              </Text>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                <Text
-                  maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-                  style={{ color: tint, fontSize: 13, fontWeight: "600" }}
-                >
-                  {kind.label}
-                </Text>
-                {shelf.syncStatus ? (
-                  <SymbolView
-                    name={SYNC_SYMBOLS[shelf.syncStatus.tone]}
-                    tintColor={themeColors.textMuted}
-                    size={12}
-                  />
-                ) : null}
-                <Text
-                  numberOfLines={1}
-                  maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-                  style={{ flexShrink: 1, color: themeColors.textMuted, fontSize: 13 }}
-                >
-                  {shelf.syncStatus?.label ?? `${shelf.homeItemCount} items`}
-                </Text>
                 <SymbolView
                   name="chevron.up.chevron.down"
                   tintColor={themeColors.textMuted}
                   size={10}
                 />
-              </View>
+              </BookshelfRowTitle>
             </View>
           </BookshelfRowMenu>
           <Pressable

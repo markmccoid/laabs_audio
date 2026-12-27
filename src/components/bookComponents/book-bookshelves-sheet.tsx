@@ -1,4 +1,9 @@
 import { useAuthStore } from "@/auth/auth-store";
+import {
+  BookshelfPickerView,
+  type BookshelfPickerItem,
+} from "@/components/settings/bookshelves/bookshelf-picker-view";
+import { toSyncStatus } from "@/components/settings/bookshelves/bookshelf-settings-model";
 import { useHomeShelfScopeKey } from "@/hooks/use-home-shelf-scope-key";
 import {
   useBookShelfManagementOptions,
@@ -6,19 +11,16 @@ import {
 } from "@/hooks/use-shelf-membership-options";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import { useDeviceBooksActions } from "@/store/device-books-store";
-import { useThemeColors } from "@/theme/use-app-theme";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { SymbolView } from "expo-symbols";
+import { useSettingsStore } from "@/store/settings-store";
+import { useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+const EMPTY_ORDER: string[] = [];
 
 const resolveParam = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
 export const BookBookshelvesSheet = () => {
-  const themeColors = useThemeColors();
-  const insets = useSafeAreaInsets();
   const [optimisticSelectionState, setOptimisticSelectionState] = useState<{
     libraryItemId?: string;
     byShelfId: Record<string, boolean>;
@@ -37,22 +39,29 @@ export const BookBookshelvesSheet = () => {
     removeBooksFromPlaylistShelfOptimistic,
   } = useDeviceBooksActions();
   const shelfScopeKey = useHomeShelfScopeKey();
+  const shelfOrder = useSettingsStore((state) =>
+    shelfScopeKey
+      ? (state.homeShelvesByScope[shelfScopeKey]?.shelfOrder ?? EMPTY_ORDER)
+      : EMPTY_ORDER,
+  );
   const canMutate = Boolean(libraryItemId && shelfScopeKey);
   const shelves = useMemo(() => {
     if (!libraryItemId) return [];
     // Playlist Shelves are Audiobookshelf playlists, which can't hold Imported Audiobooks.
-    return isImportedAudiobookId(libraryItemId)
+    const options = isImportedAudiobookId(libraryItemId)
       ? shelfMembershipOptions.filter((option) => option.kind === "custom")
       : shelfMembershipOptions;
-  }, [libraryItemId, shelfMembershipOptions]);
+    // Home's order, with shelves it has no place for yet at the end.
+    const position = (option: ShelfMembershipOption) => {
+      const index = shelfOrder.indexOf(option.shelfId);
+      return index === -1 ? shelfOrder.length : index;
+    };
+    return [...options].sort((a, b) => position(a) - position(b));
+  }, [libraryItemId, shelfMembershipOptions, shelfOrder]);
   const optimisticSelectionByShelfId =
     optimisticSelectionState.libraryItemId === libraryItemId
       ? optimisticSelectionState.byShelfId
       : {};
-
-  const openBookshelfSettings = () => {
-    router.dismissTo("/(tabs)/settings/bookshelves");
-  };
 
   const clearOptimisticSelection = (shelfId: string, expectedSelected: boolean) => {
     setOptimisticSelectionState((current) => {
@@ -96,165 +105,29 @@ export const BookBookshelvesSheet = () => {
     });
   };
 
-  const renderShelf = (option: ShelfMembershipOption) => {
-    const isSelected = optimisticSelectionByShelfId[option.shelfId] ?? option.isMember;
-    const typePill =
-      option.kind === "custom"
-        ? {
-            label: "Custom",
-            background: themeColors.accent,
-            textColor: themeColors.accentForeground,
-          }
-        : {
-            label: "Playlist",
-            background: themeColors.absGold,
-            textColor: "#201607",
-          };
-    const statusLabels = [
-      option.isHiddenFromHome ? "Hidden from Home" : null,
-      option.isSuppressed ? "Suppressed" : null,
-      option.syncState === "pending" ? "Pending sync" : null,
-      option.syncState === "unsynced" ? "Unsynced" : null,
-    ].filter((label): label is string => Boolean(label));
-
-    return (
-      <Pressable
-        key={option.shelfId}
-        onPress={() => toggleMembership(option)}
-        disabled={!canMutate || !option.canMutate}
-        style={({ pressed }) => ({
-          borderRadius: 14,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: isSelected ? themeColors.accent : themeColors.border,
-          backgroundColor: themeColors.surface,
-          paddingHorizontal: 14,
-          paddingVertical: 12,
-          flexDirection: "row",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 10,
-          opacity: !canMutate || !option.canMutate ? 0.5 : pressed ? 0.85 : 1,
-        })}
-      >
-        <View style={{ flex: 1, gap: 3 }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-            <Text
-              selectable
-              numberOfLines={1}
-              style={{ color: themeColors.text, fontSize: 16, fontWeight: "600", flexShrink: 1 }}
-            >
-              {option.title}
-            </Text>
-            <View
-              style={{
-                borderRadius: 999,
-                borderCurve: "continuous",
-                backgroundColor: typePill.background,
-                paddingHorizontal: 8,
-                paddingVertical: 2,
-              }}
-            >
-              <Text
-                selectable
-                style={{ color: typePill.textColor, fontSize: 10, fontWeight: "700" }}
-              >
-                {typePill.label}
-              </Text>
-            </View>
-          </View>
-          <Text selectable style={{ color: themeColors.textMuted, fontSize: 12 }}>
-            {option.bookCount} books
-          </Text>
-          {statusLabels.length > 0 ? (
-            <Text selectable style={{ color: themeColors.textMuted, fontSize: 12 }}>
-              {statusLabels.join(" • ")}
-            </Text>
-          ) : null}
-        </View>
-        <SymbolView
-          name={isSelected ? "checkmark.circle.fill" : "circle"}
-          tintColor={isSelected ? themeColors.accent : themeColors.textMuted}
-          size={22}
-        />
-      </Pressable>
-    );
-  };
+  const pickerItems = shelves.map<BookshelfPickerItem>((option) => ({
+    id: option.shelfId,
+    title: option.title,
+    kindTone: option.kind,
+    detail: option.bookCount === 1 ? "1 book" : `${option.bookCount} books`,
+    placement: option.isSuppressed ? "removed" : option.isHiddenFromHome ? "notOnHome" : "onHome",
+    syncStatus: option.syncState ? toSyncStatus(option.syncState) : null,
+    isSelected: optimisticSelectionByShelfId[option.shelfId] ?? option.isMember,
+    isDisabled: !canMutate || !option.canMutate,
+  }));
 
   return (
-    <ScrollView
-      contentInsetAdjustmentBehavior="automatic"
-      keyboardShouldPersistTaps="handled"
-      style={{ flex: 1, backgroundColor: themeColors.bg }}
-      contentContainerStyle={{
-        paddingHorizontal: 16,
-        paddingTop: 12,
-        paddingBottom: Math.max(24, insets.bottom + 12),
+    <BookshelfPickerView
+      shelves={pickerItems}
+      emptyMessage={
+        libraryItemId
+          ? "No shelves yet. Use Settings to create your first shelf."
+          : "Book ID is missing. Close this sheet and open the book again."
+      }
+      onToggle={(shelfId) => {
+        const option = shelves.find((shelf) => shelf.shelfId === shelfId);
+        if (option) toggleMembership(option);
       }}
-    >
-      <Stack.Screen options={{ headerTitle: "Add To Bookshelves" }} />
-
-      {/* <View style={{ marginBottom: 12, gap: 10 }}>
-        <View className="p-[14] gap-[8]">
-          <Text selectable style={{ color: themeColors.text, fontSize: 16, fontWeight: "700" }}>
-            Add to custom bookshelves
-          </Text>
-          <Text selectable style={{ color: themeColors.textMuted, fontSize: 13, lineHeight: 18 }}>
-            Tap a shelf to add or remove this book.
-          </Text>
-          <Text selectable style={{ color: themeColors.textMuted, fontSize: 12 }}>
-            Selected: {selectedShelfCount}
-          </Text>
-        </View>
-      </View> */}
-
-      {shelves.length > 0 ? (
-        <View style={{ gap: 10 }}>{shelves.map((shelf) => renderShelf(shelf))}</View>
-      ) : (
-        <View
-          style={{
-            borderRadius: 16,
-            borderCurve: "continuous",
-            borderWidth: 1,
-            borderColor: themeColors.border,
-            backgroundColor: themeColors.surface,
-            padding: 14,
-            gap: 8,
-          }}
-        >
-          {!libraryItemId ? (
-            <Text selectable style={{ color: themeColors.textMuted, fontSize: 13 }}>
-              Book ID is missing. Close this sheet and open the book again.
-            </Text>
-          ) : (
-            <Text selectable style={{ color: themeColors.textMuted, fontSize: 13 }}>
-              No shelves yet. Use Settings to create your first shelf.
-            </Text>
-          )}
-          <Pressable
-            onPress={openBookshelfSettings}
-            accessibilityRole="button"
-            accessibilityLabel="Open bookshelf settings"
-            style={({ pressed }) => ({
-              borderRadius: 12,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: themeColors.accent,
-              backgroundColor: themeColors.accent,
-              paddingVertical: 10,
-              alignItems: "center",
-              opacity: pressed ? 0.82 : 1,
-            })}
-          >
-            <Text
-              selectable
-              style={{ color: themeColors.accentForeground, fontSize: 14, fontWeight: "700" }}
-            >
-              Open Bookshelf Settings
-            </Text>
-          </Pressable>
-        </View>
-      )}
-    </ScrollView>
+    />
   );
 };

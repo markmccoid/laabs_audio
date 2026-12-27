@@ -11,7 +11,7 @@ import type {
 
 const DEFAULT_HOME_ITEM_COUNT = 15;
 
-const toSyncStatus = (
+export const toSyncStatus = (
   syncState: "synced" | "pending" | "missing" | "unsynced",
 ): BookshelfSyncStatus | null => {
   switch (syncState) {
