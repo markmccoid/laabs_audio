@@ -21,6 +21,7 @@ import BookImage from "../bookComponents/book-image";
 import BookTimeSlider from "../bookComponents/book-time-slider";
 import { EpisodeControls } from "../podcast/episode-controls";
 import MainPlayerActionsBar, { EpisodeMainPlayerActionsBar } from "./main-player-actions-bar";
+import { MainPlayerCoverMenu } from "./main-player-cover-menu";
 import MainPlayerAmbientControl, { useAmbientControlState } from "./main-player-ambient-control";
 import { usePlayerColors } from "./use-player-colors";
 
@@ -150,6 +151,17 @@ const MainPlayerScreen = () => {
     ? width
     : Math.max(120, Math.min(width - 48, Math.floor(artworkHeight)));
 
+  const cover = (
+    <BookImage
+      libraryItemId={currentLibraryItemId}
+      coverURL={coverURL}
+      localCoverUri={localCoverUri}
+      maxSize={artworkSize}
+      edgeToEdge={isEdgeToEdge}
+      borderColor={playerColors.controlStrong}
+    />
+  );
+
   return (
     <Animated.View
       style={{
@@ -174,14 +186,20 @@ const MainPlayerScreen = () => {
             justifyContent: "center",
           }}
         >
-          <BookImage
-            libraryItemId={currentLibraryItemId}
-            coverURL={coverURL}
-            localCoverUri={localCoverUri}
-            maxSize={artworkSize}
-            edgeToEdge={isEdgeToEdge}
-            borderColor={playerColors.controlStrong}
-          />
+          {currentLibraryItemId && !playerDisplayMedia.isEpisodePlayback ? (
+            <MainPlayerCoverMenu
+              libraryItemId={currentLibraryItemId}
+              title={title}
+              author={resolvedAuthorName}
+              bookData={bookData}
+              localCoverUri={localCoverUri}
+              size={artworkSize}
+            >
+              {cover}
+            </MainPlayerCoverMenu>
+          ) : (
+            cover
+          )}
         </View>
 
         <View
