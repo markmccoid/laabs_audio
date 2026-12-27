@@ -39,8 +39,8 @@ const DownloadRing = ({
   accentColor: string;
 }) => {
   const clamped = clampPercent(percent);
-  const size = 24;
-  const strokeWidth = 2.6;
+  const size = 17;
+  const strokeWidth = 2;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (clamped / 100) * circumference;
@@ -185,10 +185,10 @@ export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes
     <View
       style={{
         flexDirection: "row",
-        marginTop: 14,
-        borderBottomWidth: StyleSheet.hairlineWidth,
-        borderColor: themeColors.border,
-        paddingBottom: 14,
+        marginTop: 12,
+        backgroundColor: themeColors.surface,
+        borderRadius: 16,
+        paddingVertical: 5,
       }}
     >
       {tools.map((tool, index) => {
@@ -203,31 +203,34 @@ export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes
             style={({ pressed }) => ({
               flex: index === 0 ? 1.16 : 1,
               alignItems: "center",
-              paddingVertical: 7,
-              paddingHorizontal: 2,
-              gap: 4,
-              borderRadius: 15,
-              backgroundColor: index === 0 ? themeColors.surface : "transparent",
+              minHeight: 44,
+              justifyContent: "center",
+              paddingHorizontal: 3,
+              gap: 3,
+              borderLeftWidth: index === 0 ? 0 : StyleSheet.hairlineWidth,
+              borderColor: themeColors.border,
               opacity: disabled ? 0.5 : pressed ? 0.65 : 1,
             })}
           >
-            {index === 0 && isDownloading ? (
-              <DownloadRing
-                percent={progressPercent}
-                trackColor={themeColors.border}
-                accentColor={downloadColor}
-              />
-            ) : (
-              <SymbolView name={tool.icon} size={24} tintColor={tool.color} />
-            )}
-            <Text
-              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-              adjustsFontSizeToFit
-              numberOfLines={1}
-              style={{ fontSize: 14, fontWeight: "600", color: tool.color }}
-            >
-              {tool.label}
-            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              {index === 0 && isDownloading ? (
+                <DownloadRing
+                  percent={progressPercent}
+                  trackColor={themeColors.border}
+                  accentColor={downloadColor}
+                />
+              ) : (
+                <SymbolView name={tool.icon} size={17} tintColor={tool.color} />
+              )}
+              <Text
+                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+                adjustsFontSizeToFit
+                numberOfLines={1}
+                style={{ flexShrink: 1, fontSize: 13, fontWeight: "600", color: tool.color }}
+              >
+                {tool.label}
+              </Text>
+            </View>
             <Text
               maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
               style={{

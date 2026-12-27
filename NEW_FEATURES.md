@@ -4,6 +4,9 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Folio shows continuous progress under the cover and groups Download, Bookmarks and Shelves in one compact row.
+  - Verify a book with many chapters has no progress marks. Tap the blue listened time to switch to purple time left and back. Check download state, file size and saved counts.
+
 - `2026-12-27` `pending` - Folio book details prototype
   - Tap the neighboring covers to browse a series, or choose the series name or an author to see more books. The synopsis now precedes the related book shelves.
   - Verify that Listen and Chapters sit together, the current chapter and elapsed or remaining time appear during listening, and Download shows the size, progress or downloaded state. Check a standalone book and a long series title.

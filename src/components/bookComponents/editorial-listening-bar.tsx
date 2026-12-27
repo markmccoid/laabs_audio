@@ -34,7 +34,6 @@ type Props = {
   chapters: Chapter[];
   progressSeconds: number;
   remainingSeconds: number;
-  resolvedDurationSeconds: number;
   visualProgressPercent: number;
   isInProgress: boolean;
   isFinished: boolean;
@@ -48,7 +47,6 @@ export const EditorialListeningBar = ({
   chapters,
   progressSeconds,
   remainingSeconds,
-  resolvedDurationSeconds,
   visualProgressPercent,
   isInProgress,
   isFinished,
@@ -151,91 +149,85 @@ export const EditorialListeningBar = ({
   const remainingLabel = `${remainingSeconds > 0 && remainingSeconds < 60 ? "<1m" : formatBookDuration(remainingSeconds)} left`;
   const progressToggleLabel = progressDisplay === "elapsed" ? elapsedLabel : remainingLabel;
   const caption = isFinished ? "Finished" : currentChapter?.title?.trim() || "Listening progress";
-  const progressColor = isFinished ? ebookGreen : themeColors.accent;
+  const elapsed = progressDisplay === "elapsed";
+  const timeColor = elapsed
+    ? isDarkTheme
+      ? "#92D5FF"
+      : "#11517E"
+    : isDarkTheme
+      ? "#D9BCFF"
+      : "#633794";
+  const timeBackground = elapsed
+    ? isDarkTheme
+      ? "#163953"
+      : "#E1F1FF"
+    : isDarkTheme
+      ? "#392653"
+      : "#F1E7FF";
 
   return (
-    <View style={{ marginTop: 18, gap: 10 }}>
+    <View style={{ marginTop: isInProgress || isFinished ? 10 : 18, gap: 8 }}>
       {(isInProgress || isFinished) && (
-        <Pressable
-          disabled={isFinished}
-          accessibilityRole={isFinished ? "text" : "button"}
-          accessibilityHint={isFinished ? undefined : "Switch between elapsed and remaining time"}
-          onPress={() =>
-            setProgressDisplayState({
-              libraryItemId,
-              defaultDisplay: defaultProgressTimeDisplay,
-              value: progressDisplay === "elapsed" ? "remaining" : "elapsed",
-            })
-          }
-          style={({ pressed }) => ({
-            gap: 8,
-            minHeight: 44,
-            justifyContent: "center",
-            opacity: pressed ? 0.65 : 1,
-          })}
-        >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <Text
-              numberOfLines={1}
-              style={{
-                flex: 1,
-                color: themeColors.text,
-                fontWeight: "600",
-                fontSize: 13,
-              }}
-            >
-              {caption}
-            </Text>
-            <Text
-              style={{
-                fontSize: 12,
-                fontVariant: ["tabular-nums"],
-                color: themeColors.textMuted,
-              }}
-            >
-              {isFinished ? "100%" : percentLabel + "  ·  " + progressToggleLabel}
-            </Text>
-            {!isFinished && (
-              <SymbolView
-                name="arrow.left.arrow.right"
-                size={11}
-                tintColor={themeColors.textMuted}
-              />
-            )}
-          </View>
-          <View
-            style={{
-              height: 6,
-              borderRadius: 3,
-              overflow: "hidden",
-              backgroundColor: isDarkTheme ? "#ffffff40" : "#00000030",
-            }}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
+          <Text
+            numberOfLines={2}
+            style={{ flex: 1, color: themeColors.text, fontWeight: "600", fontSize: 14 }}
           >
-            <View
-              style={{
-                width: `${visualProgressPercent * 100}%`,
-                height: 6,
-                backgroundColor: progressColor,
-              }}
-            />
-            {resolvedDurationSeconds > 0 &&
-              chapterCount <= 48 &&
-              chapters.map((chapter, i) =>
-                chapter.start > 0 && chapter.start < resolvedDurationSeconds ? (
-                  <View
-                    key={i}
-                    style={{
-                      position: "absolute",
-                      left: `${(chapter.start / resolvedDurationSeconds) * 100}%`,
-                      width: 2,
-                      height: 6,
-                      backgroundColor: themeColors.bg,
-                    }}
-                  />
-                ) : null,
-              )}
-          </View>
-        </Pressable>
+            {caption}
+          </Text>
+          {isFinished ? (
+            <Text style={{ color: ebookGreen, fontWeight: "600" }}>100%</Text>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={percentLabel + " complete, " + progressToggleLabel}
+              accessibilityHint={elapsed ? "Show time remaining" : "Show time listened"}
+              onPress={() =>
+                setProgressDisplayState({
+                  libraryItemId,
+                  defaultDisplay: defaultProgressTimeDisplay,
+                  value: elapsed ? "remaining" : "elapsed",
+                })
+              }
+              style={({ pressed }) => ({
+                minHeight: 44,
+                justifyContent: "center",
+                maxWidth: "78%",
+                opacity: pressed ? 0.65 : 1,
+              })}
+            >
+              <View
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 7,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                  borderRadius: 22,
+                  backgroundColor: timeBackground,
+                }}
+              >
+                <Text
+                  style={{
+                    flexShrink: 1,
+                    fontSize: 13,
+                    fontWeight: "600",
+                    fontVariant: ["tabular-nums"],
+                    color: timeColor,
+                  }}
+                >
+                  {percentLabel + "  ·  " + progressToggleLabel}
+                </Text>
+                <SymbolView
+                  name="arrow.left.arrow.right"
+                  size={13}
+                  weight="semibold"
+                  tintColor={timeColor}
+                />
+              </View>
+            </Pressable>
+          )}
+        </View>
       )}
       {/* Primary Play + Chapters Row */}
       <View style={{ flexDirection: "row", alignItems: "stretch", gap: 10 }}>
@@ -289,7 +281,9 @@ export const EditorialListeningBar = ({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
-            chapterCount > 0 ? `Open chapters, ${chapterCount} chapters` : "Open chapters"
+            chapterCount > 0
+              ? `Open chapters, ${chapterCount} ${chapterCount === 1 ? "chapter" : "chapters"}`
+              : "Open chapters"
           }
           onPress={handleOpenChapters}
           disabled={!libraryItemId}

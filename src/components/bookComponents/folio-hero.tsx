@@ -17,6 +17,7 @@ export type EditorialSeriesEntry = {
 type Props = {
   libraryItemId?: string;
   title: string;
+  progress: number;
   authors: string[];
   narrator: string | null;
   durationSeconds: number;
@@ -91,6 +92,7 @@ function Neighbor({
 export function FolioHero({
   libraryItemId,
   title,
+  progress,
   authors,
   narrator,
   durationSeconds,
@@ -157,6 +159,30 @@ export function FolioHero({
               }}
             />
           </Link.AppleZoomTarget>
+          {progress > 0 && (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                bottom: -7,
+                left: 4,
+                right: 4,
+                height: 4,
+                borderRadius: 2,
+                overflow: "hidden",
+                backgroundColor: colors.surface,
+              }}
+            >
+              <View
+                style={{
+                  height: "100%",
+                  width: `${progress * 100}%`,
+                  minWidth: 2,
+                  backgroundColor: colors.accent,
+                }}
+              />
+            </View>
+          )}
           {isFavorite && (
             <View
               accessible

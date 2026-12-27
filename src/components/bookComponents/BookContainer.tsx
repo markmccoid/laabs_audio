@@ -669,6 +669,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
         ) : (
           <>
             <FolioHero
+              progress={visualProgressPercent}
               libraryItemId={libraryItemId}
               title={bookTitle}
               authors={authors}
@@ -692,7 +693,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
               chapters={chapters}
               progressSeconds={progressSeconds}
               remainingSeconds={remainingSeconds}
-              resolvedDurationSeconds={resolvedDurationSeconds}
               visualProgressPercent={visualProgressPercent}
               isInProgress={isInProgress}
               isFinished={isFinished}
