@@ -691,6 +691,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
               openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
               playbackSourceLabel={playbackSourceLabel}
               chapters={chapters}
+              hasTranscript={hasTranscript}
               progressSeconds={progressSeconds}
               remainingSeconds={remainingSeconds}
               visualProgressPercent={visualProgressPercent}

@@ -32,6 +32,7 @@ type Props = {
   openPlayerOnPlaybackStart: boolean;
   playbackSourceLabel: PlaybackSourceBadge;
   chapters: Chapter[];
+  hasTranscript: boolean;
   progressSeconds: number;
   remainingSeconds: number;
   visualProgressPercent: number;
@@ -45,6 +46,7 @@ export const EditorialListeningBar = ({
   openPlayerOnPlaybackStart,
   playbackSourceLabel,
   chapters,
+  hasTranscript,
   progressSeconds,
   remainingSeconds,
   visualProgressPercent,
@@ -145,11 +147,14 @@ export const EditorialListeningBar = ({
       : percentNumber === 100 && remainingSeconds > 0
         ? ">99%"
         : percentNumber + "%";
-  const elapsedLabel = `${progressSeconds < 60 ? "<1m" : formatBookDuration(progressSeconds)} listened`;
-  const remainingLabel = `${remainingSeconds > 0 && remainingSeconds < 60 ? "<1m" : formatBookDuration(remainingSeconds)} left`;
-  const progressToggleLabel = progressDisplay === "elapsed" ? elapsedLabel : remainingLabel;
-  const caption = isFinished ? "Finished" : currentChapter?.title?.trim() || "Listening progress";
+  const chapterLabel =
+    currentChapter?.title?.trim() ||
+    (chapterCount ? chapterCount + (chapterCount === 1 ? " chapter" : " chapters") : "Chapters");
   const elapsed = progressDisplay === "elapsed";
+  const seconds = elapsed ? progressSeconds : remainingSeconds;
+  const timeLabel = seconds > 0 && seconds < 60 ? "<1m" : formatBookDuration(seconds);
+  const modeLabel = isFinished ? "Finished" : elapsed ? "Listened" : "Left";
+
   const timeColor = elapsed
     ? isDarkTheme
       ? "#92D5FF"
@@ -166,172 +171,174 @@ export const EditorialListeningBar = ({
       : "#F1E7FF";
 
   return (
-    <View style={{ marginTop: isInProgress || isFinished ? 10 : 18, gap: 8 }}>
-      {(isInProgress || isFinished) && (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 }}>
-          <Text
-            numberOfLines={2}
-            style={{ flex: 1, color: themeColors.text, fontWeight: "600", fontSize: 14 }}
-          >
-            {caption}
-          </Text>
-          {isFinished ? (
-            <Text style={{ color: ebookGreen, fontWeight: "600" }}>100%</Text>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={percentLabel + " complete, " + progressToggleLabel}
-              accessibilityHint={elapsed ? "Show time remaining" : "Show time listened"}
-              onPress={() =>
-                setProgressDisplayState({
-                  libraryItemId,
-                  defaultDisplay: defaultProgressTimeDisplay,
-                  value: elapsed ? "remaining" : "elapsed",
-                })
-              }
-              style={({ pressed }) => ({
-                minHeight: 44,
-                justifyContent: "center",
-                maxWidth: "78%",
-                opacity: pressed ? 0.65 : 1,
-              })}
-            >
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 7,
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                  borderRadius: 22,
-                  backgroundColor: timeBackground,
-                }}
-              >
-                <Text
-                  style={{
-                    flexShrink: 1,
-                    fontSize: 13,
-                    fontWeight: "600",
-                    fontVariant: ["tabular-nums"],
-                    color: timeColor,
-                  }}
-                >
-                  {percentLabel + "  ·  " + progressToggleLabel}
-                </Text>
-                <SymbolView
-                  name="arrow.left.arrow.right"
-                  size={13}
-                  weight="semibold"
-                  tintColor={timeColor}
-                />
-              </View>
-            </Pressable>
-          )}
-        </View>
-      )}
-      {/* Primary Play + Chapters Row */}
-      <View style={{ flexDirection: "row", alignItems: "stretch", gap: 10 }}>
+    <View style={{ marginTop: 8, gap: 6 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`${primaryLabel}, ${playbackSourceLabel}`}
-          onPress={() => {
-            void handleTogglePlay();
-          }}
-          disabled={!canToggle}
-          style={({ pressed }) => ({
-            flex: 1,
-            minHeight: 52,
-            borderRadius: 30,
-            borderCurve: "continuous",
-            backgroundColor: canToggle ? themeColors.accent : themeColors.textMuted,
-            paddingHorizontal: 9,
-            paddingVertical: 10,
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 9,
-            opacity: !canToggle ? 0.55 : pressed ? 0.86 : 1,
-            transform: [{ scale: pressed && canToggle ? 0.99 : 1 }],
-            boxShadow: canToggle
-              ? isDarkTheme
-                ? "0 10px 24px rgba(0, 0, 0, 0.35)"
-                : "0 10px 22px rgba(15, 23, 42, 0.16)"
-              : undefined,
-          })}
-        >
-          <SymbolView
-            name={action === "pause" ? "pause.fill" : "play.fill"}
-            size={18}
-            tintColor={primaryTextColor}
-          />
-          <Text
-            maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-            style={{
-              textAlign: "center",
-              fontSize: 16,
-              fontWeight: "700",
-              color: primaryTextColor,
-              flexShrink: 1,
-            }}
-          >
-            {primaryLabel}
-          </Text>
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            chapterCount > 0
-              ? `Open chapters, ${chapterCount} ${chapterCount === 1 ? "chapter" : "chapters"}`
-              : "Open chapters"
-          }
+          accessibilityLabel={"Open chapter list, " + chapterLabel}
           onPress={handleOpenChapters}
           disabled={!libraryItemId}
           style={({ pressed }) => ({
-            minHeight: 52,
-            borderRadius: 30,
-            borderCurve: "continuous",
-            backgroundColor: themeColors.surface,
-            borderWidth: 1,
-            borderColor: themeColors.border,
-            paddingHorizontal: 12,
-            paddingVertical: 8,
+            flex: 1,
+            minHeight: 44,
             flexDirection: "row",
             alignItems: "center",
-            justifyContent: "center",
-            gap: 8,
-            opacity: !libraryItemId ? 0.45 : pressed ? 0.82 : 1,
+            gap: 6,
+            opacity: pressed ? 0.6 : 1,
           })}
         >
-          <SymbolView name="list.bullet" size={17} weight="semibold" tintColor={themeColors.text} />
-          <View style={{ alignItems: "flex-start" }}>
+          <SymbolView
+            name="list.bullet"
+            size={16}
+            weight="semibold"
+            tintColor={themeColors.accent}
+          />
+          <Text
+            numberOfLines={2}
+            style={{ flexShrink: 1, color: themeColors.text, fontSize: 14, fontWeight: "600" }}
+          >
+            {chapterLabel}
+          </Text>
+          <SymbolView
+            name="chevron.right"
+            size={11}
+            weight="semibold"
+            tintColor={themeColors.accent}
+          />
+        </Pressable>
+        {hasTranscript && (
+          <View
+            accessible
+            accessibilityLabel="Transcript available"
+            style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
+          >
+            <SymbolView name="text.quote" size={14} tintColor={themeColors.accent} />
             <Text
               maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+              style={{ fontSize: 12, fontWeight: "600", color: themeColors.accent }}
+            >
+              Transcribed
+            </Text>
+          </View>
+        )}
+      </View>
+      <View style={{ flexDirection: "row", height: 56, marginHorizontal: -5 }}>
+        <View style={{ width: "50%", paddingHorizontal: 5 }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${primaryLabel}, ${playbackSourceLabel}`}
+            onPress={() => {
+              void handleTogglePlay();
+            }}
+            disabled={!canToggle}
+            style={({ pressed }) => ({
+              flex: 1,
+              borderRadius: 30,
+              borderCurve: "continuous",
+              backgroundColor: canToggle ? themeColors.accent : themeColors.textMuted,
+              paddingHorizontal: 10,
+              paddingVertical: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 9,
+              opacity: !canToggle ? 0.55 : pressed ? 0.86 : 1,
+              boxShadow: canToggle
+                ? isDarkTheme
+                  ? "0 10px 24px rgba(0, 0, 0, 0.35)"
+                  : "0 10px 22px rgba(15, 23, 42, 0.16)"
+                : undefined,
+            })}
+          >
+            <SymbolView
+              name={action === "pause" ? "pause.fill" : "play.fill"}
+              size={18}
+              tintColor={primaryTextColor}
+            />
+            <Text
               numberOfLines={1}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
               style={{
-                fontSize: 14,
-                fontWeight: "600",
-                color: themeColors.text,
+                textAlign: "center",
+                fontSize: 16,
+                fontWeight: "700",
+                color: primaryTextColor,
+                flexShrink: 1,
               }}
             >
-              Chapters
+              {primaryLabel}
             </Text>
-            {chapterCount > 0 ? (
+          </Pressable>
+        </View>
+
+        <View style={{ width: "50%", paddingHorizontal: 5 }}>
+          <Pressable
+            disabled={isFinished}
+            accessibilityRole={isFinished ? "text" : "button"}
+            accessibilityLabel={
+              isFinished
+                ? "Finished, 100%"
+                : percentLabel + " complete, " + timeLabel + " " + modeLabel.toLowerCase()
+            }
+            accessibilityHint={
+              isFinished ? undefined : elapsed ? "Show time remaining" : "Show time listened"
+            }
+            onPress={() =>
+              setProgressDisplayState({
+                libraryItemId,
+                defaultDisplay: defaultProgressTimeDisplay,
+                value: elapsed ? "remaining" : "elapsed",
+              })
+            }
+            style={({ pressed }) => ({
+              flex: 1,
+              borderRadius: 30,
+              borderCurve: "continuous",
+              backgroundColor: isFinished ? themeColors.surface : timeBackground,
+              paddingHorizontal: 10,
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 2,
+              opacity: pressed ? 0.65 : 1,
+            })}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+              style={{
+                fontVariant: ["tabular-nums"],
+                fontSize: 15,
+                fontWeight: "700",
+                color: isFinished ? ebookGreen : timeColor,
+              }}
+            >
+              {isFinished ? "100%" : percentLabel + "  ·  " + timeLabel}
+            </Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
               <Text
-                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
                 numberOfLines={1}
+                maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
                 style={{
-                  fontSize: 11,
-                  fontWeight: "500",
-                  color: themeColors.textMuted,
-                  fontVariant: ["tabular-nums"],
+                  fontSize: 12,
+                  fontWeight: "600",
+                  color: isFinished ? ebookGreen : timeColor,
                 }}
               >
-                {chapterCount}
+                {modeLabel}
               </Text>
-            ) : null}
-          </View>
-        </Pressable>
+              {!isFinished && (
+                <SymbolView
+                  name="arrow.left.arrow.right"
+                  size={12}
+                  weight="semibold"
+                  tintColor={timeColor}
+                />
+              )}
+            </View>
+          </Pressable>
+        </View>
       </View>
     </View>
   );

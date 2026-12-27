@@ -4,6 +4,9 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Folio places listening time beside playback and shows Transcribed when a transcript is available.
+  - Tap the chapter title to open the chapter list. Toggle listened and remaining time and check both controls stay the same size when playback changes.
+
 - `2026-12-27` `pending` - Folio shows continuous progress under the cover and groups Download, Bookmarks and Shelves in one compact row.
   - Verify a book with many chapters has no progress marks. Tap the blue listened time to switch to purple time left and back. Check download state, file size and saved counts.
 
