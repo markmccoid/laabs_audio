@@ -9,8 +9,8 @@ import { Link } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { formatBookDuration } from "./book-detail-formatters";
-import type { EditorialSeriesEntry } from "./editorial-hero";
-import { useRelatedBooks } from "./use-related-books";
+import type { EditorialSeriesEntry } from "./folio-hero";
+import type { RelatedBooksResult } from "./use-related-books";
 
 const COVER_SIZE = 96;
 const CARD_WIDTH = 100;
@@ -177,6 +177,7 @@ const RelatedBookCard = ({ book, sourceTab, isCurrentBook = false }: CoverCardPr
 };
 
 type Props = {
+  related: RelatedBooksResult;
   libraryItemId: string | undefined;
   seriesEntries: EditorialSeriesEntry[];
   author: string | null;
@@ -187,6 +188,7 @@ type Props = {
 };
 
 export const EditorialRelatedCarousels = ({
+  related,
   libraryItemId,
   seriesEntries,
   author,
@@ -198,13 +200,7 @@ export const EditorialRelatedCarousels = ({
   const themeColors = useThemeColors();
   const primarySeries = seriesEntries[0] ?? null;
 
-  const { seriesBooks, authorBooks, totalAuthorCount } = useRelatedBooks({
-    libraryItemId,
-    primarySeriesId: primarySeries?.id ?? null,
-    author,
-    isLocalOnly,
-  });
-
+  const { seriesBooks, authorBooks, totalAuthorCount } = related;
   if (isLocalOnly) return null;
 
   const showSeriesSection = Boolean(primarySeries);
@@ -267,7 +263,11 @@ export const EditorialRelatedCarousels = ({
             >
               <Text
                 maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-                style={{ fontSize: 13, fontWeight: "600", color: themeColors.accent }}
+                style={{
+                  fontSize: 13,
+                  fontWeight: "600",
+                  color: themeColors.accent,
+                }}
               >
                 See All
               </Text>
@@ -331,14 +331,15 @@ export const EditorialRelatedCarousels = ({
               <View style={{ flex: 1, gap: 2 }}>
                 <Text
                   numberOfLines={1}
-                  style={{ fontSize: 14, fontWeight: "600", color: themeColors.text }}
+                  style={{
+                    fontSize: 14,
+                    fontWeight: "600",
+                    color: themeColors.text,
+                  }}
                 >
                   {primarySeries.name}
                 </Text>
-                <Text
-                  numberOfLines={1}
-                  style={{ fontSize: 12, color: themeColors.textMuted }}
-                >
+                <Text numberOfLines={1} style={{ fontSize: 12, color: themeColors.textMuted }}>
                   Browse all books in this series
                 </Text>
               </View>

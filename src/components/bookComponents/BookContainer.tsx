@@ -43,14 +43,13 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useShelfBookCardMenuActions } from "../Home/shelf-book-card-menu-shared";
-import {
-  resolveAudioFilesTotalBytes,
-  resolvePlaybackSourceBadge,
-} from "./book-detail-formatters";
+import { resolveAudioFilesTotalBytes, resolvePlaybackSourceBadge } from "./book-detail-formatters";
 import { hasEbookAvailable } from "./ebook-files";
 import { EditorialAboutAndInfo } from "./editorial-about-and-info";
 import { EditorialActionStrip } from "./editorial-action-strip";
-import { EditorialHero } from "./editorial-hero";
+import { FolioHero } from "./folio-hero";
+import BookRating from "./book-rating";
+import { useRelatedBooks } from "./use-related-books";
 import { EditorialListeningBar } from "./editorial-listening-bar";
 import { EditorialRelatedCarousels } from "./editorial-related-carousels";
 import { hasTranscriptLibraryFile } from "./transcript-files";
@@ -98,7 +97,10 @@ const BookContainer = ({ libraryItemId }: Props) => {
       .catch(() => null)
       .then((transcript) => {
         if (!cancelled) {
-          setLocalTranscript({ libraryItemId, isComplete: transcript?.status === "complete" });
+          setLocalTranscript({
+            libraryItemId,
+            isComplete: transcript?.status === "complete",
+          });
         }
       });
     return () => {
@@ -159,7 +161,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
     metadata?.publishedDate?.split("-")[0] ??
     null;
   const hasEbook = useMemo(() => hasEbookAvailable(bookData), [bookData]);
-  const chapterCount = bookData?.media?.chapters?.length ?? 0;
+  const chapters = bookData?.media?.chapters ?? [];
   const totalAudioBytes = useMemo(
     () => resolveAudioFilesTotalBytes(bookData?.audioFiles),
     [bookData?.audioFiles],
@@ -173,6 +175,18 @@ const BookContainer = ({ libraryItemId }: Props) => {
         sequence: entry.sequence ?? null,
       }));
   }, [metadata?.series]);
+  const authors = [
+    ...new Set(
+      metadata?.authors?.map((a) => a.name?.trim()).filter((name): name is string => Boolean(name)),
+    ),
+  ];
+  if (!authors.length && author?.trim()) authors.push(author.trim());
+  const related = useRelatedBooks({
+    libraryItemId,
+    primarySeriesId: seriesEntries[0]?.id ?? null,
+    author: authors[0] ?? null,
+    isLocalOnly,
+  });
   const seriesFromList = seriesEntries.map((item) => item.name).join(", ") || null;
   const series = metadata?.seriesName ?? seriesFromList ?? bookData?.series ?? null;
   const description = resolveBookDescription(
@@ -237,7 +251,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
     variant: "full",
   });
   const backgroundSource = coverURL || localCoverUri ? backgroundImage.source : DEFAULT_BOOK_COVER;
-  const coverPalette = useCoverPalette({ libraryItemId, coverUri: coverURL, localCoverUri });
+  const coverPalette = useCoverPalette({
+    libraryItemId,
+    coverUri: coverURL,
+    localCoverUri,
+  });
   // The blurred-cover background stays as the fallback, and stays underneath when
   // the palette arrives after mount so the gradient fades in over it.
   const [paletteReadyOnMount] = useState(() => coverPalette != null);
@@ -313,7 +331,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
     ],
   );
   const journalItemInfo = useMemo(
-    () => ({ title: bookData?.title ?? null, author, asin: bookData?.asin ?? metadata?.asin ?? null }),
+    () => ({
+      title: bookData?.title ?? null,
+      author,
+      asin: bookData?.asin ?? metadata?.asin ?? null,
+    }),
     [author, bookData?.asin, bookData?.title, metadata?.asin],
   );
   const menuProgress = libraryItemId ? progressByBookId[libraryItemId] : undefined;
@@ -433,7 +455,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
               <BlurView
                 tint={isDarkTheme ? "dark" : "light"}
                 intensity={95}
-                experimentalBlurMethod="dimezisBlurView"
+                blurMethod="dimezisBlurView"
                 style={StyleSheet.absoluteFill}
               />
               <LinearGradient
@@ -445,9 +467,15 @@ const BookContainer = ({ libraryItemId }: Props) => {
               />
             </View>
           ) : null}
-          <CoverPaletteBackground palette={coverPalette} baseColor={themeColors.bg} variant="linear" />
+          <CoverPaletteBackground
+            palette={coverPalette}
+            baseColor={themeColors.bg}
+            variant="linear"
+          />
         </Animated.View>
-        <Stack.Screen options={{ headerTitle: bookTitle }} />
+        <Stack.Screen
+          options={{ headerTitle: "Book Details", headerBackButtonDisplayMode: "minimal" }}
+        />
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Menu icon="ellipsis">
             <Stack.Toolbar.MenuAction
@@ -518,7 +546,13 @@ const BookContainer = ({ libraryItemId }: Props) => {
               size={14}
               tintColor={themeColors.textMuted}
             />
-            <Text style={{ color: themeColors.textMuted, fontSize: 12, flexShrink: 1 }}>
+            <Text
+              style={{
+                color: themeColors.textMuted,
+                fontSize: 12,
+                flexShrink: 1,
+              }}
+            >
               {isLocalOnly
                 ? "Signed out. Showing details saved with this download; library features are unavailable."
                 : hasPlayableLocalDownload
@@ -580,7 +614,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
               })}
             >
               <Text
-                style={{ color: themeColors.accentForeground, fontSize: 14, fontWeight: "700" }}
+                style={{
+                  color: themeColors.accentForeground,
+                  fontSize: 14,
+                  fontWeight: "700",
+                }}
               >
                 Switch Library
               </Text>
@@ -606,7 +644,14 @@ const BookContainer = ({ libraryItemId }: Props) => {
               size={28}
               tintColor={themeColors.textMuted}
             />
-            <Text selectable style={{ color: themeColors.text, fontSize: 18, fontWeight: "700" }}>
+            <Text
+              selectable
+              style={{
+                color: themeColors.text,
+                fontSize: 18,
+                fontWeight: "700",
+              }}
+            >
               Unable to load this book
             </Text>
             <Text
@@ -623,33 +668,28 @@ const BookContainer = ({ libraryItemId }: Props) => {
           </View>
         ) : (
           <>
-            <EditorialHero
+            <FolioHero
               libraryItemId={libraryItemId}
               title={bookTitle}
-              author={author}
+              authors={authors}
               narrator={narrator}
-              publishedYear={publishedYear}
               durationSeconds={resolvedDurationSeconds}
               coverURL={coverURL}
               localCoverUri={localCoverUri}
               seriesEntries={seriesEntries}
+              seriesBooks={related.seriesBooks}
+              sourceTab={sourceTab}
               isLocalOnly={isLocalOnly}
-              isFinished={isFinished}
               isFavorite={isFavorite}
-              hasEbook={hasEbook}
-              hasTranscript={hasTranscript}
-              journalItemInfo={journalItemInfo}
               onSeriesPress={openSeriesSheet}
-              onAuthorPress={(authorName) => openFilterResultsSheet("author", authorName)}
-              onNarratorPress={(narratorName) => openFilterResultsSheet("narrator", narratorName)}
-              onEbookPress={openDownloadsSheet}
+              onAuthorPress={(name) => openFilterResultsSheet("author", name)}
             />
 
             <EditorialListeningBar
               libraryItemId={libraryItemId}
               openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
               playbackSourceLabel={playbackSourceLabel}
-              chapterCount={chapterCount}
+              chapters={chapters}
               progressSeconds={progressSeconds}
               remainingSeconds={remainingSeconds}
               resolvedDurationSeconds={resolvedDurationSeconds}
@@ -663,16 +703,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
               libraryItemId={libraryItemId}
               sourceTab={sourceTab}
               totalAudioBytes={totalAudioBytes}
-            />
-
-            <EditorialRelatedCarousels
-              libraryItemId={libraryItemId}
-              seriesEntries={seriesEntries}
-              author={author}
-              isLocalOnly={isLocalOnly}
-              sourceTab={sourceTab}
-              onSeriesPress={openSeriesSheet}
-              onAuthorPress={(authorName) => openFilterResultsSheet("author", authorName)}
             />
 
             <EditorialAboutAndInfo
@@ -698,6 +728,22 @@ const BookContainer = ({ libraryItemId }: Props) => {
               onEbookPress={openDownloadsSheet}
             />
 
+            <EditorialRelatedCarousels
+              libraryItemId={libraryItemId}
+              related={related}
+              seriesEntries={seriesEntries}
+              author={authors[0] ?? null}
+              isLocalOnly={isLocalOnly}
+              sourceTab={sourceTab}
+              onSeriesPress={openSeriesSheet}
+              onAuthorPress={(authorName) => openFilterResultsSheet("author", authorName)}
+            />
+
+            {!isLocalOnly && (
+              <View style={{ alignItems: "center", marginTop: 16 }}>
+                <BookRating libraryItemId={libraryItemId} item={journalItemInfo} />
+              </View>
+            )}
             <BookListeningCard
               libraryItemId={libraryItemId}
               positionSeconds={progressSeconds}

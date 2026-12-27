@@ -10,7 +10,7 @@ import {
   useDeviceBooksStore,
 } from "@/store/device-books-store";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
-import { useEbookAccentColor, useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
+import { useEbookAccentColor, useThemeColors } from "@/theme/use-app-theme";
 import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { useMemo } from "react";
@@ -46,7 +46,14 @@ const DownloadRing = ({
   const dashOffset = circumference - (clamped / 100) * circumference;
 
   return (
-    <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
+    <View
+      style={{
+        width: size,
+        height: size,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
       <Svg width={size} height={size}>
         <Circle
           cx={size / 2}
@@ -88,7 +95,7 @@ const DownloadRing = ({
 
 export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes }: Props) => {
   const themeColors = useThemeColors();
-  const isDarkTheme = useIsDarkTheme();
+
   const ebookGreen = useEbookAccentColor();
   const resolvedUserKey = useResolvedListeningOwnerKey(libraryItemId);
 
@@ -125,20 +132,7 @@ export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes
     totalBytes: totalAudioBytes,
   });
 
-  const downloadBorderColor =
-    downloadTile.tone === "downloaded"
-      ? ebookGreen
-      : downloadTile.tone === "downloading"
-        ? themeColors.accent
-        : themeColors.border;
-
-  const downloadTintColor =
-    downloadTile.tone === "downloaded"
-      ? ebookGreen
-      : downloadTile.tone === "downloading"
-        ? themeColors.accent
-        : null;
-
+  const downloadColor = isFullyDownloaded ? ebookGreen : themeColors.accent;
   const openDownloads = () => {
     if (!libraryItemId || isAnotherDownloadActive) return;
     router.push({
@@ -163,220 +157,90 @@ export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes
     });
   };
 
-  const bookmarkSublabel = formatBookmarkCountSublabel(bookmarkCount);
-  const shelfSublabel = formatShelfCountSublabel(shelfMemberCount);
-
+  const tools = [
+    {
+      label: downloadTile.label,
+      detail: downloadTile.sublabel,
+      icon: isFullyDownloaded ? "checkmark.circle.fill" : "arrow.down.circle",
+      color: downloadColor,
+      onPress: openDownloads,
+      disabled: isAnotherDownloadActive,
+    },
+    {
+      label: "Bookmarks",
+      detail: formatBookmarkCountSublabel(bookmarkCount),
+      icon: "bookmark",
+      color: themeColors.text,
+      onPress: openBookmarks,
+    },
+    {
+      label: "Shelves",
+      detail: formatShelfCountSublabel(shelfMemberCount),
+      icon: "books.vertical",
+      color: themeColors.text,
+      onPress: openBookshelves,
+    },
+  ] as const;
   return (
-    <View style={{ marginTop: 12, flexDirection: "row", gap: 10 }}>
-      {/* Tile 1: Download */}
-      <Pressable
-        onPress={openDownloads}
-        disabled={!libraryItemId || isAnotherDownloadActive}
-        accessibilityRole="button"
-        accessibilityLabel={`${downloadTile.label}, ${downloadTile.sublabel}`}
-        style={({ pressed }) => ({
-          flex: 1,
-          borderRadius: 16,
-          borderCurve: "continuous",
-          backgroundColor: themeColors.surface,
-          borderWidth: 1,
-          borderColor: downloadBorderColor,
-          paddingVertical: 11,
-          paddingHorizontal: 8,
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 3,
-          overflow: "hidden",
-          opacity:
-            !libraryItemId || isAnotherDownloadActive ? 0.45 : pressed ? 0.82 : 1,
-        })}
-      >
-        {downloadTintColor ? (
-          <View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                backgroundColor: downloadTintColor,
-                opacity: isDarkTheme ? 0.13 : 0.08,
-              },
-            ]}
-          />
-        ) : null}
-
-        <View style={{ height: 24, justifyContent: "center", alignItems: "center" }}>
-          {downloadTile.tone === "downloading" ? (
-            <DownloadRing
-              percent={progressPercent}
-              trackColor={themeColors.border}
-              accentColor={themeColors.accent}
-            />
-          ) : downloadTile.tone === "downloaded" ? (
-            <SymbolView name="checkmark.circle.fill" size={21} tintColor={ebookGreen} />
-          ) : (
-            <SymbolView name="arrow.down.circle" size={21} tintColor={themeColors.text} />
-          )}
-        </View>
-
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          numberOfLines={1}
-          style={{
-            fontSize: 12,
-            fontWeight: "600",
-            color:
-              downloadTile.tone === "downloaded"
-                ? ebookGreen
-                : downloadTile.tone === "downloading"
-                  ? themeColors.accent
-                  : themeColors.text,
-          }}
-        >
-          {downloadTile.label}
-        </Text>
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          numberOfLines={1}
-          style={{
-            fontSize: 11,
-            color:
-              downloadTile.tone === "downloading"
-                ? themeColors.accent
-                : themeColors.textMuted,
-            fontVariant: ["tabular-nums"],
-          }}
-        >
-          {downloadTile.sublabel}
-        </Text>
-
-        {downloadTile.tone === "downloading" ? (
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 3,
-              backgroundColor: isDarkTheme
-                ? "rgba(255, 255, 255, 0.12)"
-                : "rgba(15, 23, 42, 0.1)",
-            }}
+    <View
+      style={{
+        flexDirection: "row",
+        marginTop: 14,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderColor: themeColors.border,
+        paddingBottom: 14,
+      }}
+    >
+      {tools.map((tool, index) => {
+        const disabled = !libraryItemId || ("disabled" in tool && tool.disabled);
+        return (
+          <Pressable
+            key={tool.label}
+            disabled={disabled}
+            onPress={tool.onPress}
+            accessibilityRole="button"
+            accessibilityLabel={tool.label + ", " + tool.detail}
+            style={({ pressed }) => ({
+              flex: index === 0 ? 1.16 : 1,
+              alignItems: "center",
+              paddingVertical: 7,
+              paddingHorizontal: 2,
+              gap: 4,
+              borderRadius: 15,
+              backgroundColor: index === 0 ? themeColors.surface : "transparent",
+              opacity: disabled ? 0.5 : pressed ? 0.65 : 1,
+            })}
           >
-            <View
+            {index === 0 && isDownloading ? (
+              <DownloadRing
+                percent={progressPercent}
+                trackColor={themeColors.border}
+                accentColor={downloadColor}
+              />
+            ) : (
+              <SymbolView name={tool.icon} size={24} tintColor={tool.color} />
+            )}
+            <Text
+              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+              adjustsFontSizeToFit
+              numberOfLines={1}
+              style={{ fontSize: 14, fontWeight: "600", color: tool.color }}
+            >
+              {tool.label}
+            </Text>
+            <Text
+              maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
               style={{
-                width: `${progressPercent}%`,
-                height: "100%",
-                backgroundColor: themeColors.accent,
+                textAlign: "center",
+                fontSize: 12,
+                color: themeColors.textMuted,
               }}
-            />
-          </View>
-        ) : null}
-      </Pressable>
-
-      {/* Tile 2: Bookmarks */}
-      <Pressable
-        onPress={openBookmarks}
-        disabled={!libraryItemId}
-        accessibilityRole="button"
-        accessibilityLabel={`Bookmarks, ${bookmarkSublabel}`}
-        style={({ pressed }) => ({
-          flex: 1,
-          borderRadius: 16,
-          borderCurve: "continuous",
-          backgroundColor: themeColors.surface,
-          borderWidth: 1,
-          borderColor: themeColors.border,
-          paddingVertical: 11,
-          paddingHorizontal: 8,
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 3,
-          opacity: !libraryItemId ? 0.45 : pressed ? 0.82 : 1,
-        })}
-      >
-        <View style={{ height: 24, justifyContent: "center", alignItems: "center" }}>
-          <SymbolView
-            name={bookmarkCount > 0 ? "bookmark.fill" : "bookmark"}
-            size={20}
-            tintColor={bookmarkCount > 0 ? themeColors.accent : themeColors.text}
-          />
-        </View>
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          numberOfLines={1}
-          style={{
-            fontSize: 12,
-            fontWeight: "600",
-            color: themeColors.text,
-          }}
-        >
-          Bookmarks
-        </Text>
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          numberOfLines={1}
-          style={{
-            fontSize: 11,
-            color: bookmarkCount > 0 ? themeColors.accent : themeColors.textMuted,
-            fontVariant: ["tabular-nums"],
-          }}
-        >
-          {bookmarkSublabel}
-        </Text>
-      </Pressable>
-
-      {/* Tile 3: Bookshelves */}
-      <Pressable
-        onPress={openBookshelves}
-        disabled={!libraryItemId}
-        accessibilityRole="button"
-        accessibilityLabel={`Bookshelves, ${shelfSublabel}`}
-        style={({ pressed }) => ({
-          flex: 1,
-          borderRadius: 16,
-          borderCurve: "continuous",
-          backgroundColor: themeColors.surface,
-          borderWidth: 1,
-          borderColor: themeColors.border,
-          paddingVertical: 11,
-          paddingHorizontal: 8,
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 3,
-          opacity: !libraryItemId ? 0.45 : pressed ? 0.82 : 1,
-        })}
-      >
-        <View style={{ height: 24, justifyContent: "center", alignItems: "center" }}>
-          <SymbolView
-            name={shelfMemberCount > 0 ? "books.vertical.fill" : "books.vertical"}
-            size={20}
-            tintColor={shelfMemberCount > 0 ? themeColors.accent : themeColors.text}
-          />
-        </View>
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          numberOfLines={1}
-          style={{
-            fontSize: 12,
-            fontWeight: "600",
-            color: themeColors.text,
-          }}
-        >
-          Shelves
-        </Text>
-        <Text
-          maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          numberOfLines={1}
-          style={{
-            fontSize: 11,
-            color: shelfMemberCount > 0 ? themeColors.accent : themeColors.textMuted,
-            fontVariant: ["tabular-nums"],
-          }}
-        >
-          {shelfSublabel}
-        </Text>
-      </Pressable>
+            >
+              {tool.detail}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 };

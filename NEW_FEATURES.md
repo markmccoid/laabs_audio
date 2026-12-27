@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Folio book details prototype
+  - Tap the neighboring covers to browse a series, or choose the series name or an author to see more books. The synopsis now precedes the related book shelves.
+  - Verify that Listen and Chapters sit together, the current chapter and elapsed or remaining time appear during listening, and Download shows the size, progress or downloaded state. Check a standalone book and a long series title.
+
 - `2026-12-27` `pending` - Book Details redesign — Editorial Stage (Sample Design 1):
   - Centered cover artwork without the old side icon strip or floating speed pill, followed by tappable series kicker pills, bold display title, tappable author byline, compact metadata line (duration, published year, tappable narrator), inline status/format pills, and centered book rating.
   - Full-width primary Play/Pause button paired directly beside Chapters (showing chapter count), with a unified progress bar underneath and tappable elapsed/remaining listening time toggle.
