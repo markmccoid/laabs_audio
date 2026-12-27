@@ -3,13 +3,14 @@ import { useThemeColors } from "@/theme/use-app-theme";
 import * as Haptics from "expo-haptics";
 import { Stack } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { ActivityIndicator, Keyboard, Text, View } from "react-native";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Sortable from "react-native-sortables";
 import { BOOKSHELF_KINDS } from "./bookshelf-kinds";
 import { BookshelfListItem, BookshelfRowFrame, RowNameInput } from "./bookshelf-list-item";
+import { BookshelfSection } from "./bookshelf-section";
 import { getShelfNameError } from "./bookshelf-settings-model";
 import type {
   BookshelfSettingsItem,
@@ -18,30 +19,6 @@ import type {
 } from "./bookshelf-settings-types";
 import { RemovedBookshelves } from "./removed-bookshelves";
 import { useShelfOrder } from "./use-shelf-order";
-
-const Section = ({ title, children }: { title: string; children: ReactNode }) => {
-  const themeColors = useThemeColors();
-  return (
-    <View style={{ gap: 7 }}>
-      <Text
-        accessibilityRole="header"
-        style={{ color: themeColors.textMuted, fontSize: 14, fontWeight: "600", paddingLeft: 14 }}
-      >
-        {title}
-      </Text>
-      <View
-        style={{
-          borderRadius: 16,
-          borderCurve: "continuous",
-          backgroundColor: themeColors.surface,
-          overflow: "hidden",
-        }}
-      >
-        {children}
-      </View>
-    </View>
-  );
-};
 
 /** Home's shelves as one list in Home's order, with the shelves that aren't on Home below it. */
 export const BookshelvesSettingsView = ({
@@ -198,7 +175,7 @@ export const BookshelvesSettingsView = ({
             Select a library to manage bookshelf settings.
           </Text>
         ) : (
-          <Section title="On Home">
+          <BookshelfSection title="On Home">
             <View onLayout={(event) => setListWidth(Math.round(event.nativeEvent.layout.width))}>
               {newKind ? (
                 <BookshelfRowFrame
@@ -255,11 +232,11 @@ export const BookshelvesSettingsView = ({
                 {shelvesOnHome.map(renderShelf)}
               </Sortable.Flex>
             </View>
-          </Section>
+          </BookshelfSection>
         )}
 
         {otherShelves.length > 0 ? (
-          <Section title="Not on Home">{otherShelves.map(renderShelf)}</Section>
+          <BookshelfSection title="Not on Home">{otherShelves.map(renderShelf)}</BookshelfSection>
         ) : null}
 
         <RemovedBookshelves controller={controller} />

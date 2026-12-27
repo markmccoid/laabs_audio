@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Add To Bookshelves sheet matches the new Bookshelf settings:
+  - Shelves have the same colored band and icon for their type, and are grouped into On Home, Not on Home and Removed from App, in Home's order. A checkmark shows the shelves the book or episode is on.
+  - Open Bookshelf Settings is now always at the bottom of the sheet, for books as well as episodes.
+  Tester focus: no native build needed. Add and remove a book, an imported book and a podcast episode on device-only and playlist shelves, on and off Home, and in dark mode.
 - `2026-12-26` `pending` - Main player: touch and hold the cover for a menu:
   - Share Book opens the same share sheet as the book page.
   - Mark as Favorite adds the book to your favorites, or removes it if it is already one. It is greyed out when you are offline or signed out.
