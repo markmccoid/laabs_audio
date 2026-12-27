@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-26` `pending` - Main player: touch and hold the cover for a menu:
+  - Share Book opens the same share sheet as the book page.
+  - Mark as Favorite adds the book to your favorites, or removes it if it is already one. It is greyed out when you are offline or signed out.
+  - Book Details closes the player and opens the book's page in the tab you came from. If that page is already open under the player, the player just closes.
+  - Imported books only show Book Details. Podcast episodes have no menu.
+  Tester focus: no native build needed. Try each option with the player opened from Home, Lists, Search, Settings and the book's own page, and check that Back never shows a duplicate page. Check that a normal tap on the cover does nothing, and that quick and slow swipes down on the cover still close the player. Try an imported book and a podcast episode.
 - `2026-12-25` `pending` - Bookshelf settings in one list, and no more shelves with the same name:
   - Settings > Bookshelves is now one list in two parts, On Home and Not on Home. A colored band and icon show each shelf's type: Built-in, Device-only or Playlist. The minus and plus buttons take a shelf off Home or put it on.
   - There is no separate editor page. Tapping a shelf opens a menu with its settings, and a shelf is named right in its row.
