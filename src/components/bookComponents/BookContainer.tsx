@@ -4,8 +4,8 @@ import type { LibraryItemSummary } from "@/api/library-items-api";
 import { normalizeUserProgressByLibraryItemId, type UserBookProgress } from "@/api/me-api";
 import { selectAccessMode, useAuthStore } from "@/auth/auth-store";
 import { isLocalOnlyAccessMode } from "@/auth/local-only-access-mode";
-import { useLocalDownloadProgress } from "@/hooks/use-local-download-progress";
 import { useCoverImageSource } from "@/components/images/cover-image";
+import { BookListeningCard } from "@/components/listening-stats/book-listening-card";
 import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
 import { CoverPaletteBackground } from "@/cover-palette/cover-palette-background";
 import { useCoverPalette } from "@/cover-palette/use-cover-palette";
@@ -14,18 +14,18 @@ import {
   useGetUserServerState,
   useReconcileBookProgress,
 } from "@/hooks/abs-data-hooks";
+import { useLocalDownloadProgress } from "@/hooks/use-local-download-progress";
 import type { BookDetailRouteSource } from "@/navigation/book-links";
 import { usePlaybackStore } from "@/player";
 import { shareBook } from "@/sharing/book-share";
 import {
   resolveStoredDownloadCoverUri,
   selectHasPlayableBookDownload,
-  selectIsBookFullyDownloaded,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useBookTranscriptionStatus } from "@/store/transcription-store";
-import { useThemeColors } from "@/theme/use-app-theme";
+import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { getBookTranscriptUiStatus } from "@/transcription/book-transcription";
 import { useShippedTranscriptIngest } from "@/transcription/use-shipped-transcript-ingest";
 import { BlurView } from "expo-blur";
@@ -35,32 +35,24 @@ import { Stack, router, useSegments } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useColorScheme,
-  useWindowDimensions,
-} from "react-native";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Animated, {
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useUniwind } from "uniwind";
 import { useShelfBookCardMenuActions } from "../Home/shelf-book-card-menu-shared";
-import BookControls from "./book-controls";
-import { BookListeningCard } from "@/components/listening-stats/book-listening-card";
-import BookDetails from "./book-details";
-import BookImage from "./book-image";
-import BookKeyDetails from "./book-key-details";
-import { BookQuickActions } from "./book-quick-actions";
+import {
+  resolveAudioFilesTotalBytes,
+  resolvePlaybackSourceBadge,
+} from "./book-detail-formatters";
 import { hasEbookAvailable } from "./ebook-files";
-import BookRateSetter from "./book-rate-setter";
-import BookRating from "./book-rating";
+import { EditorialAboutAndInfo } from "./editorial-about-and-info";
+import { EditorialActionStrip } from "./editorial-action-strip";
+import { EditorialHero } from "./editorial-hero";
+import { EditorialListeningBar } from "./editorial-listening-bar";
+import { EditorialRelatedCarousels } from "./editorial-related-carousels";
 import { hasTranscriptLibraryFile } from "./transcript-files";
 import { useBookProgressDisplay } from "./use-book-progress-display";
 
@@ -87,9 +79,8 @@ const resolveBookDescription = (
 
 const BookContainer = ({ libraryItemId }: Props) => {
   const themeColors = useThemeColors();
-  const { theme } = useUniwind();
+  const isDarkTheme = useIsDarkTheme();
   const segments = useSegments();
-  const colorScheme = useColorScheme();
   useReconcileBookProgress(libraryItemId);
   useShippedTranscriptIngest(libraryItemId);
   const { data: bookData, error: itemLoadError, isLoading } = useGetItemDetails(libraryItemId);
@@ -130,10 +121,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
     if (!libraryItemId) return false;
     return selectHasPlayableBookDownload(state, libraryItemId);
   });
-  const isFullyDownloaded = useDeviceBooksStore((state) => {
-    if (!libraryItemId) return false;
-    return selectIsBookFullyDownloaded(state, libraryItemId);
-  });
   const localCoverUri = useDeviceBooksStore((state) =>
     libraryItemId ? resolveStoredDownloadCoverUri(state.downloadedBookData[libraryItemId]) : null,
   );
@@ -156,6 +143,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
   const pinnedBackdropStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: scrollOffsetY.value }],
   }));
+
   const bookTitle = bookData?.title ?? "Book";
   const metadata = bookData?.media?.metadata;
   const authorFromList = metadata?.authors
@@ -171,6 +159,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
     metadata?.publishedDate?.split("-")[0] ??
     null;
   const hasEbook = useMemo(() => hasEbookAvailable(bookData), [bookData]);
+  const chapterCount = bookData?.media?.chapters?.length ?? 0;
+  const totalAudioBytes = useMemo(
+    () => resolveAudioFilesTotalBytes(bookData?.audioFiles),
+    [bookData?.audioFiles],
+  );
   const seriesEntries = useMemo(() => {
     return (metadata?.series ?? [])
       .filter((entry) => Boolean(entry?.id) && Boolean(entry?.name))
@@ -250,12 +243,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
   const [paletteReadyOnMount] = useState(() => coverPalette != null);
   const showBlurredCoverBackground = !coverPalette || !paletteReadyOnMount;
 
-  const isDarkTheme = useMemo(() => {
-    if (theme === "dark") return true;
-    if (theme === "light") return false;
-    return colorScheme === "dark";
-  }, [colorScheme, theme]);
-
   const gradientColors = useMemo<[string, string, string]>(
     () =>
       isDarkTheme
@@ -263,23 +250,22 @@ const BookContainer = ({ libraryItemId }: Props) => {
         : ["rgba(248, 250, 252, 0.12)", "rgba(248, 250, 252, 0.56)", "rgba(248, 250, 252, 0.84)"],
     [isDarkTheme],
   );
-  const coverMaxSize = useMemo(() => {
-    const availableWidth = viewportWidth - 40;
-    const reservedActionRailWidth = 76;
-    return Math.max(180, Math.min(320, availableWidth - reservedActionRailWidth));
-  }, [viewportWidth]);
-  const playbackSourceLabel = useMemo(() => {
-    if ((isOffline || isLocalOnly) && !hasPlayableLocalDownload) {
-      return "Offline";
-    }
-    if (isViewedBookActive) {
-      const activeTrack = queue[currentTrackIndex];
-      if (activeTrack) {
-        return activeTrack.source.isLocal ? "Local" : "Stream";
-      }
-    }
-    return hasPlayableLocalDownload ? "Local" : "Stream";
-  }, [currentTrackIndex, hasPlayableLocalDownload, isLocalOnly, isOffline, isViewedBookActive, queue]);
+
+  const activeTrackIsLocal = isViewedBookActive
+    ? queue[currentTrackIndex]?.source.isLocal
+    : undefined;
+  const playbackSourceLabel = useMemo(
+    () =>
+      resolvePlaybackSourceBadge({
+        isOffline,
+        isLocalOnly,
+        hasPlayableLocalDownload,
+        isViewedBookActive,
+        activeTrackIsLocal,
+      }),
+    [activeTrackIsLocal, hasPlayableLocalDownload, isLocalOnly, isOffline, isViewedBookActive],
+  );
+
   const sourceTab = useMemo<BookDetailRouteSource>(
     () =>
       segments.some((segment) => segment === "search")
@@ -536,8 +522,8 @@ const BookContainer = ({ libraryItemId }: Props) => {
               {isLocalOnly
                 ? "Signed out. Showing details saved with this download; library features are unavailable."
                 : hasPlayableLocalDownload
-                ? "Offline. Downloaded audio can still play."
-                : "Offline. Streaming is unavailable until connection returns."}
+                  ? "Offline. Downloaded audio can still play."
+                  : "Offline. Streaming is unavailable until connection returns."}
             </Text>
           </View>
         ) : null}
@@ -637,138 +623,79 @@ const BookContainer = ({ libraryItemId }: Props) => {
           </View>
         ) : (
           <>
-            <View
-              style={{
-                flexDirection: "row",
-                justifyContent: "center",
-                alignItems: "flex-start",
-                gap: 12,
-              }}
-            >
-              <BookImage
-                libraryItemId={libraryItemId}
-                coverURL={coverURL}
-                localCoverUri={localCoverUri}
-                leftAccessory={<BookRateSetter libraryItemId={libraryItemId} />}
-                showFavoriteIndicator={isFavorite}
-                showFinishedIndicator={isFinished}
-                showDownloadedIndicator={isFullyDownloaded}
-                showProgressLine={progressSeconds > 0 || isFinished}
-                progressPercent={visualProgressPercent}
-                maxSize={coverMaxSize}
-              />
-
-              <BookQuickActions libraryItemId={libraryItemId} />
-            </View>
-            <View className="h-[12]" />
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <BookKeyDetails
-                  author={author}
-                  narrator={narrator}
-                  publishedYear={publishedYear}
-                  hasEbook={hasEbook}
-                  hasTranscript={hasTranscript}
-                  onEbookPress={openDownloadsSheet}
-                  series={series}
-                  durationSeconds={resolvedDurationSeconds}
-                  progressSeconds={progressSeconds}
-                  remainingSeconds={remainingSeconds}
-                  isInProgress={isInProgress}
-                  defaultProgressTimeDisplay={defaultProgressTimeDisplay}
-                  progressResetKey={libraryItemId}
-                  onAuthorPress={
-                    isLocalOnly
-                      ? undefined
-                      : (authorName) => openFilterResultsSheet("author", authorName)
-                  }
-                  onNarratorPress={
-                    isLocalOnly
-                      ? undefined
-                      : (narratorName) => openFilterResultsSheet("narrator", narratorName)
-                  }
-                  footer={
-                    isLocalOnly ? null : (
-                      <BookRating libraryItemId={libraryItemId} item={journalItemInfo} />
-                    )
-                  }
-                />
-              </View>
-              <View style={{ alignItems: "center", gap: 6 }}>
-                <BookControls
-                  libraryItemId={libraryItemId}
-                  variant="play-only"
-                  openMainPlayerOnStart={openPlayerOnPlaybackStart}
-                />
-                <Text
-                  selectable
-                  style={{ color: themeColors.textMuted, fontSize: 11, fontWeight: "500" }}
-                >
-                  {playbackSourceLabel}
-                </Text>
-                {/* <Text
-                  selectable
-                  style={{
-                    color: themeColors.textMuted,
-                    fontSize: 11,
-                    fontWeight: "500",
-                    textAlign: "center",
-                    fontVariant: ["tabular-nums"],
-                  }}
-                >
-                  {skipSummaryLabel}
-                </Text> */}
-              </View>
-            </View>
-            <View className="h-[10]" />
-          </>
-        )}
-        {!isMissingFromCurrentLibrary && !hasItemLoadError ? (
-          <>
-            {seriesEntries.length > 0 ? (
-              <View style={{ gap: 8 }}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                  <View style={{ flexDirection: "row", gap: 8, paddingVertical: 2 }}>
-                    {seriesEntries.map((seriesEntry) => (
-                      <Pressable
-                        key={`${seriesEntry.id}:${seriesEntry.sequence ?? "none"}`}
-                        onPress={() => openSeriesSheet(seriesEntry.id, seriesEntry.name)}
-                        disabled={isLocalOnly}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Open ${seriesEntry.name} series`}
-                        style={({ pressed }) => ({
-                          borderRadius: 999,
-                          borderCurve: "continuous",
-                          borderWidth: 1,
-                          borderColor: themeColors.accent,
-                          backgroundColor: themeColors.surface,
-                          paddingHorizontal: 12,
-                          paddingVertical: 7,
-                          opacity: isLocalOnly ? 0.45 : pressed ? 0.82 : 1,
-                        })}
-                      >
-                        <Text
-                          selectable
-                          style={{ fontSize: 12, fontWeight: "600", color: themeColors.accent }}
-                        >
-                          {seriesEntry.name}
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </ScrollView>
-              </View>
-            ) : null}
-
-            <BookDetails
+            <EditorialHero
+              libraryItemId={libraryItemId}
               title={bookTitle}
+              author={author}
+              narrator={narrator}
+              publishedYear={publishedYear}
+              durationSeconds={resolvedDurationSeconds}
+              coverURL={coverURL}
+              localCoverUri={localCoverUri}
+              seriesEntries={seriesEntries}
+              isLocalOnly={isLocalOnly}
+              isFinished={isFinished}
+              isFavorite={isFavorite}
+              hasEbook={hasEbook}
+              hasTranscript={hasTranscript}
+              journalItemInfo={journalItemInfo}
+              onSeriesPress={openSeriesSheet}
+              onAuthorPress={(authorName) => openFilterResultsSheet("author", authorName)}
+              onNarratorPress={(narratorName) => openFilterResultsSheet("narrator", narratorName)}
+              onEbookPress={openDownloadsSheet}
+            />
+
+            <EditorialListeningBar
+              libraryItemId={libraryItemId}
+              openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
+              playbackSourceLabel={playbackSourceLabel}
+              chapterCount={chapterCount}
+              progressSeconds={progressSeconds}
+              remainingSeconds={remainingSeconds}
+              resolvedDurationSeconds={resolvedDurationSeconds}
+              visualProgressPercent={visualProgressPercent}
+              isInProgress={isInProgress}
+              isFinished={isFinished}
+              defaultProgressTimeDisplay={defaultProgressTimeDisplay}
+            />
+
+            <EditorialActionStrip
+              libraryItemId={libraryItemId}
+              sourceTab={sourceTab}
+              totalAudioBytes={totalAudioBytes}
+            />
+
+            <EditorialRelatedCarousels
+              libraryItemId={libraryItemId}
+              seriesEntries={seriesEntries}
+              author={author}
+              isLocalOnly={isLocalOnly}
+              sourceTab={sourceTab}
+              onSeriesPress={openSeriesSheet}
+              onAuthorPress={(authorName) => openFilterResultsSheet("author", authorName)}
+            />
+
+            <EditorialAboutAndInfo
+              libraryItemId={libraryItemId}
               description={description}
               genres={genres}
               tags={tags}
+              narrator={narrator}
+              publishedYear={publishedYear}
+              durationSeconds={resolvedDurationSeconds}
+              hasEbook={hasEbook}
+              hasTranscript={hasTranscript}
+              isLocalOnly={isLocalOnly}
               onGenrePress={
                 isLocalOnly ? undefined : (genre) => openFilterResultsSheet("genre", genre)
               }
               onTagPress={isLocalOnly ? undefined : (tag) => openFilterResultsSheet("tag", tag)}
+              onNarratorPress={
+                isLocalOnly
+                  ? undefined
+                  : (narratorName) => openFilterResultsSheet("narrator", narratorName)
+              }
+              onEbookPress={openDownloadsSheet}
             />
 
             <BookListeningCard
@@ -779,14 +706,8 @@ const BookContainer = ({ libraryItemId }: Props) => {
               isFinished={isFinished || Boolean(matchedProgress?.isFinished)}
               finishedAt={matchedProgress?.finishedAt ?? null}
             />
-
-            {/* <DownloadControls
-              libraryItemId={libraryItemId}
-              summary={bookData ?? null}
-              context="inline"
-            /> */}
           </>
-        ) : null}
+        )}
       </Animated.ScrollView>
     </View>
   );

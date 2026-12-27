@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Book Details redesign — Editorial Stage (Sample Design 1):
+  - Centered cover artwork without the old side icon strip or floating speed pill, followed by tappable series kicker pills, bold display title, tappable author byline, compact metadata line (duration, published year, tappable narrator), inline status/format pills, and centered book rating.
+  - Full-width primary Play/Pause button paired directly beside Chapters (showing chapter count), with a unified progress bar underneath and tappable elapsed/remaining listening time toggle.
+  - Labeled 3-tile action strip for Download (showing Downloaded, live Downloading progress, Busy, or available size), Bookmarks (with saved count), and Shelves (with shelf membership count).
+  - Inline "In This Series" (marking the current book) and "More by [Author]" horizontal cover carousels powered by local SQLite data, plus a cleaner About card, collapsible Genres/Tags chips, and populated-only Book Info rows.
+  Tester focus: no native build needed. Open books that are unstarted, in progress, finished, downloaded, actively downloading, streaming-only, in a series, and by a multi-book author in light and dark mode. Check Play/Pause, Chapters, progress time toggle, Download/Bookmarks/Shelves tiles, Series and Author carousels with zoom transitions, scroll tab-bar minimization, and offline/signed-out states.
 - `2026-12-27` `pending` - Add To Bookshelves sheet matches the new Bookshelf settings:
   - Shelves have the same colored band and icon for their type, and are grouped into On Home, Not on Home and Removed from App, in Home's order. A checkmark shows the shelves the book or episode is on.
   - Open Bookshelf Settings is now always at the bottom of the sheet, for books as well as episodes.
