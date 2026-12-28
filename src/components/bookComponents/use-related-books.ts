@@ -17,6 +17,7 @@ type Params = {
   primarySeriesId: string | null;
   author: string | null;
   isLocalOnly: boolean;
+  enabled: boolean;
 };
 
 export type RelatedBooksResult = {
@@ -37,11 +38,12 @@ export const useRelatedBooks = ({
   primarySeriesId,
   author,
   isLocalOnly,
+  enabled,
 }: Params): RelatedBooksResult => {
   const activeLibraryUserKey = useAuthStore((state) => state.activeLibraryUserKey);
   const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
   const canQuery =
-    !isLocalOnly && Boolean(activeLibraryUserKey) && Boolean(activeLibraryId);
+    enabled && !isLocalOnly && Boolean(activeLibraryUserKey) && Boolean(activeLibraryId);
 
   const normalizedSeriesId = primarySeriesId?.trim() || null;
   const normalizedAuthor = author?.trim() || null;

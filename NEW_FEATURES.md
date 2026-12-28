@@ -4,6 +4,9 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Choose the original or Folio book details layout in Settings → System → Display.
+  - Open a book in both layouts, then relaunch the app and verify it remembers the selected layout.
+
 - `2026-12-27` `pending` - Long titles in Folio’s More by author carousel fit on one line beneath their covers.
   - Verify that a long title ends in an ellipsis and the neighboring cards stay aligned.
 

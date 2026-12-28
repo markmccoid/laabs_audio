@@ -194,6 +194,7 @@ export type SettingsState = {
   seekBackwardSeconds: number;
   seekForwardSeconds: number;
   defaultBookProgressTimeDisplay: BookProgressTimeDisplay;
+  useFolioBookDetails: boolean;
   homePreviewSize: HomePreviewSize;
   homeShowTitles: boolean;
   autoCreateDarkAccent: boolean;
@@ -239,6 +240,7 @@ export type SettingsState = {
     setSeekBackwardSeconds: (seconds: number) => void;
     setSeekForwardSeconds: (seconds: number) => void;
     setSkipSeconds: (seconds: number) => void;
+    setUseFolioBookDetails: (enabled: boolean) => void;
     setDefaultBookProgressTimeDisplay: (display: BookProgressTimeDisplay) => void;
     setHomePreviewSize: (size: HomePreviewSize) => void;
     setHomeShowTitles: (enabled: boolean) => void;
@@ -300,6 +302,7 @@ export const settingsStore = createStore<SettingsState>()(
       seekBackwardSeconds: DEFAULT_SEEK_BACKWARD_SECONDS,
       seekForwardSeconds: DEFAULT_SEEK_FORWARD_SECONDS,
       defaultBookProgressTimeDisplay: "elapsed",
+      useFolioBookDetails: false,
       homePreviewSize: DEFAULT_HOME_PREVIEW_SIZE,
       homeShowTitles: true,
       autoCreateDarkAccent: false,
@@ -366,6 +369,7 @@ export const settingsStore = createStore<SettingsState>()(
             seekForwardSeconds: clampedSeconds,
           });
         },
+        setUseFolioBookDetails: (useFolioBookDetails) => set({ useFolioBookDetails }),
         setDefaultBookProgressTimeDisplay: (defaultBookProgressTimeDisplay) =>
           set({ defaultBookProgressTimeDisplay }),
         setHomePreviewSize: (homePreviewSize) => set({ homePreviewSize }),
@@ -673,6 +677,7 @@ export const settingsStore = createStore<SettingsState>()(
         seekBackwardSeconds: state.seekBackwardSeconds,
         seekForwardSeconds: state.seekForwardSeconds,
         defaultBookProgressTimeDisplay: state.defaultBookProgressTimeDisplay,
+        useFolioBookDetails: state.useFolioBookDetails,
         homePreviewSize: state.homePreviewSize,
         homeShowTitles: state.homeShowTitles,
         autoCreateDarkAccent: state.autoCreateDarkAccent,
