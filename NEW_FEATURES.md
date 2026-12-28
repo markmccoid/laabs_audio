@@ -4,6 +4,9 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Long titles in Folio’s More by author carousel fit on one line beneath their covers.
+  - Verify that a long title ends in an ellipsis and the neighboring cards stay aligned.
+
 - `2026-12-27` `pending` - Folio shows listening progress inside the full-width playback button.
   - Check the darker fill against the percentage, tap the time underneath to switch modes, and open the full-width chapter row.
   - Verify Book Info shows transcript availability, audio file counts and formats, bitrate, total size and ebook details on books with different file types.

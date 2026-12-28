@@ -19,9 +19,15 @@ type CoverCardProps = {
   book: LibraryItemSummary;
   sourceTab: BookDetailRouteSource;
   isCurrentBook?: boolean;
+  titleLines?: 1 | 2;
 };
 
-const RelatedBookCard = ({ book, sourceTab, isCurrentBook = false }: CoverCardProps) => {
+const RelatedBookCard = ({
+  book,
+  sourceTab,
+  isCurrentBook = false,
+  titleLines = 2,
+}: CoverCardProps) => {
   const themeColors = useThemeColors();
   const isDarkTheme = useIsDarkTheme();
   const localCoverUri = useDeviceBooksStore((state) =>
@@ -146,8 +152,10 @@ const RelatedBookCard = ({ book, sourceTab, isCurrentBook = false }: CoverCardPr
         <Link.AppleZoom>{coverElement}</Link.AppleZoom>
         <Text
           maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
-          numberOfLines={2}
+          numberOfLines={titleLines}
+          ellipsizeMode="tail"
           style={{
+            maxWidth: COVER_SIZE,
             marginTop: 7,
             fontSize: 12,
             lineHeight: 15,
@@ -418,7 +426,7 @@ export const EditorialRelatedCarousels = ({
             contentContainerStyle={{ paddingHorizontal: 20, gap: 12 }}
           >
             {authorBooks.map((book) => (
-              <RelatedBookCard key={book.id} book={book} sourceTab={sourceTab} />
+              <RelatedBookCard key={book.id} book={book} sourceTab={sourceTab} titleLines={1} />
             ))}
           </ScrollView>
         </View>
