@@ -1,5 +1,6 @@
 import type { BookmarkViewRecord } from "@/bookmarks/bookmark-contracts";
 import type { TemporaryPlaybackStatus } from "@/player";
+import { useSheetHeaderColors } from "@/components/bookComponents/book-detail-sheet-theme";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
 import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
@@ -68,6 +69,7 @@ export const BookmarkListView = ({
   headerAccessory?: ReactNode;
 }) => {
   const themeColors = useThemeColors();
+  const { headerBackground, headerControl } = useSheetHeaderColors();
   const insets = useSafeAreaInsets();
   const isPlayPending = model.pendingPlayId !== null;
   const isTemporaryPlaying = model.temporaryPlayback?.status === "playing";
@@ -126,7 +128,7 @@ export const BookmarkListView = ({
           gap: 12,
           borderBottomWidth: 1,
           borderBottomColor: themeColors.border,
-          backgroundColor: themeColors.surface,
+          backgroundColor: headerBackground,
         }}
       >
         <View
@@ -159,7 +161,7 @@ export const BookmarkListView = ({
                 borderCurve: "continuous",
                 borderWidth: 1,
                 borderColor: themeColors.border,
-                backgroundColor: themeColors.bg,
+                backgroundColor: headerControl,
                 alignItems: "center",
                 justifyContent: "center",
                 opacity: pressed || headerDisabled ? 0.65 : 1,
@@ -184,7 +186,7 @@ export const BookmarkListView = ({
                   borderCurve: "continuous",
                   borderWidth: 1,
                   borderColor: themeColors.border,
-                  backgroundColor: themeColors.bg,
+                  backgroundColor: headerControl,
                   alignItems: "center",
                   justifyContent: "center",
                   opacity: pressed || headerDisabled ? 0.65 : 1,
@@ -210,7 +212,7 @@ export const BookmarkListView = ({
               borderCurve: "continuous",
               borderWidth: 1,
               borderColor: themeColors.border,
-              backgroundColor: themeColors.bg,
+              backgroundColor: headerControl,
               alignItems: "center",
               justifyContent: "center",
               paddingHorizontal: 12,
@@ -238,7 +240,7 @@ export const BookmarkListView = ({
               borderCurve: "continuous",
               borderWidth: 1,
               borderColor: themeColors.accent,
-              backgroundColor: themeColors.bg,
+              backgroundColor: headerControl,
               padding: 12,
               gap: 10,
             }}

@@ -1,3 +1,4 @@
+import { BookDetailSheetTheme, useSheetHeaderColors } from "@/components/bookComponents/book-detail-sheet-theme";
 import { normalizeUserProgressByLibraryItemId } from "@/api/me-api";
 import { PlayerSheetTheme } from "@/components/main-player/player-sheet-theme";
 import { useGetItemDetails, useGetUserServerState } from "@/hooks/abs-data-hooks";
@@ -34,6 +35,7 @@ const findChapterForPosition = <T extends { startMs: number; endMs: number }>(
 
 const ChapterViewerSheet = () => {
   const themeColors = useThemeColors();
+  const { headerBackground, headerControl } = useSheetHeaderColors();
   const dangerColor = useDangerColor();
   const params = useLocalSearchParams<{ libraryItemId?: string | string[] }>();
   const routeLibraryItemId = Array.isArray(params.libraryItemId)
@@ -175,7 +177,7 @@ const ChapterViewerSheet = () => {
           paddingBottom: 14,
           borderBottomWidth: 1,
           borderBottomColor: themeColors.border,
-          backgroundColor: themeColors.surface,
+          backgroundColor: headerBackground,
         }}
       >
         <View
@@ -189,7 +191,7 @@ const ChapterViewerSheet = () => {
             style={({ pressed }) => ({
               borderRadius: 999,
               borderCurve: "continuous",
-              backgroundColor: themeColors.bg,
+              backgroundColor: headerControl,
               paddingVertical: 6,
               paddingHorizontal: 12,
               opacity: pressed ? 0.7 : 1,
@@ -329,9 +331,11 @@ const ChapterViewerSheet = () => {
 };
 
 const ChapterViewerRoute = () => (
-  <PlayerSheetTheme>
-    <ChapterViewerSheet />
-  </PlayerSheetTheme>
+  <BookDetailSheetTheme>
+    <PlayerSheetTheme>
+      <ChapterViewerSheet />
+    </PlayerSheetTheme>
+  </BookDetailSheetTheme>
 );
 
 export default ChapterViewerRoute;

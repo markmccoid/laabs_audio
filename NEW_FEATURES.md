@@ -4,6 +4,9 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Sheets opened from book details match the book page's background color, header included.
+  - In light and dark mode, open Chapters, Bookmarks, Shelves, Download and Series from a book. Check the header and body are one color and the text is readable.
+
 - `2026-12-27` `pending` - Choose the original or Folio book details layout in Settings → System → Display.
   - Open a book in both layouts, then relaunch the app and verify it remembers the selected layout.
 

@@ -212,6 +212,17 @@ const SLOTS: Record<ThemeMode, [Slot, Slot, Slot, Slot]> = {
   ],
 };
 
+/** The same primary background color for the given theme, whichever theme `hex` was built for. */
+export const primaryColorForMode = (hex: string, mode: ThemeMode) => {
+  const lab = hexToOklab(hex);
+  if (!lab) return hex;
+  const [l, a, b] = lab;
+  const midpoint = (SLOTS.light[0].lightness + SLOTS.dark[0].lightness) / 2;
+  if (l > midpoint === (mode === "light")) return hex;
+  const { lightness, maxChroma } = SLOTS[mode][0];
+  return oklchToHex(lightness, Math.min(Math.hypot(a, b), maxChroma), Math.atan2(b, a));
+};
+
 const DEEP_SLOT: Slot = { lightness: 0.31, maxChroma: 0.075 };
 
 /** Hue distance in radians, 0..π. */

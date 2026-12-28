@@ -270,6 +270,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
     coverUri: coverURL,
     localCoverUri,
   });
+  const bookDetailBackground = coverPalette?.colors[0];
   // The blurred-cover background stays as the fallback, and stays underneath when
   // the palette arrives after mount so the gradient fades in over it.
   const [paletteReadyOnMount] = useState(() => coverPalette != null);
@@ -387,6 +388,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
       params: {
         seriesId,
         seriesName,
+        bookDetailBackground,
         ...(libraryItemId ? { currentAudiobookId: libraryItemId } : {}),
         sourceTab,
       },
@@ -402,6 +404,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
       params: {
         filterType,
         filterValue,
+        bookDetailBackground,
         sourceTab,
       },
     });
@@ -411,7 +414,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-downloads",
-      params: { libraryItemId, sourceBookRoute: sourceTab },
+      params: { libraryItemId, sourceBookRoute: sourceTab, bookDetailBackground },
     });
   };
 
@@ -704,6 +707,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
             />
 
             <EditorialListeningBar
+              bookDetailBackground={bookDetailBackground}
               libraryItemId={libraryItemId}
               openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
               playbackSourceLabel={playbackSourceLabel}
@@ -717,6 +721,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
             />
 
             <EditorialActionStrip
+              bookDetailBackground={bookDetailBackground}
               libraryItemId={libraryItemId}
               sourceTab={sourceTab}
               totalAudioBytes={totalAudioBytes}
@@ -785,7 +790,10 @@ const BookContainer = ({ libraryItemId }: Props) => {
                 maxSize={coverMaxSize}
               />
 
-              <BookQuickActions libraryItemId={libraryItemId} />
+              <BookQuickActions
+                libraryItemId={libraryItemId}
+                bookDetailBackground={bookDetailBackground}
+              />
             </View>
             <View className="h-[12]" />
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -885,6 +893,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
         )}
         {!isMissingFromCurrentLibrary && !hasItemLoadError && (
           <BookListeningCard
+            bookDetailBackground={bookDetailBackground}
             libraryItemId={libraryItemId}
             positionSeconds={progressSeconds}
             durationSeconds={resolvedDurationSeconds}

@@ -16,6 +16,7 @@ import Svg, { Circle } from "react-native-svg";
 
 type BookQuickActionsProps = {
   libraryItemId?: string;
+  bookDetailBackground?: string;
 };
 
 const clampPercent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
@@ -110,7 +111,10 @@ const DownloadQuickActionIcon = ({
   );
 };
 
-export const BookQuickActions = ({ libraryItemId }: BookQuickActionsProps) => {
+export const BookQuickActions = ({
+  libraryItemId,
+  bookDetailBackground,
+}: BookQuickActionsProps) => {
   const themeColors = useThemeColors();
   const segments = useSegments();
   const downloadProgress = useDeviceBooksStore((state) => state.downloadProgress);
@@ -144,7 +148,7 @@ export const BookQuickActions = ({ libraryItemId }: BookQuickActionsProps) => {
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-bookshelves",
-      params: { libraryItemId },
+      params: { libraryItemId, bookDetailBackground },
     });
   };
 
@@ -153,7 +157,7 @@ export const BookQuickActions = ({ libraryItemId }: BookQuickActionsProps) => {
     if (isAnotherDownloadActive) return;
     router.push({
       pathname: "/book-downloads",
-      params: { libraryItemId, sourceBookRoute },
+      params: { libraryItemId, bookDetailBackground, sourceBookRoute },
     });
   };
 
@@ -161,7 +165,7 @@ export const BookQuickActions = ({ libraryItemId }: BookQuickActionsProps) => {
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-bookmarks",
-      params: { libraryItemId },
+      params: { libraryItemId, bookDetailBackground },
     });
   };
 
@@ -169,7 +173,7 @@ export const BookQuickActions = ({ libraryItemId }: BookQuickActionsProps) => {
     if (!libraryItemId) return;
     router.push({
       pathname: "/chapter-viewer",
-      params: { libraryItemId },
+      params: { libraryItemId, bookDetailBackground },
     });
   };
 

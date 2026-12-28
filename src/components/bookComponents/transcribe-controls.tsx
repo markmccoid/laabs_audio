@@ -24,6 +24,7 @@ import { router } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Platform, Pressable, Text, View } from "react-native";
 import { toast } from "react-native-sonner";
+import { useBookDetailSheetBackground } from "./book-detail-sheet-theme";
 
 /**
  * The Book Transcript card on the download sheet, sitting next to
@@ -116,6 +117,7 @@ const CardButton = ({
 };
 
 const TranscribeControls = ({ libraryItemId, hasServerTranscript = false }: Props) => {
+  const bookDetailBackground = useBookDetailSheetBackground();
   const themeColors = useThemeColors();
   const availability = useTranscriptionAvailability();
   const { clearStatus } = useTranscriptionActions();
@@ -164,7 +166,10 @@ const TranscribeControls = ({ libraryItemId, hasServerTranscript = false }: Prop
       showTranscriptionBusyAlert();
       return;
     }
-    router.push({ pathname: "/book-transcribe", params: { libraryItemId } });
+    router.push({
+      pathname: "/book-transcribe",
+      params: { libraryItemId, bookDetailBackground },
+    });
   };
 
   const handleResume = () => {
