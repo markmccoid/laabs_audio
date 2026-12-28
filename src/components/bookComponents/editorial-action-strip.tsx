@@ -25,6 +25,7 @@ import {
 
 type Props = {
   libraryItemId: string | undefined;
+  bookDetailBackground?: string;
   sourceTab: BookDetailRouteSource;
   totalAudioBytes: number | null;
 };
@@ -93,7 +94,12 @@ const DownloadRing = ({
   );
 };
 
-export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes }: Props) => {
+export const EditorialActionStrip = ({
+  libraryItemId,
+  bookDetailBackground,
+  sourceTab,
+  totalAudioBytes,
+}: Props) => {
   const themeColors = useThemeColors();
 
   const ebookGreen = useEbookAccentColor();
@@ -137,7 +143,7 @@ export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes
     if (!libraryItemId || isAnotherDownloadActive) return;
     router.push({
       pathname: "/book-downloads",
-      params: { libraryItemId, sourceBookRoute: sourceTab },
+      params: { libraryItemId, bookDetailBackground, sourceBookRoute: sourceTab },
     });
   };
 
@@ -145,7 +151,7 @@ export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-bookmarks",
-      params: { libraryItemId },
+      params: { libraryItemId, bookDetailBackground },
     });
   };
 
@@ -153,7 +159,7 @@ export const EditorialActionStrip = ({ libraryItemId, sourceTab, totalAudioBytes
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-bookshelves",
-      params: { libraryItemId },
+      params: { libraryItemId, bookDetailBackground },
     });
   };
 

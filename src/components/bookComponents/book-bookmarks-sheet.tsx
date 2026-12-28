@@ -25,6 +25,7 @@ import * as Sharing from "expo-sharing";
 import { useEffect, useMemo, useState } from "react";
 import { Alert } from "react-native";
 import { toast } from "react-native-sonner";
+import { useBookDetailSheetBackground } from "./book-detail-sheet-theme";
 
 const resolveParam = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
@@ -79,6 +80,7 @@ const toBookmarksCsv = (rows: BookmarkExportRow[]) => {
 };
 
 export const BookBookmarksSheet = () => {
+  const bookDetailBackground = useBookDetailSheetBackground();
   const activeLibraryItemId = usePlaybackStore((state) => state.libraryItemId);
   const activeEpisodeId = usePlaybackStore((state) => state.episodeId);
   const queueLength = usePlaybackStore((state) => state.queue.length);
@@ -320,6 +322,7 @@ export const BookBookmarksSheet = () => {
       params: {
         libraryItemId,
         bookmarkId: bookmark.id,
+        bookDetailBackground,
       },
     });
   };

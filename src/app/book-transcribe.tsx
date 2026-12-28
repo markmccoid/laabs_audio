@@ -1,7 +1,12 @@
+import { BookDetailSheetTheme } from "@/components/bookComponents/book-detail-sheet-theme";
 import { BookTranscribeSheet } from "@/components/bookComponents/book-transcribe-sheet";
 
 const BookTranscribeRoute = () => {
-  return <BookTranscribeSheet />;
+  return (
+    <BookDetailSheetTheme>
+      <BookTranscribeSheet />
+    </BookDetailSheetTheme>
+  );
 };
 
 export default BookTranscribeRoute;
