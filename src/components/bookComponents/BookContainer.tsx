@@ -4,8 +4,8 @@ import type { LibraryItemSummary } from "@/api/library-items-api";
 import { normalizeUserProgressByLibraryItemId, type UserBookProgress } from "@/api/me-api";
 import { selectAccessMode, useAuthStore } from "@/auth/auth-store";
 import { isLocalOnlyAccessMode } from "@/auth/local-only-access-mode";
-import { useLocalDownloadProgress } from "@/hooks/use-local-download-progress";
 import { useCoverImageSource } from "@/components/images/cover-image";
+import { BookListeningCard } from "@/components/listening-stats/book-listening-card";
 import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
 import { CoverPaletteBackground } from "@/cover-palette/cover-palette-background";
 import { useCoverPalette } from "@/cover-palette/use-cover-palette";
@@ -14,6 +14,7 @@ import {
   useGetUserServerState,
   useReconcileBookProgress,
 } from "@/hooks/abs-data-hooks";
+import { useLocalDownloadProgress } from "@/hooks/use-local-download-progress";
 import type { BookDetailRouteSource } from "@/navigation/book-links";
 import { usePlaybackStore } from "@/player";
 import { shareBook } from "@/sharing/book-share";
@@ -25,7 +26,7 @@ import {
 } from "@/store/device-books-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useBookTranscriptionStatus } from "@/store/transcription-store";
-import { useThemeColors } from "@/theme/use-app-theme";
+import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { getBookTranscriptUiStatus } from "@/transcription/book-transcription";
 import { useShippedTranscriptIngest } from "@/transcription/use-shipped-transcript-ingest";
 import { BlurView } from "expo-blur";
@@ -35,32 +36,29 @@ import { Stack, router, useSegments } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
 import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useColorScheme,
-  useWindowDimensions,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Animated, {
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useUniwind } from "uniwind";
 import { useShelfBookCardMenuActions } from "../Home/shelf-book-card-menu-shared";
+import { resolveAudioFilesTotalBytes, resolvePlaybackSourceBadge } from "./book-detail-formatters";
+import { EditorialAboutAndInfo } from "./editorial-about-and-info";
+import { EditorialActionStrip } from "./editorial-action-strip";
+import { FolioHero } from "./folio-hero";
+import BookRating from "./book-rating";
+import { useRelatedBooks } from "./use-related-books";
+import { EditorialListeningBar } from "./editorial-listening-bar";
+import { EditorialRelatedCarousels } from "./editorial-related-carousels";
 import BookControls from "./book-controls";
-import { BookListeningCard } from "@/components/listening-stats/book-listening-card";
 import BookDetails from "./book-details";
 import BookImage from "./book-image";
 import BookKeyDetails from "./book-key-details";
 import { BookQuickActions } from "./book-quick-actions";
 import { hasEbookAvailable } from "./ebook-files";
 import BookRateSetter from "./book-rate-setter";
-import BookRating from "./book-rating";
 import { hasTranscriptLibraryFile } from "./transcript-files";
 import { useBookProgressDisplay } from "./use-book-progress-display";
 
@@ -86,10 +84,14 @@ const resolveBookDescription = (
 };
 
 const BookContainer = ({ libraryItemId }: Props) => {
+  const useFolio = useSettingsStore((state) => state.useFolioBookDetails);
+  const isFullyDownloaded = useDeviceBooksStore(
+    (state) =>
+      !useFolio && Boolean(libraryItemId && selectIsBookFullyDownloaded(state, libraryItemId)),
+  );
   const themeColors = useThemeColors();
-  const { theme } = useUniwind();
+  const isDarkTheme = useIsDarkTheme();
   const segments = useSegments();
-  const colorScheme = useColorScheme();
   useReconcileBookProgress(libraryItemId);
   useShippedTranscriptIngest(libraryItemId);
   const { data: bookData, error: itemLoadError, isLoading } = useGetItemDetails(libraryItemId);
@@ -107,7 +109,10 @@ const BookContainer = ({ libraryItemId }: Props) => {
       .catch(() => null)
       .then((transcript) => {
         if (!cancelled) {
-          setLocalTranscript({ libraryItemId, isComplete: transcript?.status === "complete" });
+          setLocalTranscript({
+            libraryItemId,
+            isComplete: transcript?.status === "complete",
+          });
         }
       });
     return () => {
@@ -129,10 +134,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
   const hasPlayableLocalDownload = useDeviceBooksStore((state) => {
     if (!libraryItemId) return false;
     return selectHasPlayableBookDownload(state, libraryItemId);
-  });
-  const isFullyDownloaded = useDeviceBooksStore((state) => {
-    if (!libraryItemId) return false;
-    return selectIsBookFullyDownloaded(state, libraryItemId);
   });
   const localCoverUri = useDeviceBooksStore((state) =>
     libraryItemId ? resolveStoredDownloadCoverUri(state.downloadedBookData[libraryItemId]) : null,
@@ -156,6 +157,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
   const pinnedBackdropStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: scrollOffsetY.value }],
   }));
+
   const bookTitle = bookData?.title ?? "Book";
   const metadata = bookData?.media?.metadata;
   const authorFromList = metadata?.authors
@@ -170,7 +172,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
     bookData?.publishedYear ??
     metadata?.publishedDate?.split("-")[0] ??
     null;
-  const hasEbook = useMemo(() => hasEbookAvailable(bookData), [bookData]);
+  const chapters = bookData?.media?.chapters ?? [];
+  const totalAudioBytes = useMemo(
+    () => resolveAudioFilesTotalBytes(bookData?.audioFiles),
+    [bookData?.audioFiles],
+  );
   const seriesEntries = useMemo(() => {
     return (metadata?.series ?? [])
       .filter((entry) => Boolean(entry?.id) && Boolean(entry?.name))
@@ -180,6 +186,21 @@ const BookContainer = ({ libraryItemId }: Props) => {
         sequence: entry.sequence ?? null,
       }));
   }, [metadata?.series]);
+  const authors = [
+    ...new Set(
+      metadata?.authors?.map((a) => a.name?.trim()).filter((name): name is string => Boolean(name)),
+    ),
+  ];
+  if (!authors.length && author?.trim()) authors.push(author.trim());
+  const related = useRelatedBooks({
+    libraryItemId,
+    primarySeriesId: seriesEntries[0]?.id ?? null,
+    author: authors[0] ?? null,
+    isLocalOnly,
+    enabled: useFolio,
+  });
+  const coverMaxSize = Math.max(180, Math.min(320, viewportWidth - 116));
+  const hasEbook = !useFolio && hasEbookAvailable(bookData);
   const seriesFromList = seriesEntries.map((item) => item.name).join(", ") || null;
   const series = metadata?.seriesName ?? seriesFromList ?? bookData?.series ?? null;
   const description = resolveBookDescription(
@@ -244,17 +265,15 @@ const BookContainer = ({ libraryItemId }: Props) => {
     variant: "full",
   });
   const backgroundSource = coverURL || localCoverUri ? backgroundImage.source : DEFAULT_BOOK_COVER;
-  const coverPalette = useCoverPalette({ libraryItemId, coverUri: coverURL, localCoverUri });
+  const coverPalette = useCoverPalette({
+    libraryItemId,
+    coverUri: coverURL,
+    localCoverUri,
+  });
   // The blurred-cover background stays as the fallback, and stays underneath when
   // the palette arrives after mount so the gradient fades in over it.
   const [paletteReadyOnMount] = useState(() => coverPalette != null);
   const showBlurredCoverBackground = !coverPalette || !paletteReadyOnMount;
-
-  const isDarkTheme = useMemo(() => {
-    if (theme === "dark") return true;
-    if (theme === "light") return false;
-    return colorScheme === "dark";
-  }, [colorScheme, theme]);
 
   const gradientColors = useMemo<[string, string, string]>(
     () =>
@@ -263,23 +282,22 @@ const BookContainer = ({ libraryItemId }: Props) => {
         : ["rgba(248, 250, 252, 0.12)", "rgba(248, 250, 252, 0.56)", "rgba(248, 250, 252, 0.84)"],
     [isDarkTheme],
   );
-  const coverMaxSize = useMemo(() => {
-    const availableWidth = viewportWidth - 40;
-    const reservedActionRailWidth = 76;
-    return Math.max(180, Math.min(320, availableWidth - reservedActionRailWidth));
-  }, [viewportWidth]);
-  const playbackSourceLabel = useMemo(() => {
-    if ((isOffline || isLocalOnly) && !hasPlayableLocalDownload) {
-      return "Offline";
-    }
-    if (isViewedBookActive) {
-      const activeTrack = queue[currentTrackIndex];
-      if (activeTrack) {
-        return activeTrack.source.isLocal ? "Local" : "Stream";
-      }
-    }
-    return hasPlayableLocalDownload ? "Local" : "Stream";
-  }, [currentTrackIndex, hasPlayableLocalDownload, isLocalOnly, isOffline, isViewedBookActive, queue]);
+
+  const activeTrackIsLocal = isViewedBookActive
+    ? queue[currentTrackIndex]?.source.isLocal
+    : undefined;
+  const playbackSourceLabel = useMemo(
+    () =>
+      resolvePlaybackSourceBadge({
+        isOffline,
+        isLocalOnly,
+        hasPlayableLocalDownload,
+        isViewedBookActive,
+        activeTrackIsLocal,
+      }),
+    [activeTrackIsLocal, hasPlayableLocalDownload, isLocalOnly, isOffline, isViewedBookActive],
+  );
+
   const sourceTab = useMemo<BookDetailRouteSource>(
     () =>
       segments.some((segment) => segment === "search")
@@ -327,7 +345,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
     ],
   );
   const journalItemInfo = useMemo(
-    () => ({ title: bookData?.title ?? null, author, asin: bookData?.asin ?? metadata?.asin ?? null }),
+    () => ({
+      title: bookData?.title ?? null,
+      author,
+      asin: bookData?.asin ?? metadata?.asin ?? null,
+    }),
     [author, bookData?.asin, bookData?.title, metadata?.asin],
   );
   const menuProgress = libraryItemId ? progressByBookId[libraryItemId] : undefined;
@@ -447,7 +469,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
               <BlurView
                 tint={isDarkTheme ? "dark" : "light"}
                 intensity={95}
-                experimentalBlurMethod="dimezisBlurView"
+                blurMethod="dimezisBlurView"
                 style={StyleSheet.absoluteFill}
               />
               <LinearGradient
@@ -459,9 +481,19 @@ const BookContainer = ({ libraryItemId }: Props) => {
               />
             </View>
           ) : null}
-          <CoverPaletteBackground palette={coverPalette} baseColor={themeColors.bg} variant="linear" />
+          <CoverPaletteBackground
+            palette={coverPalette}
+            baseColor={themeColors.bg}
+            variant="linear"
+          />
         </Animated.View>
-        <Stack.Screen options={{ headerTitle: bookTitle }} />
+        <Stack.Screen
+          options={
+            useFolio
+              ? { headerTitle: "Book Details", headerBackButtonDisplayMode: "minimal" }
+              : { headerTitle: bookTitle, headerBackButtonDisplayMode: "default" }
+          }
+        />
         <Stack.Toolbar placement="right">
           <Stack.Toolbar.Menu icon="ellipsis">
             <Stack.Toolbar.MenuAction
@@ -532,12 +564,18 @@ const BookContainer = ({ libraryItemId }: Props) => {
               size={14}
               tintColor={themeColors.textMuted}
             />
-            <Text style={{ color: themeColors.textMuted, fontSize: 12, flexShrink: 1 }}>
+            <Text
+              style={{
+                color: themeColors.textMuted,
+                fontSize: 12,
+                flexShrink: 1,
+              }}
+            >
               {isLocalOnly
                 ? "Signed out. Showing details saved with this download; library features are unavailable."
                 : hasPlayableLocalDownload
-                ? "Offline. Downloaded audio can still play."
-                : "Offline. Streaming is unavailable until connection returns."}
+                  ? "Offline. Downloaded audio can still play."
+                  : "Offline. Streaming is unavailable until connection returns."}
             </Text>
           </View>
         ) : null}
@@ -594,7 +632,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
               })}
             >
               <Text
-                style={{ color: themeColors.accentForeground, fontSize: 14, fontWeight: "700" }}
+                style={{
+                  color: themeColors.accentForeground,
+                  fontSize: 14,
+                  fontWeight: "700",
+                }}
               >
                 Switch Library
               </Text>
@@ -620,7 +662,14 @@ const BookContainer = ({ libraryItemId }: Props) => {
               size={28}
               tintColor={themeColors.textMuted}
             />
-            <Text selectable style={{ color: themeColors.text, fontSize: 18, fontWeight: "700" }}>
+            <Text
+              selectable
+              style={{
+                color: themeColors.text,
+                fontSize: 18,
+                fontWeight: "700",
+              }}
+            >
               Unable to load this book
             </Text>
             <Text
@@ -635,6 +684,84 @@ const BookContainer = ({ libraryItemId }: Props) => {
               Please try again after your connection and library access are available.
             </Text>
           </View>
+        ) : useFolio ? (
+          <>
+            <FolioHero
+              libraryItemId={libraryItemId}
+              title={bookTitle}
+              authors={authors}
+              narrator={narrator}
+              durationSeconds={resolvedDurationSeconds}
+              coverURL={coverURL}
+              localCoverUri={localCoverUri}
+              seriesEntries={seriesEntries}
+              seriesBooks={related.seriesBooks}
+              sourceTab={sourceTab}
+              isLocalOnly={isLocalOnly}
+              isFavorite={isFavorite}
+              onSeriesPress={openSeriesSheet}
+              onAuthorPress={(name) => openFilterResultsSheet("author", name)}
+            />
+
+            <EditorialListeningBar
+              libraryItemId={libraryItemId}
+              openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
+              playbackSourceLabel={playbackSourceLabel}
+              chapters={chapters}
+              progressSeconds={progressSeconds}
+              remainingSeconds={remainingSeconds}
+              visualProgressPercent={visualProgressPercent}
+              isInProgress={isInProgress}
+              isFinished={isFinished}
+              defaultProgressTimeDisplay={defaultProgressTimeDisplay}
+            />
+
+            <EditorialActionStrip
+              libraryItemId={libraryItemId}
+              sourceTab={sourceTab}
+              totalAudioBytes={totalAudioBytes}
+            />
+
+            <EditorialAboutAndInfo
+              libraryItemId={libraryItemId}
+              description={description}
+              genres={genres}
+              tags={tags}
+              narrator={narrator}
+              publishedYear={publishedYear}
+              durationSeconds={resolvedDurationSeconds}
+              book={bookData}
+              hasTranscript={hasTranscript}
+              isLocalOnly={isLocalOnly}
+              onGenrePress={
+                isLocalOnly ? undefined : (genre) => openFilterResultsSheet("genre", genre)
+              }
+              onTagPress={isLocalOnly ? undefined : (tag) => openFilterResultsSheet("tag", tag)}
+              onNarratorPress={
+                isLocalOnly
+                  ? undefined
+                  : (narratorName) => openFilterResultsSheet("narrator", narratorName)
+              }
+              onEbookPress={openDownloadsSheet}
+            />
+
+            <EditorialRelatedCarousels
+              libraryItemId={libraryItemId}
+              related={related}
+              seriesEntries={seriesEntries}
+              author={authors[0] ?? null}
+              isLocalOnly={isLocalOnly}
+              sourceTab={sourceTab}
+              onSeriesPress={openSeriesSheet}
+              onAuthorPress={(authorName) => openFilterResultsSheet("author", authorName)}
+            />
+
+            {!isLocalOnly && (
+              <View style={{ alignItems: "center", marginTop: 16 }}>
+                <BookRating libraryItemId={libraryItemId} item={journalItemInfo} />
+              </View>
+            )}
+          </>
         ) : (
           <>
             <View
@@ -704,27 +831,11 @@ const BookContainer = ({ libraryItemId }: Props) => {
                   selectable
                   style={{ color: themeColors.textMuted, fontSize: 11, fontWeight: "500" }}
                 >
-                  {playbackSourceLabel}
+                  {playbackSourceLabel === "On Device" ? "Local" : playbackSourceLabel}
                 </Text>
-                {/* <Text
-                  selectable
-                  style={{
-                    color: themeColors.textMuted,
-                    fontSize: 11,
-                    fontWeight: "500",
-                    textAlign: "center",
-                    fontVariant: ["tabular-nums"],
-                  }}
-                >
-                  {skipSummaryLabel}
-                </Text> */}
               </View>
             </View>
             <View className="h-[10]" />
-          </>
-        )}
-        {!isMissingFromCurrentLibrary && !hasItemLoadError ? (
-          <>
             {seriesEntries.length > 0 ? (
               <View style={{ gap: 8 }}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false}>
@@ -770,23 +881,18 @@ const BookContainer = ({ libraryItemId }: Props) => {
               }
               onTagPress={isLocalOnly ? undefined : (tag) => openFilterResultsSheet("tag", tag)}
             />
-
-            <BookListeningCard
-              libraryItemId={libraryItemId}
-              positionSeconds={progressSeconds}
-              durationSeconds={resolvedDurationSeconds}
-              // `isFinished` stays false while this book is loaded in the player.
-              isFinished={isFinished || Boolean(matchedProgress?.isFinished)}
-              finishedAt={matchedProgress?.finishedAt ?? null}
-            />
-
-            {/* <DownloadControls
-              libraryItemId={libraryItemId}
-              summary={bookData ?? null}
-              context="inline"
-            /> */}
           </>
-        ) : null}
+        )}
+        {!isMissingFromCurrentLibrary && !hasItemLoadError && (
+          <BookListeningCard
+            libraryItemId={libraryItemId}
+            positionSeconds={progressSeconds}
+            durationSeconds={resolvedDurationSeconds}
+            // `isFinished` stays false while this book is loaded in the player.
+            isFinished={isFinished || Boolean(matchedProgress?.isFinished)}
+            finishedAt={matchedProgress?.finishedAt ?? null}
+          />
+        )}
       </Animated.ScrollView>
     </View>
   );

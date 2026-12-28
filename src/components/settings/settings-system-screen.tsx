@@ -126,6 +126,7 @@ const AccentThemeEditor = ({
 
 const SystemSettingsFallback = () => {
   const themeColors = useThemeColors();
+  const useFolioBookDetails = useSettingsStore((state) => state.useFolioBookDetails);
   const useTokenWithCoverImages = useSettingsStore((state) => state.useTokenWithCoverImages);
   const showFavoriteBadgeOnCovers = useSettingsStore((state) => state.showFavoriteBadgeOnCovers);
   const showFinishedBadgeOnCovers = useSettingsStore((state) => state.showFinishedBadgeOnCovers);
@@ -135,6 +136,7 @@ const SystemSettingsFallback = () => {
     setShowFavoriteBadgeOnCovers,
     setShowFinishedBadgeOnCovers,
     setUseTokenWithCoverImages,
+    setUseFolioBookDetails,
   } = useSettingsActions();
   const lightAccentColors = resolveAccentThemeColors("light", lightAccentColorOverride);
   const darkAccentColors = resolveAccentThemeColors("dark", darkAccentColorOverride);
@@ -167,7 +169,7 @@ const SystemSettingsFallback = () => {
             Cover Images
           </Text>
           <Text selectable style={{ color: themeColors.textMuted, fontSize: 13 }}>
-            Controls how the app requests covers and which badges appear on book art.
+            Choose the book details layout and cover display options.
           </Text>
 
           <View
@@ -184,6 +186,12 @@ const SystemSettingsFallback = () => {
             }}
           >
             {[
+              {
+                title: "Folio book details",
+                subtitle: "Turn off to use the original layout.",
+                value: useFolioBookDetails,
+                onChange: setUseFolioBookDetails,
+              },
               {
                 title: "Use token with cover images",
                 subtitle:
@@ -265,6 +273,7 @@ const SystemSettingsFallback = () => {
 };
 
 export const SettingsSystemScreen = () => {
+  const useFolioBookDetails = useSettingsStore((state) => state.useFolioBookDetails);
   const useTokenWithCoverImages = useSettingsStore((state) => state.useTokenWithCoverImages);
   const showFavoriteBadgeOnCovers = useSettingsStore((state) => state.showFavoriteBadgeOnCovers);
   const showFinishedBadgeOnCovers = useSettingsStore((state) => state.showFinishedBadgeOnCovers);
@@ -280,6 +289,7 @@ export const SettingsSystemScreen = () => {
     setShowFavoriteBadgeOnCovers,
     setShowFinishedBadgeOnCovers,
     setUseTokenWithCoverImages,
+    setUseFolioBookDetails,
   } = useSettingsActions();
   const [isCoverImagesExpanded, setIsCoverImagesExpanded] = useState(false);
   const [isCoverBadgesExpanded, setIsCoverBadgesExpanded] = useState(false);
@@ -320,6 +330,11 @@ export const SettingsSystemScreen = () => {
     <Host style={{ flex: 1 }}>
       <List>
         <Section title="Display">
+          <Toggle isOn={useFolioBookDetails} onIsOnChange={setUseFolioBookDetails}>
+            <SwiftText>Folio book details</SwiftText>
+            <SwiftText>Turn off to use the original layout.</SwiftText>
+          </Toggle>
+
           <DisclosureGroup
             label="Cover Images"
             isExpanded={isCoverImagesExpanded}

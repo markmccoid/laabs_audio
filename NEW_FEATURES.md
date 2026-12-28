@@ -4,6 +4,32 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Choose the original or Folio book details layout in Settings → System → Display.
+  - Open a book in both layouts, then relaunch the app and verify it remembers the selected layout.
+
+- `2026-12-27` `pending` - Long titles in Folio’s More by author carousel fit on one line beneath their covers.
+  - Verify that a long title ends in an ellipsis and the neighboring cards stay aligned.
+
+- `2026-12-27` `pending` - Folio shows listening progress inside the full-width playback button.
+  - Check the darker fill against the percentage, tap the time underneath to switch modes, and open the full-width chapter row.
+  - Verify Book Info shows transcript availability, audio file counts and formats, bitrate, total size and ebook details on books with different file types.
+
+- `2026-12-27` `pending` - Folio places listening time beside playback and shows Transcribed when a transcript is available.
+  - Tap the chapter title to open the chapter list. Toggle listened and remaining time and check both controls stay the same size when playback changes.
+
+- `2026-12-27` `pending` - Folio shows continuous progress under the cover and groups Download, Bookmarks and Shelves in one compact row.
+  - Verify a book with many chapters has no progress marks. Tap the blue listened time to switch to purple time left and back. Check download state, file size and saved counts.
+
+- `2026-12-27` `pending` - Folio book details prototype
+  - Tap the neighboring covers to browse a series, or choose the series name or an author to see more books. The synopsis now precedes the related book shelves.
+  - Verify that Listen and Chapters sit together, the current chapter and elapsed or remaining time appear during listening, and Download shows the size, progress or downloaded state. Check a standalone book and a long series title.
+
+- `2026-12-27` `pending` - Book Details redesign — Editorial Stage (Sample Design 1):
+  - Centered cover artwork without the old side icon strip or floating speed pill, followed by tappable series kicker pills, bold display title, tappable author byline, compact metadata line (duration, published year, tappable narrator), inline status/format pills, and centered book rating.
+  - Full-width primary Play/Pause button paired directly beside Chapters (showing chapter count), with a unified progress bar underneath and tappable elapsed/remaining listening time toggle.
+  - Labeled 3-tile action strip for Download (showing Downloaded, live Downloading progress, Busy, or available size), Bookmarks (with saved count), and Shelves (with shelf membership count).
+  - Inline "In This Series" (marking the current book) and "More by [Author]" horizontal cover carousels powered by local SQLite data, plus a cleaner About card, collapsible Genres/Tags chips, and populated-only Book Info rows.
+  Tester focus: no native build needed. Open books that are unstarted, in progress, finished, downloaded, actively downloading, streaming-only, in a series, and by a multi-book author in light and dark mode. Check Play/Pause, Chapters, progress time toggle, Download/Bookmarks/Shelves tiles, Series and Author carousels with zoom transitions, scroll tab-bar minimization, and offline/signed-out states.
 - `2026-12-27` `pending` - Add To Bookshelves sheet matches the new Bookshelf settings:
   - Shelves have the same colored band and icon for their type, and are grouped into On Home, Not on Home and Removed from App, in Home's order. A checkmark shows the shelves the book or episode is on.
   - Open Bookshelf Settings is now always at the bottom of the sheet, for books as well as episodes.
