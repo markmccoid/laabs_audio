@@ -1,9 +1,12 @@
+import type { ItemDetailsWithSummary } from "@/hooks/abs-data-hooks";
+import { formatBytes } from "@/utils/formatUtils";
+import { collectEbookFiles } from "./ebook-files";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { useEbookAccentColor, useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import React, { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { formatBookDuration } from "./book-detail-formatters";
+import { formatBookDuration, resolveAudioFilesTotalBytes } from "./book-detail-formatters";
 import HtmlToMarkdown from "./HtmlToMarkdown";
 
 type Props = {
@@ -14,7 +17,7 @@ type Props = {
   narrator: string | null;
   publishedYear: string | null;
   durationSeconds: number;
-  hasEbook: boolean;
+  book?: ItemDetailsWithSummary;
   hasTranscript: boolean;
   isLocalOnly: boolean;
   onGenrePress?: (genre: string) => void;
@@ -34,6 +37,58 @@ type InfoRow = {
   accessibilityLabel?: string;
 };
 
+function summarizeFormats(formats: string[]) {
+  const counts = new Map<string, number>();
+  for (const format of formats) {
+    const name = format.trim().replace(/^\./, "").toUpperCase();
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const labels = Array.from(counts, ([name, count]) =>
+    counts.size > 1 ? count + " × " + name : name,
+  );
+  return [formats.length, labels.join(", ")].filter(Boolean).join(" · ");
+}
+
+function getFileInfo(book?: ItemDetailsWithSummary) {
+  const audio = book?.audioFiles ?? book?.media?.audioFiles ?? [];
+  const audioCount = book?.numAudioFiles ?? book?.media?.numAudioFiles;
+  const audioLabel = audio.length
+    ? summarizeFormats(
+        audio.map(
+          (file) =>
+            file.metadata?.ext ||
+            file.metadata?.filename?.match(/\.([^.]+)$/)?.[1] ||
+            file.format ||
+            file.codec ||
+            "",
+        ),
+      )
+    : audioCount != null
+      ? String(audioCount)
+      : null;
+  const rates = audio
+    .filter((file) => file.bitRate > 0)
+    .map((file) => Math.round(file.bitRate / 1000));
+  const low = Math.min(...rates);
+  const high = Math.max(...rates);
+  const bitrate = rates.length ? (low === high ? String(low) : low + "–" + high) + " kbps" : null;
+  const files = book?.libraryFiles;
+  const total =
+    files?.length && files.every((file) => file.metadata?.size >= 0)
+      ? files.reduce((sum, file) => sum + file.metadata.size, 0)
+      : book?.media?.size || resolveAudioFilesTotalBytes(audio);
+  const ebooks = collectEbookFiles(book);
+  const fallback = (book?.ebookFormat || book?.media?.ebookFormat || "")
+    .replace(/^\./, "")
+    .toUpperCase();
+  const ebookLabel = ebooks.length
+    ? summarizeFormats(
+        ebooks.map((file) => file.filenameWithExt.match(/\.([^.]+)$/)?.[1] || fallback),
+      )
+    : fallback || (files ? "0" : null);
+  return { audioLabel, bitrate, size: total ? formatBytes(total) : null, ebookLabel };
+}
+
 const COLLAPSED_DESCRIPTION_HEIGHT = 104;
 
 export const EditorialAboutAndInfo = ({
@@ -44,7 +99,7 @@ export const EditorialAboutAndInfo = ({
   narrator,
   publishedYear,
   durationSeconds,
-  hasEbook,
+  book,
   hasTranscript,
   isLocalOnly,
   onGenrePress,
@@ -107,16 +162,34 @@ export const EditorialAboutAndInfo = ({
       });
     }
 
-    if (hasEbook) {
+    const { audioLabel, bitrate, size, ebookLabel } = getFileInfo(book);
+    const details: [string, SFSymbol, string | null][] = [
+      ["Audio files", "waveform", audioLabel],
+      ["Bitrate", "speedometer", bitrate],
+      ["Total size", "internaldrive", size],
+    ];
+    for (const [label, icon, value] of details) {
+      if (value)
+        rows.push({
+          key: label,
+          icon,
+          iconColor: themeColors.textMuted,
+          label,
+          value,
+          valueColor: themeColors.text,
+        });
+    }
+    if (ebookLabel) {
+      const available = ebookLabel !== "0";
       rows.push({
         key: "ebook",
-        icon: "book.badge.plus.fill",
-        iconColor: ebookGreen,
-        label: "EBook",
-        value: "Available",
-        valueColor: ebookGreen,
-        onPress: onEbookPress,
-        accessibilityLabel: "EBook available. Open downloads",
+        icon: "book",
+        iconColor: available ? ebookGreen : themeColors.textMuted,
+        label: "Ebooks",
+        value: ebookLabel,
+        valueColor: available ? ebookGreen : themeColors.text,
+        onPress: available ? onEbookPress : undefined,
+        accessibilityLabel: "Ebooks, " + ebookLabel + ". Open downloads",
       });
     }
 
@@ -135,7 +208,7 @@ export const EditorialAboutAndInfo = ({
   }, [
     durationLabel,
     ebookGreen,
-    hasEbook,
+    book,
     hasTranscript,
     isLocalOnly,
     onEbookPress,
@@ -287,7 +360,7 @@ export const EditorialAboutAndInfo = ({
 
       {/* Compact Book Info Card */}
       {infoRows.length > 0 ? (
-        <View style={{ gap: 10 }}>
+        <View style={{ gap: 6 }}>
           <Text
             accessibilityRole="header"
             style={{ fontSize: 17, fontWeight: "700", color: themeColors.text }}
@@ -311,9 +384,10 @@ export const EditorialAboutAndInfo = ({
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
-                    gap: 10,
-                    paddingHorizontal: 14,
-                    paddingVertical: 12,
+                    gap: 6,
+                    paddingHorizontal: 12,
+                    paddingVertical: 5,
+                    minHeight: row.onPress ? 40 : 30,
                   }}
                 >
                   <View style={{ width: 20, alignItems: "center" }}>
@@ -331,7 +405,6 @@ export const EditorialAboutAndInfo = ({
                   </Text>
                   <Text
                     selectable={!row.onPress}
-                    numberOfLines={2}
                     style={{
                       flex: 1,
                       fontSize: 13,
@@ -373,7 +446,7 @@ export const EditorialAboutAndInfo = ({
                       style={{
                         height: StyleSheet.hairlineWidth,
                         backgroundColor: themeColors.border,
-                        marginLeft: 44,
+                        marginLeft: 38,
                       }}
                     />
                   ) : null}

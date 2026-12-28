@@ -44,7 +44,6 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useShelfBookCardMenuActions } from "../Home/shelf-book-card-menu-shared";
 import { resolveAudioFilesTotalBytes, resolvePlaybackSourceBadge } from "./book-detail-formatters";
-import { hasEbookAvailable } from "./ebook-files";
 import { EditorialAboutAndInfo } from "./editorial-about-and-info";
 import { EditorialActionStrip } from "./editorial-action-strip";
 import { FolioHero } from "./folio-hero";
@@ -160,7 +159,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
     bookData?.publishedYear ??
     metadata?.publishedDate?.split("-")[0] ??
     null;
-  const hasEbook = useMemo(() => hasEbookAvailable(bookData), [bookData]);
   const chapters = bookData?.media?.chapters ?? [];
   const totalAudioBytes = useMemo(
     () => resolveAudioFilesTotalBytes(bookData?.audioFiles),
@@ -669,7 +667,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
         ) : (
           <>
             <FolioHero
-              progress={visualProgressPercent}
               libraryItemId={libraryItemId}
               title={bookTitle}
               authors={authors}
@@ -691,7 +688,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
               openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
               playbackSourceLabel={playbackSourceLabel}
               chapters={chapters}
-              hasTranscript={hasTranscript}
               progressSeconds={progressSeconds}
               remainingSeconds={remainingSeconds}
               visualProgressPercent={visualProgressPercent}
@@ -714,7 +710,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
               narrator={narrator}
               publishedYear={publishedYear}
               durationSeconds={resolvedDurationSeconds}
-              hasEbook={hasEbook}
+              book={bookData}
               hasTranscript={hasTranscript}
               isLocalOnly={isLocalOnly}
               onGenrePress={

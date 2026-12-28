@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-27` `pending` - Folio shows listening progress inside the full-width playback button.
+  - Check the darker fill against the percentage, tap the time underneath to switch modes, and open the full-width chapter row.
+  - Verify Book Info shows transcript availability, audio file counts and formats, bitrate, total size and ebook details on books with different file types.
+
 - `2026-12-27` `pending` - Folio places listening time beside playback and shows Transcribed when a transcript is available.
   - Tap the chapter title to open the chapter list. Toggle listened and remaining time and check both controls stay the same size when playback changes.
 
