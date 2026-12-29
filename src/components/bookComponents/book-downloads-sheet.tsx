@@ -1,3 +1,5 @@
+import { setTranscribeAfterDownload } from "@/downloads/book-downloads";
+import { useBookDownloadItem } from "@/downloads/use-book-download";
 import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import { downloadsApi } from "@/api/downloads-api";
 import type { LibraryItemSummary } from "@/api/library-items-api";
@@ -10,10 +12,6 @@ import {
   useTranscriptionStore,
 } from "@/store/transcription-store";
 import { useThemeColors } from "@/theme/use-app-theme";
-import {
-  cancelTranscribeAfterDownload,
-  requestTranscribeAfterDownload,
-} from "@/transcription/book-transcription";
 import { resolveBookLocale } from "@/transcription/transcription-planning";
 import { useTranscriptionAvailability } from "@/transcription/use-transcription-availability";
 import { formatBytes } from "@/utils/formatUtils";
@@ -88,9 +86,15 @@ export const BookDownloadsSheet = () => {
     return state.downloadedDetailsById[activeId]?.media?.metadata?.title?.trim() || null;
   });
   const resolvedLocale = resolveBookLocale(bookData ?? null);
-  const [transcribeAfterDownload, setTranscribeAfterDownload] = useState(false);
+  const downloadItem = useBookDownloadItem(libraryItemId);
+  const [transcribeWhenAdded, setTranscribeWhenAdded] = useState(false);
+  // Once the book is in the queue, the choice is saved with it.
+  const transcribeAfterDownload = downloadItem
+    ? downloadItem.transcribeLocale !== null
+    : transcribeWhenAdded;
   const [localeOverride, setLocaleOverride] = useState<string | null>(null);
-  const transcriptionLocale = localeOverride ?? resolvedLocale.localeIdentifier;
+  const transcriptionLocale =
+    localeOverride ?? downloadItem?.transcribeLocale ?? resolvedLocale.localeIdentifier;
   const isTranscriptionActive = activeTranscriptionTask !== null;
   const showTranscribeCheckbox =
     Platform.OS === "ios" &&
@@ -105,15 +109,15 @@ export const BookDownloadsSheet = () => {
   // checkbox is the consent step, and consent must never carry over to a
   // different book — reset it whenever the sheet changes book.
   useEffect(() => {
-    setTranscribeAfterDownload(false);
+    setTranscribeWhenAdded(false);
     setLocaleOverride(null);
   }, [libraryItemId]);
 
   useEffect(() => {
-    if (!hasServerTranscript || !libraryItemId) return;
-    setTranscribeAfterDownload(false);
-    cancelTranscribeAfterDownload(libraryItemId);
-  }, [hasServerTranscript, libraryItemId]);
+    if (!hasServerTranscript) return;
+    setTranscribeWhenAdded(false);
+    if (downloadItem?.transcribeLocale) setTranscribeAfterDownload(downloadItem.id, null);
+  }, [downloadItem, hasServerTranscript]);
 
   // The orchestrator already toasts when it has to drop the intent (no queue),
   // so this sheet must not toast again — it only clears the flag once seen.
@@ -134,19 +138,17 @@ export const BookDownloadsSheet = () => {
       );
       return;
     }
-    setTranscribeAfterDownload((current) => {
-      const next = !current;
-      if (!next) cancelTranscribeAfterDownload(libraryItemId);
-      return next;
-    });
+    const next = !transcribeAfterDownload;
+    setTranscribeWhenAdded(next);
+    if (downloadItem) {
+      setTranscribeAfterDownload(downloadItem.id, next ? transcriptionLocale : null);
+    }
   };
 
-  const handleDownloadStart = () => {
-    if (!libraryItemId) return;
-    if (transcribeAfterDownload && !hasServerTranscript && !isTranscriptionActive) {
-      requestTranscribeAfterDownload(libraryItemId, transcriptionLocale);
-    } else {
-      cancelTranscribeAfterDownload(libraryItemId);
+  const handleLocaleChange = (localeIdentifier: string) => {
+    setLocaleOverride(localeIdentifier);
+    if (downloadItem?.transcribeLocale) {
+      setTranscribeAfterDownload(downloadItem.id, localeIdentifier);
     }
   };
 
@@ -217,7 +219,11 @@ export const BookDownloadsSheet = () => {
         summary={summary}
         context="sheet"
         sourceBookRoute={sourceBookRoute}
-        onDownloadStart={handleDownloadStart}
+        transcribeLocale={
+          transcribeAfterDownload && !hasServerTranscript && !isTranscriptionActive
+            ? transcriptionLocale
+            : null
+        }
       />
 
       {showTranscribeCheckbox ? (
@@ -276,7 +282,7 @@ export const BookDownloadsSheet = () => {
               localeIdentifier={transcriptionLocale}
               needsConfirmation={localeOverride === null}
               disabled={isTranscriptionActive}
-              onChange={setLocaleOverride}
+              onChange={handleLocaleChange}
             />
           ) : null}
         </View>

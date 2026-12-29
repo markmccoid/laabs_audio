@@ -6,7 +6,6 @@ import {
   useDeviceEpisodeDownloadsStore,
 } from "@/store/device-episode-downloads-store";
 import { playerService } from "@/player";
-import { selectIsAnyDownloadActive, useDeviceBooksStore } from "@/store/device-books-store";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { router } from "expo-router";
 import { Pressable, Text, View } from "react-native";
@@ -46,14 +45,12 @@ export const EpisodeDownloadControls = ({
   const isDownloading = useDeviceEpisodeDownloadsStore((state) =>
     selectIsEpisodeActivelyDownloading(state, identity),
   );
-  const isAnotherEpisodeDownloadActive = useDeviceEpisodeDownloadsStore((state) =>
+  const blockedByOther = useDeviceEpisodeDownloadsStore((state) =>
     selectIsAnotherEpisodeDownloadActive(state, identity),
   );
-  const isBookDownloadActive = useDeviceBooksStore((state) => selectIsAnyDownloadActive(state));
   const downloadProgress = useDeviceEpisodeDownloadsStore((state) => state.downloadProgress);
   const activeSession = useDeviceEpisodeDownloadsStore((state) => state.activeDownloadSession);
   const showDownloadingState = isDownloading && !isDownloaded;
-  const blockedByOther = isAnotherEpisodeDownloadActive || isBookDownloadActive;
   const isEpisodeDownloadsSheet = context === "sheet";
 
   const handleDownload = () => {
@@ -148,7 +145,7 @@ export const EpisodeDownloadControls = ({
           {isDownloaded
             ? "Downloaded and ready for offline playback."
             : blockedByOther
-              ? "Another download is currently active."
+              ? "Another episode is currently downloading."
               : "Download this Episode for offline playback."}
         </Text>
       ) : (

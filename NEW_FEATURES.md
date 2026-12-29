@@ -4,6 +4,13 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-28` `pending` - Queue several books to download. They download one after another, and the queue survives closing the app.
+  - Download three books in a row, then remove the second from its download sheet. The first and third should finish and play offline.
+  - Close the app from the app switcher mid-download and reopen it. The book should carry on, keeping the files it already had.
+  - Turn on airplane mode mid-download, then turn it off. The queue should continue by itself.
+  - Turn on Settings → System → Download books on Wi-Fi only, then switch to mobile data. The book should show "Waiting for Wi-Fi".
+  - Download a book split into disc folders with repeated file names. Every part should play.
+
 - `2026-12-28` `pending` - Sheets opened from book details show the same gradient as the book page, not one flat color.
   - Open Download, Chapters, Bookmarks, Shelves and Series from a book with a two-color cover, at both sheet heights, in light and dark mode.
   - Start a download, close the sheet and tap Open on the download message. The sheet should have the book's colors.

@@ -1,5 +1,4 @@
 import type { EpisodeIdentity } from "@/podcast/episode-identity";
-import { selectIsAnyDownloadActive, useDeviceBooksStore } from "@/store/device-books-store";
 import {
   selectHasPlayableEpisodeDownloadForSession,
   selectIsAnotherEpisodeDownloadActive,
@@ -90,12 +89,10 @@ export const EpisodeQuickActions = ({
   const isDownloading = useDeviceEpisodeDownloadsStore((state) =>
     selectIsEpisodeActivelyDownloading(state, identity),
   );
-  const isAnotherEpisodeDownloadActive = useDeviceEpisodeDownloadsStore((state) =>
+  const blockedByOther = useDeviceEpisodeDownloadsStore((state) =>
     selectIsAnotherEpisodeDownloadActive(state, identity),
   );
-  const isBookDownloadActive = useDeviceBooksStore((state) => selectIsAnyDownloadActive(state));
   const downloadProgress = useDeviceEpisodeDownloadsStore((state) => state.downloadProgress);
-  const blockedByOther = isAnotherEpisodeDownloadActive || isBookDownloadActive;
   const progressPercent = isDownloading
     ? clampPercent((downloadProgress?.progress ?? 0) * 100)
     : 0;

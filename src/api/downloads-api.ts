@@ -11,9 +11,9 @@ export type DownloadSpec = {
   libraryItemId: string;
 };
 
-const ensureAuthContext = async () => {
+const ensureAuthContext = async (options?: { refreshToken?: boolean }) => {
   const state = authStore.getState();
-  const token = await state.actions.refreshSession({ force: false });
+  const token = await state.actions.refreshSession({ force: options?.refreshToken ?? false });
   const serverUrl = state.serverUrl;
 
   if (!token) {
@@ -31,8 +31,12 @@ const ensureAuthContext = async () => {
 };
 
 export const downloadsApi = {
-  async getDownloadSpec(itemId: string, fileIno: string): Promise<DownloadSpec> {
-    const { token, serverUrl } = await ensureAuthContext();
+  async getDownloadSpec(
+    itemId: string,
+    fileIno: string,
+    options?: { refreshToken?: boolean },
+  ): Promise<DownloadSpec> {
+    const { token, serverUrl } = await ensureAuthContext(options);
 
     const authHeader = {
       Authorization: `Bearer ${token}`,

@@ -197,6 +197,8 @@ export type SettingsState = {
   useFolioBookDetails: boolean;
   homePreviewSize: HomePreviewSize;
   homeShowTitles: boolean;
+  /** Hold book downloads while the device is on mobile data. */
+  downloadOnWifiOnly: boolean;
   autoCreateDarkAccent: boolean;
   lightAccentColorOverride: string | null;
   darkAccentColorOverride: string | null;
@@ -244,6 +246,7 @@ export type SettingsState = {
     setDefaultBookProgressTimeDisplay: (display: BookProgressTimeDisplay) => void;
     setHomePreviewSize: (size: HomePreviewSize) => void;
     setHomeShowTitles: (enabled: boolean) => void;
+    setDownloadOnWifiOnly: (enabled: boolean) => void;
     setAutoCreateDarkAccent: (enabled: boolean) => void;
     setLightAccentColorOverride: (color: string | null) => void;
     resetLightAccentColorOverride: () => void;
@@ -305,6 +308,7 @@ export const settingsStore = createStore<SettingsState>()(
       useFolioBookDetails: false,
       homePreviewSize: DEFAULT_HOME_PREVIEW_SIZE,
       homeShowTitles: true,
+      downloadOnWifiOnly: false,
       autoCreateDarkAccent: false,
       lightAccentColorOverride: null,
       darkAccentColorOverride: null,
@@ -374,6 +378,7 @@ export const settingsStore = createStore<SettingsState>()(
           set({ defaultBookProgressTimeDisplay }),
         setHomePreviewSize: (homePreviewSize) => set({ homePreviewSize }),
         setHomeShowTitles: (homeShowTitles) => set({ homeShowTitles }),
+        setDownloadOnWifiOnly: (downloadOnWifiOnly) => set({ downloadOnWifiOnly }),
         setAutoCreateDarkAccent: (autoCreateDarkAccent) => set({ autoCreateDarkAccent }),
         setLightAccentColorOverride: (lightAccentColorOverride) =>
           set({
@@ -680,6 +685,7 @@ export const settingsStore = createStore<SettingsState>()(
         useFolioBookDetails: state.useFolioBookDetails,
         homePreviewSize: state.homePreviewSize,
         homeShowTitles: state.homeShowTitles,
+        downloadOnWifiOnly: state.downloadOnWifiOnly,
         autoCreateDarkAccent: state.autoCreateDarkAccent,
         lightAccentColorOverride: state.lightAccentColorOverride,
         darkAccentColorOverride: state.darkAccentColorOverride,

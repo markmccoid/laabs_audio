@@ -11,7 +11,6 @@ import {
   useDeviceBooksStore,
   type DeviceBooksState,
   type DownloadInfo,
-  type DownloadProgress,
   type DownloadTrack,
 } from "./device-books-store";
 
@@ -23,7 +22,7 @@ export type Book = LibraryItemSummary & {
   libraryItemId: string;
 };
 
-export type { DownloadInfo, DownloadProgress, DownloadTrack };
+export type { DownloadInfo, DownloadTrack };
 
 export const booksStore = deviceBooksStore;
 export const useBooksStore = useDeviceBooksStore;

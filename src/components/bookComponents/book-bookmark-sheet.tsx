@@ -1,3 +1,4 @@
+import { useBookDownloadItem } from "@/downloads/use-book-download";
 import { useResolvedListeningOwnerKey } from "@/auth/listening-owner";
 import {
   areBookmarkDraftAndRecordEqual,
@@ -104,9 +105,7 @@ export const BookBookmarkSheet = ({ mode }: { mode: "add" | "detail" }) => {
   const downloadInfo = useDeviceBooksStore((state) =>
     libraryItemId ? state.downloadedBookData[libraryItemId] : undefined,
   );
-  const activeDownloadLibraryItemId = useDeviceBooksStore(
-    (state) => state.activeDownloadSession?.libraryItemId,
-  );
+  const downloadItem = useBookDownloadItem(libraryItemId);
   const { data: itemDetails } = useGetItemDetails(libraryItemId);
 
   // Detail opens seeded from its record, once.
@@ -272,7 +271,7 @@ export const BookBookmarkSheet = ({ mode }: { mode: "add" | "detail" }) => {
     bookTitle,
     downloadInfo,
     itemDetails,
-    isDownloading: Boolean(libraryItemId && activeDownloadLibraryItemId === libraryItemId),
+    isDownloading: downloadItem?.status === "downloading",
     isSaving,
     hasUnsavedDraft,
     savedBookmarkId: () => savedIdRef.current,

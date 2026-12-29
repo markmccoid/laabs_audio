@@ -33,11 +33,11 @@ import {
   type BookTranscriptSection,
 } from "@/data/sqlite/shadow-db-transcripts";
 import { playbackStore } from "@/player/playback-store";
+import { subscribeToDownloadEvents } from "@/downloads/download-events";
 import { resolveExportTracks } from "@/sharing/clip-export";
 import {
   deviceBooksStore,
   resolveStoredDownloadTrackUri,
-  selectIsBookFullyDownloaded,
   type DownloadTrack,
 } from "@/store/device-books-store";
 import {
@@ -47,7 +47,6 @@ import {
   type TranscriptionPhase,
 } from "@/store/transcription-store";
 import {
-  DEFAULT_TRANSCRIPTION_LOCALE,
   isResumableTranscriptValid,
   mapSegmentsToBookAbsolute,
   planTranscriptionSections,
@@ -884,74 +883,44 @@ export const seedResumableTranscriptStatus = async (): Promise<string | null> =>
 //~~ "Also transcribe after download" checkbox intent
 //~~ ========================================================
 
-/**
- * Record the download sheet's checkbox intent. The intent is runtime-only; the
- * download-completion subscription below turns it into a real transcription.
- */
-export const requestTranscribeAfterDownload = (
-  libraryItemId: string,
-  localeIdentifier: string = DEFAULT_TRANSCRIPTION_LOCALE,
-) => {
-  actions().setPendingAfterDownload({ libraryItemId, localeIdentifier });
-};
-
-export const cancelTranscribeAfterDownload = (libraryItemId?: string) => {
-  const pending = transcriptionStore.getState().pendingAfterDownload;
-  if (!pending) return;
-  if (libraryItemId && pending.libraryItemId !== libraryItemId) return;
-  actions().clearPendingAfterDownload();
-};
-
-let unsubscribeDownloadCompletionWatcher: (() => void) | null = null;
+let unsubscribeDownloadEvents: (() => void) | null = null;
 
 /**
- * Watch the download store for the pending book becoming fully downloaded and
- * start its transcription. Idempotent — the module installs it once on import,
+ * Start transcribing a book when its download finishes, if the user asked for
+ * that when they queued it. Idempotent — the module installs it once on import,
  * mirroring how `player-service`/`audio-engine` subscribe to stores.
  *
- * There is no queue: if a transcription became active while the download ran, the
- * intent is dropped with a toast and recorded in the store for Phase 4 UI.
+ * Downloads queue but transcriptions do not: if one is already running, the
+ * request is dropped with a toast and recorded in the store for the UI.
  */
 export const initializeTranscribeAfterDownloadWatcher = () => {
-  if (unsubscribeDownloadCompletionWatcher) return unsubscribeDownloadCompletionWatcher;
+  if (unsubscribeDownloadEvents) return unsubscribeDownloadEvents;
 
-  unsubscribeDownloadCompletionWatcher = deviceBooksStore.subscribe((state, previousState) => {
-    const pending = transcriptionStore.getState().pendingAfterDownload;
-    if (!pending) return;
-
-    const wasReady = selectIsBookFullyDownloaded(previousState, pending.libraryItemId);
-    const isReady = selectIsBookFullyDownloaded(state, pending.libraryItemId);
-    if (wasReady || !isReady) return;
-
-    actions().clearPendingAfterDownload();
+  unsubscribeDownloadEvents = subscribeToDownloadEvents(({ status, item }) => {
+    if (status !== "completed" || !item.transcribeLocale) return;
+    const { libraryItemId, transcribeLocale } = item;
 
     if (transcriptionStore.getState().activeTask) {
-      actions().setDroppedAfterDownload({
-        libraryItemId: pending.libraryItemId,
-        reason: "already_active",
-      });
+      actions().setDroppedAfterDownload({ libraryItemId, reason: "already_active" });
       toast.info("Transcription skipped", {
         description: "Another book is already being transcribed.",
       });
       return;
     }
 
-    void startBookTranscription(pending.libraryItemId, {
-      localeIdentifier: pending.localeIdentifier,
-    }).catch((error: unknown) => {
-      if (error instanceof BookTranscriptionError && error.code === "already_active") {
-        actions().setDroppedAfterDownload({
-          libraryItemId: pending.libraryItemId,
-          reason: "already_active",
+    void startBookTranscription(libraryItemId, { localeIdentifier: transcribeLocale }).catch(
+      (error: unknown) => {
+        if (error instanceof BookTranscriptionError && error.code === "already_active") {
+          actions().setDroppedAfterDownload({ libraryItemId, reason: "already_active" });
+        }
+        toast.error("Transcription could not start", {
+          description: error instanceof Error ? error.message : undefined,
         });
-      }
-      toast.error("Transcription could not start", {
-        description: error instanceof Error ? error.message : undefined,
-      });
-    });
+      },
+    );
   });
 
-  return unsubscribeDownloadCompletionWatcher;
+  return unsubscribeDownloadEvents;
 };
 
 initializeTranscribeAfterDownloadWatcher();

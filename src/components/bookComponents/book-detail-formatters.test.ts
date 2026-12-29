@@ -106,12 +106,11 @@ describe("book-detail-formatters", () => {
   });
 
   describe("resolveDownloadTilePresentation", () => {
-    it("formats downloaded, downloading, busy, and available states", () => {
+    it("formats downloaded, downloading, queued, failed, and available states", () => {
       expect(
         resolveDownloadTilePresentation({
           isFullyDownloaded: true,
           isDownloading: false,
-          isAnotherDownloadActive: false,
           progressPercent: 100,
           totalBytes: null,
         }),
@@ -121,7 +120,6 @@ describe("book-detail-formatters", () => {
         resolveDownloadTilePresentation({
           isFullyDownloaded: true,
           isDownloading: false,
-          isAnotherDownloadActive: false,
           progressPercent: 100,
           totalBytes: 256 * 1024 * 1024,
         }),
@@ -131,7 +129,6 @@ describe("book-detail-formatters", () => {
         resolveDownloadTilePresentation({
           isFullyDownloaded: false,
           isDownloading: true,
-          isAnotherDownloadActive: false,
           progressPercent: 42.4,
         }),
       ).toEqual({ label: "Downloading", sublabel: "42%", tone: "downloading" });
@@ -140,16 +137,24 @@ describe("book-detail-formatters", () => {
         resolveDownloadTilePresentation({
           isFullyDownloaded: false,
           isDownloading: false,
-          isAnotherDownloadActive: true,
+          isQueued: true,
           progressPercent: 0,
         }),
-      ).toEqual({ label: "Download", sublabel: "Busy", tone: "busy" });
+      ).toEqual({ label: "Queued", sublabel: "Waiting", tone: "queued" });
 
       expect(
         resolveDownloadTilePresentation({
           isFullyDownloaded: false,
           isDownloading: false,
-          isAnotherDownloadActive: false,
+          hasFailed: true,
+          progressPercent: 0,
+        }),
+      ).toEqual({ label: "Download", sublabel: "Failed", tone: "failed" });
+
+      expect(
+        resolveDownloadTilePresentation({
+          isFullyDownloaded: false,
+          isDownloading: false,
           progressPercent: 0,
           totalBytes: 1024 * 1024 * 120,
         }),

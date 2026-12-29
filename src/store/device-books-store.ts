@@ -2,10 +2,8 @@ import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { AbsApiError, AbsOfflineError } from "../api/abs-client";
-import type { LibraryItemSummary } from "../api/library-items-api";
 import { buildCoverUrls } from "../api/cover-urls";
-import { downloadsApi } from "../api/downloads-api";
-import { itemsApi, type ItemDetails } from "../api/items-api";
+import type { ItemDetails } from "../api/items-api";
 import {
   createEmptyUserServerState,
   meApi,
@@ -26,7 +24,6 @@ import {
 } from "./progress-log-store";
 import { sidecarStateActions } from "../bookmark-sidecar/bookmark-sidecar-store";
 import type { Bookmark } from "../types/absTypes";
-import type { BookDetailRouteSource } from "../navigation/book-links";
 import { mmkvStorage } from "./mmkv-storage";
 import {
   BOOK_DOWNLOADS_DIRECTORY,
@@ -54,10 +51,6 @@ const GLOBAL_PLAYBACK_RATE_KEY = "__global__";
 
 const clampBookPlaybackRate = (value: number) =>
   Math.max(MIN_BOOK_PLAYBACK_RATE, Math.min(MAX_BOOK_PLAYBACK_RATE, value));
-const DOWNLOAD_PROGRESS_UI_UPDATE_INTERVAL_MS = 250;
-const DOWNLOAD_PROGRESS_UI_MIN_PERCENT_STEP = 2;
-const MAX_PARALLEL_BOOK_FILE_DOWNLOADS = 3;
-const logDownload = (_event: string, _payload?: Record<string, unknown>) => {};
 
 export type DownloadTrack = {
   ino: string;
@@ -194,120 +187,6 @@ const hasValidRelativeDownloadTrack = (track?: Pick<DownloadTrack, "relativePath
 
 const hasPlayableDownloadAudio = (downloadInfo?: DownloadInfo | null) =>
   Boolean(downloadInfo?.audioTracks?.some((track) => hasValidRelativeDownloadTrack(track)));
-
-export type DownloadStage = "preparing" | "downloading" | "finalizing" | "cancelling";
-
-export type DownloadProgress = {
-  libraryItemId: string;
-  stage: DownloadStage;
-  progress: number;
-  received: number;
-  total: number;
-  currentFileName: string | null;
-  currentFileSize: number;
-  currentFileIndex: number;
-  numberOfFiles: number;
-  completedFiles: number;
-};
-
-export type ActiveDownloadSession = {
-  libraryItemId: string;
-  title: string | null;
-  phase: DownloadStage;
-  startedAt: number;
-  sourceBookRoute?: BookDetailRouteSource | null;
-};
-
-const clampDownloadPercent = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
-
-const isKnownDownloadByteSize = (value: number | null | undefined): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0;
-
-type DownloadFileProgressSnapshot = {
-  currentFileName: string;
-  currentFileSize: number;
-  received: number;
-  total: number;
-  active: boolean;
-  completed: boolean;
-};
-
-const buildAggregateDownloadProgress = ({
-  libraryItemId,
-  stage,
-  fileProgress,
-  fallbackFileIndex,
-  totalAudioBytes,
-  useByteWeightedProgress,
-}: {
-  libraryItemId: string;
-  stage: DownloadStage;
-  fileProgress: DownloadFileProgressSnapshot[];
-  fallbackFileIndex: number;
-  totalAudioBytes: number;
-  useByteWeightedProgress: boolean;
-}): DownloadProgress => {
-  const totalFiles = fileProgress.length;
-  const activeFiles = fileProgress.filter((file) => file.active && !file.completed);
-  const displayFile =
-    activeFiles.length === 1
-      ? activeFiles[0]
-      : fileProgress[fallbackFileIndex] ?? fileProgress.find((file) => !file.completed);
-  const completedFiles = fileProgress.filter((file) => file.completed).length;
-
-  const receivedBytes = fileProgress.reduce((sum, file) => {
-    const resolvedTotal = isKnownDownloadByteSize(file.total) ? file.total : file.currentFileSize;
-    const received = file.completed
-      ? resolvedTotal || file.received
-      : Math.min(file.received, resolvedTotal || file.received);
-    return sum + Math.max(0, received);
-  }, 0);
-
-  const rawPercent = (() => {
-    if (totalFiles <= 0) return 0;
-    if (useByteWeightedProgress && totalAudioBytes > 0) {
-      return (receivedBytes / totalAudioBytes) * 100;
-    }
-    const fileUnits = fileProgress.reduce((sum, file) => {
-      if (file.completed) return sum + 1;
-      const resolvedTotal = isKnownDownloadByteSize(file.total) ? file.total : file.currentFileSize;
-      if (resolvedTotal <= 0) return sum;
-      return sum + Math.max(0, Math.min(1, file.received / resolvedTotal));
-    }, 0);
-    return (fileUnits / totalFiles) * 100;
-  })();
-
-  const displayFileIndex = Math.max(0, fileProgress.indexOf(displayFile ?? fileProgress[0]));
-  const progress = clampDownloadPercent(stage === "finalizing" ? Math.min(rawPercent, 99) : rawPercent);
-
-  return {
-    libraryItemId,
-    stage,
-    progress: stage === "finalizing" ? Math.min(progress, 99) : progress,
-    received: useByteWeightedProgress ? Math.min(totalAudioBytes, receivedBytes) : 0,
-    total: useByteWeightedProgress ? totalAudioBytes : 0,
-    currentFileName:
-      activeFiles.length > 1
-        ? `${activeFiles.length} files downloading`
-        : (displayFile?.currentFileName ?? null),
-    currentFileSize:
-      activeFiles.length > 1
-        ? activeFiles.reduce((sum, file) => sum + file.currentFileSize, 0)
-        : (displayFile?.currentFileSize ?? 0),
-    currentFileIndex: totalFiles > 0 ? displayFileIndex + 1 : 0,
-    numberOfFiles: totalFiles,
-    completedFiles,
-  };
-};
-
-export type DownloadLifecycleEvent = {
-  id: number;
-  libraryItemId: string;
-  title: string | null;
-  status: "completed" | "failed" | "cancelled";
-  errorMessage?: string | null;
-  finishedAt: number;
-};
 
 type PendingBookmarkCreate = {
   libraryItemId: string;
@@ -457,15 +336,6 @@ type DeviceBooksPersistedState = {
 };
 
 export type DeviceBooksState = DeviceBooksPersistedState & {
-  // Monotonic token for download session identity
-  downloadToken: number;
-  downloadEventToken: number;
-  // Active cancel function for current file download
-  activeCancelFn?: () => Promise<void>;
-  activeDownloadSession?: ActiveDownloadSession;
-  lastDownloadEvent?: DownloadLifecycleEvent;
-  // Active download progress (single download at a time)
-  downloadProgress?: DownloadProgress;
   actions: {
     setBookPlaybackRate: (
       libraryItemId: string,
@@ -625,25 +495,13 @@ export type DeviceBooksState = DeviceBooksPersistedState & {
       options?: HomeShelfScopeOptions,
     ) => void;
     setCustomCoverUri: (libraryItemId: string, coverUri: string | null) => void;
-    setDownloadedDetails: (
+    /** Record a fully downloaded book. The book's download owner is `ownerUserId`. */
+    setDownloadedBook: (
       libraryItemId: string,
-      details: ItemDetails,
-      options?: { coverRelativePath?: string | null },
+      book: { details: ItemDetails; info: DownloadInfo; ownerUserId: string },
     ) => void;
-    setDownloadedBookData: (libraryItemId: string, info: DownloadInfo) => void;
     clearDownloadedData: (libraryItemId: string) => void;
     deleteDownloadedBookData: (libraryItemId: string) => Promise<void>;
-    downloadBook: (
-      libraryItemId: string,
-      options?: { summary?: LibraryItemSummary; sourceBookRoute?: BookDetailRouteSource | null },
-    ) => Promise<void>;
-    cancelDownload: () => Promise<void>;
-    setActiveDownloadSession: (session?: ActiveDownloadSession) => void;
-    publishDownloadEvent: (event: Omit<DownloadLifecycleEvent, "id">) => void;
-    clearLastDownloadEvent: () => void;
-    setDownloadProgress: (progress?: DownloadProgress) => void;
-    setActiveCancelFn: (cancelFn?: () => Promise<void>) => void;
-    incrementDownloadToken: () => number;
   };
 };
 
@@ -1035,7 +893,7 @@ const isTransientPlaylistError = (error: unknown) => {
 };
 
 // Root directory for all offline downloads
-const ensureDownloadDir = async (libraryItemId: string) => {
+export const ensureDownloadDir = async (libraryItemId: string) => {
   return ensureAppDirectory(buildDownloadDirectoryRelativePath(libraryItemId));
 };
 
@@ -1050,7 +908,7 @@ const deleteAllBookDownloads = async () => {
   }
 };
 
-const downloadCoverImage = async (libraryItemId: string, version?: number | null) => {
+export const downloadCoverImage = async (libraryItemId: string, version?: number | null) => {
   try {
     // Covers are part of the offline payload and live beside the downloaded audio files.
     const token = authStore.getState().accessToken;
@@ -1147,12 +1005,6 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
   persist(
     (set, get) => ({
       ...createDefaultPersistedState(),
-      downloadToken: 0,
-      downloadEventToken: 0,
-      activeCancelFn: undefined,
-      activeDownloadSession: undefined,
-      lastDownloadEvent: undefined,
-      downloadProgress: undefined,
       actions: {
         setBookPlaybackRate: (libraryItemId, playbackRate, options) => {
           const userKey = resolveUserKey(options?.userKey);
@@ -3324,51 +3176,20 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
           }));
         },
 
-        setDownloadedDetails: (libraryItemId, details, options) => {
+        setDownloadedBook: (libraryItemId, { details, info, ownerUserId }) => {
+          // One update, so nothing ever sees a book with only some of its files.
           set((state) => ({
             ...state,
-            downloadedDetailsById: {
-              ...state.downloadedDetailsById,
-              [libraryItemId]: details,
+            downloadedDetailsById: { ...state.downloadedDetailsById, [libraryItemId]: details },
+            downloadedBookData: { ...state.downloadedBookData, [libraryItemId]: info },
+            downloadedOwnerUserIdsById: {
+              ...state.downloadedOwnerUserIdsById,
+              [libraryItemId]: Array.from(
+                new Set([...(state.downloadedOwnerUserIdsById[libraryItemId] ?? []), ownerUserId]),
+              ),
             },
-            downloadedBookData: state.downloadedBookData[libraryItemId]
-              ? {
-                  ...state.downloadedBookData,
-                  [libraryItemId]: {
-                    ...state.downloadedBookData[libraryItemId],
-                    coverRelativePath:
-                      options?.coverRelativePath ??
-                      state.downloadedBookData[libraryItemId].coverRelativePath ??
-                      null,
-                  },
-                }
-              : state.downloadedBookData,
           }));
-        },
-
-        setDownloadedBookData: (libraryItemId, info) => {
-          const ownerUserId = resolveAuthUserKey();
-          set((state) => ({
-            ...state,
-            downloadedBookData: {
-              ...state.downloadedBookData,
-              [libraryItemId]: info,
-            },
-            downloadedOwnerUserIdsById: ownerUserId
-              ? {
-                  ...state.downloadedOwnerUserIdsById,
-                  [libraryItemId]: Array.from(
-                    new Set([
-                      ...(state.downloadedOwnerUserIdsById[libraryItemId] ?? []),
-                      ownerUserId,
-                    ]),
-                  ),
-                }
-              : state.downloadedOwnerUserIdsById,
-          }));
-          if (ownerUserId) {
-            void patchAssistantCatalogDownloaded(ownerUserId, libraryItemId, true);
-          }
+          void patchAssistantCatalogDownloaded(ownerUserId, libraryItemId, true);
         },
 
         clearDownloadedData: (libraryItemId) => {
@@ -3395,7 +3216,7 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
           // A locally produced Book Transcript dies with its download. An
           // ingested one lives in the item folder and is left in place.
           // Doing this here rather than only in the delete UI makes EVERY path —
-          // including `cancelDownload`'s cleanup — drop a local transcript.
+          // including a cancelled download's cleanup — drop a local transcript.
           //
           // Lazily required: `@/transcription/book-transcription` imports this
           // store (and subscribes to it at module scope), so a static import
@@ -3404,7 +3225,6 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
             const transcription =
               // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy on purpose: see the cycle note above
               require("../transcription/book-transcription") as typeof import("../transcription/book-transcription");
-            transcription.cancelTranscribeAfterDownload(libraryItemId);
             await transcription.cancelActiveTranscription(libraryItemId);
             // Cancelling stops the analyzer, but the run's last segment batch may
             // still be queued. Without this the flush lands AFTER the delete
@@ -3433,523 +3253,21 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
               await deleteFileIfExists(coverUri);
             }
           }
+          // The folder holds only this book's download, including files of an unfinished one.
+          const directoryUri = resolveDocumentRelativePath(
+            buildDownloadDirectoryRelativePath(libraryItemId),
+          );
+          if (directoryUri) {
+            await deleteFileIfExists(directoryUri);
+          }
 
           get().actions.clearDownloadedData(libraryItemId);
-        },
-
-        downloadBook: async (libraryItemId, options) => {
-          if (!libraryItemId) return;
-
-          const activeSession = get().activeDownloadSession;
-          const activeProgress = get().downloadProgress;
-          if (activeSession?.libraryItemId === libraryItemId) {
-            logDownload("start:ignored-already-downloading", {
-              libraryItemId,
-              phase: activeSession.phase,
-              currentFile: activeProgress?.currentFileName ?? null,
-              progress: activeProgress?.progress ?? 0,
-            });
-            return;
-          }
-
-          if (activeSession?.libraryItemId && activeSession.libraryItemId !== libraryItemId) {
-            logDownload("start:ignored-another-download-active", {
-              libraryItemId,
-              activeDownloadLibraryItemId: activeSession.libraryItemId,
-              phase: activeSession.phase,
-            });
-            return;
-          }
-
-          logDownload("start:requested", {
-            libraryItemId,
-            hasSummary: Boolean(options?.summary),
-            activeDownloadLibraryItemId:
-              activeSession?.libraryItemId ?? activeProgress?.libraryItemId ?? null,
-          });
-
-          // Increment token to invalidate any in-flight download session
-          const myToken = get().actions.incrementDownloadToken();
-          logDownload("start:token-assigned", { libraryItemId, token: myToken });
-
-          const isTokenActive = () => get().downloadToken === myToken;
-          const startedAt = Date.now();
-          const initialTitle = options?.summary?.title ?? null;
-          const sourceBookRoute = options?.sourceBookRoute ?? null;
-          let resolvedTitle = initialTitle;
-          get().actions.setActiveDownloadSession({
-            libraryItemId,
-            title: initialTitle,
-            phase: "preparing",
-            startedAt,
-            sourceBookRoute,
-          });
-
-          try {
-            const details = await itemsApi.getItemDetails(libraryItemId);
-            if (!isTokenActive()) {
-              logDownload("token:stale-after-details", { libraryItemId, token: myToken });
-              return;
-            }
-
-            resolvedTitle = details.media.metadata.title ?? resolvedTitle;
-            get().actions.setActiveDownloadSession({
-              libraryItemId,
-              title: resolvedTitle,
-              phase: "preparing",
-              startedAt,
-              sourceBookRoute,
-            });
-
-            const downloadDir = await ensureDownloadDir(libraryItemId);
-            if (!isTokenActive()) {
-              logDownload("token:stale-after-dir", { libraryItemId, token: myToken });
-              return;
-            }
-
-            const audioTracksByIndex: (DownloadTrack | undefined)[] = [];
-            const filesToCleanUp: string[] = [];
-            const activeCancelFns = new Set<() => Promise<void>>();
-            const totalFiles = details.audioFiles.length;
-            const totalAudioBytes = details.audioFiles.reduce((sum, audioFile) => {
-              const size = audioFile.metadata?.size;
-              return isKnownDownloadByteSize(size) ? sum + size : sum;
-            }, 0);
-            const useByteWeightedProgress = details.audioFiles.every((audioFile) =>
-              isKnownDownloadByteSize(audioFile.metadata?.size),
-            );
-            const fileProgress: DownloadFileProgressSnapshot[] = details.audioFiles.map((audioFile) => {
-              const currentFileSize = isKnownDownloadByteSize(audioFile.metadata.size)
-                ? audioFile.metadata.size
-                : 0;
-              return {
-                currentFileName: audioFile.metadata.filename,
-                currentFileSize,
-                received: 0,
-                total: currentFileSize,
-                active: false,
-                completed: false,
-              };
-            });
-            const syncAggregateProgress = (stage: DownloadStage, fallbackFileIndex: number) => {
-              get().actions.setDownloadProgress({
-                ...buildAggregateDownloadProgress({
-                  libraryItemId,
-                  stage,
-                  fileProgress,
-                  fallbackFileIndex,
-                  totalAudioBytes,
-                  useByteWeightedProgress,
-                }),
-              });
-            };
-            const cleanupDownloadedFiles = async () => {
-              for (const file of filesToCleanUp) {
-                await deleteFileIfExists(file);
-              }
-            };
-            const cancelActiveDownloads = async () => {
-              const cancelFns = Array.from(activeCancelFns);
-              await Promise.allSettled(cancelFns.map((cancelDownload) => cancelDownload()));
-              await cleanupDownloadedFiles();
-            };
-            logDownload("details:fetched", {
-              libraryItemId,
-              token: myToken,
-              totalFiles,
-              downloadDir,
-            });
-
-            let downloadError: unknown = null;
-            let nextAudioFileIndex = 0;
-            const downloadAudioFile = async (i: number) => {
-              const audioFile = details.audioFiles[i];
-              const currentFileName = audioFile.metadata.filename;
-              const currentFileSize = isKnownDownloadByteSize(audioFile.metadata.size)
-                ? audioFile.metadata.size
-                : 0;
-              if (!isTokenActive()) {
-                logDownload("token:stale-before-file", {
-                  libraryItemId,
-                  token: myToken,
-                  fileIndex: i + 1,
-                  totalFiles,
-                });
-                return;
-              }
-
-              logDownload("file:start", {
-                libraryItemId,
-                token: myToken,
-                fileIndex: i + 1,
-                totalFiles,
-                ino: audioFile.ino,
-                filename: currentFileName,
-              });
-
-              const { urlWithToken, authHeader } = await downloadsApi.getDownloadSpec(
-                libraryItemId,
-                audioFile.ino,
-              );
-              if (!isTokenActive()) {
-                logDownload("token:stale-after-spec", {
-                  libraryItemId,
-                  token: myToken,
-                  fileIndex: i + 1,
-                  totalFiles,
-                });
-                return;
-              }
-
-              const startOffset = audioFile.startOffset ?? 0;
-
-              fileProgress[i] = {
-                ...fileProgress[i],
-                active: true,
-                received: 0,
-                total: currentFileSize,
-              };
-              syncAggregateProgress("preparing", i);
-
-              let lastLoggedPercent = -1;
-              let lastUiPercent = -1;
-              let lastUiUpdateAt = 0;
-              let cancelDownloadForFile: (() => Promise<void>) | null = null;
-              try {
-                const { task, cancelDownload, cleanFileName, fileUri } = downloadFileBlob(
-                  urlWithToken,
-                  currentFileName,
-                  (received, total) => {
-                    if (!isTokenActive()) return;
-                    const currentSession = get().activeDownloadSession;
-                    if (
-                      currentSession?.libraryItemId === libraryItemId &&
-                      currentSession.phase === "preparing" &&
-                      received > 0
-                    ) {
-                      get().actions.setActiveDownloadSession({
-                        ...currentSession,
-                        phase: "downloading",
-                      });
-                    }
-                    // Track per-file progress for UI
-                    const percent = total > 0 ? Math.round((received / total) * 100) : 0;
-                    if (
-                      percent === 100 ||
-                      lastLoggedPercent === -1 ||
-                      percent >= lastLoggedPercent + 10
-                    ) {
-                      lastLoggedPercent = percent;
-                      logDownload("file:progress", {
-                        libraryItemId,
-                        token: myToken,
-                        fileIndex: i + 1,
-                        totalFiles,
-                        progress: percent,
-                        received,
-                        total,
-                      });
-                    }
-
-                    const now = Date.now();
-                    const shouldUpdateUi =
-                      percent === 100 ||
-                      lastUiPercent === -1 ||
-                      percent >= lastUiPercent + DOWNLOAD_PROGRESS_UI_MIN_PERCENT_STEP ||
-                      now - lastUiUpdateAt >= DOWNLOAD_PROGRESS_UI_UPDATE_INTERVAL_MS;
-
-                    if (!shouldUpdateUi) {
-                      return;
-                    }
-
-                    lastUiPercent = percent;
-                    lastUiUpdateAt = now;
-                    fileProgress[i] = {
-                      ...fileProgress[i],
-                      received,
-                      total,
-                    };
-                    syncAggregateProgress("downloading", i);
-                  },
-                  { directory: downloadDir, headers: authHeader },
-                );
-                filesToCleanUp.push(fileUri);
-                cancelDownloadForFile = cancelDownload;
-                activeCancelFns.add(cancelDownload);
-
-                get().actions.setActiveCancelFn(async () => {
-                  await cancelActiveDownloads();
-                });
-
-                const result = await task;
-                if (!result || result.status !== 200) {
-                  throw new Error(`Download failed with status: ${result?.status ?? "unknown"}`);
-                }
-
-                const relativePath = toDocumentRelativePath(fileUri);
-                if (!relativePath) {
-                  throw new Error("Unable to persist downloaded track path.");
-                }
-
-                audioTracksByIndex[i] = {
-                  ino: audioFile.ino,
-                  filename: currentFileName,
-                  cleanFileName,
-                  duration: audioFile.duration,
-                  startOffset,
-                  relativePath,
-                };
-                logDownload("file:complete", {
-                  libraryItemId,
-                  token: myToken,
-                  fileIndex: i + 1,
-                  totalFiles,
-                  ino: audioFile.ino,
-                });
-              } catch (error) {
-                if (!isTokenActive()) {
-                  logDownload("token:stale-on-file-error", {
-                    libraryItemId,
-                    token: myToken,
-                    fileIndex: i + 1,
-                    totalFiles,
-                  });
-                  return;
-                }
-                if (!downloadError) {
-                  downloadError = error;
-                  await cancelActiveDownloads();
-                }
-                get().actions.clearDownloadedData(libraryItemId);
-                throw error;
-              } finally {
-                if (cancelDownloadForFile) {
-                  activeCancelFns.delete(cancelDownloadForFile);
-                }
-              }
-
-              fileProgress[i] = {
-                ...fileProgress[i],
-                active: false,
-                completed: true,
-                received: currentFileSize || fileProgress[i].received,
-                total: currentFileSize || fileProgress[i].total,
-              };
-              get().actions.setDownloadedBookData(libraryItemId, {
-                audioTracks: audioTracksByIndex.filter((track): track is DownloadTrack =>
-                  Boolean(track),
-                ),
-              });
-              syncAggregateProgress(i + 1 === totalFiles ? "finalizing" : "downloading", i);
-            };
-
-            const workerCount = Math.min(MAX_PARALLEL_BOOK_FILE_DOWNLOADS, totalFiles);
-            const downloadWorkers = Array.from({ length: workerCount }, async () => {
-              while (!downloadError) {
-                const fileIndex = nextAudioFileIndex;
-                nextAudioFileIndex += 1;
-                if (fileIndex >= details.audioFiles.length) {
-                  return;
-                }
-                await downloadAudioFile(fileIndex);
-              }
-            });
-            await Promise.all(downloadWorkers);
-
-            if (downloadError) {
-              throw downloadError;
-            }
-
-            const audioTracks = audioTracksByIndex.filter((track): track is DownloadTrack =>
-              Boolean(track),
-            );
-            if (audioTracks.length !== totalFiles) {
-              throw new Error("Download failed before all audio files completed.");
-            }
-
-            if (!isTokenActive()) {
-              logDownload("token:stale-before-cover", { libraryItemId, token: myToken });
-              return;
-            }
-
-            get().actions.setActiveDownloadSession({
-              libraryItemId,
-              title: resolvedTitle,
-              phase: "finalizing",
-              startedAt,
-              sourceBookRoute,
-            });
-            logDownload("cover:start", { libraryItemId, token: myToken });
-            const coverRelativePath = await downloadCoverImage(libraryItemId, details.updatedAt);
-            if (!isTokenActive()) {
-              logDownload("token:stale-after-cover", { libraryItemId, token: myToken });
-              return;
-            }
-
-            get().actions.setDownloadedBookData(libraryItemId, { audioTracks, coverRelativePath });
-            get().actions.setDownloadedDetails(libraryItemId, details, {
-              coverRelativePath,
-            });
-
-            if (!isTokenActive()) {
-              logDownload("token:stale-before-finalize", { libraryItemId, token: myToken });
-              return;
-            }
-
-            const finalizedToken = get().actions.incrementDownloadToken();
-            set({
-              activeCancelFn: undefined,
-              activeDownloadSession: undefined,
-              downloadProgress: undefined,
-            });
-            logDownload("complete", {
-              libraryItemId,
-              token: myToken,
-              finalizedToken,
-              totalFiles,
-              hasCover: Boolean(coverRelativePath),
-            });
-            get().actions.publishDownloadEvent({
-              libraryItemId,
-              title: resolvedTitle,
-              status: "completed",
-              finishedAt: Date.now(),
-            });
-          } catch (error) {
-            if (!isTokenActive()) {
-              logDownload("token:stale-after-error", { libraryItemId, token: myToken });
-              return;
-            }
-            const finalizedToken = get().actions.incrementDownloadToken();
-            set({
-              activeCancelFn: undefined,
-              activeDownloadSession: undefined,
-              downloadProgress: undefined,
-            });
-            logDownload("failed", {
-              libraryItemId,
-              token: myToken,
-              finalizedToken,
-              error: error instanceof Error ? error.message : "unknown",
-            });
-            get().actions.publishDownloadEvent({
-              libraryItemId,
-              title: resolvedTitle,
-              status: "failed",
-              errorMessage: error instanceof Error ? error.message : "Download failed",
-              finishedAt: Date.now(),
-            });
-          }
-        },
-
-        cancelDownload: async () => {
-          const activeSession = get().activeDownloadSession;
-          const activeProgress = get().downloadProgress;
-          const cancelledLibraryItemId =
-            activeSession?.libraryItemId ?? activeProgress?.libraryItemId;
-          const cancelledTitle = activeSession?.title ?? null;
-          const cancelledStartedAt = activeSession?.startedAt ?? Date.now();
-          if (activeSession) {
-            get().actions.setActiveDownloadSession({
-              ...activeSession,
-              phase: "cancelling",
-            });
-          }
-          if (activeProgress) {
-            get().actions.setDownloadProgress({
-              ...activeProgress,
-              stage: "cancelling",
-            });
-          }
-          const nextToken = get().actions.incrementDownloadToken();
-          logDownload("cancel:requested", {
-            libraryItemId: cancelledLibraryItemId ?? null,
-            nextToken,
-          });
-
-          try {
-            await get().activeCancelFn?.();
-          } catch {
-            // Ignore cancel errors
-          }
-
-          set({
-            activeCancelFn: undefined,
-            activeDownloadSession: undefined,
-            downloadProgress: undefined,
-          });
-
-          if (cancelledLibraryItemId) {
-            await get().actions.deleteDownloadedBookData(cancelledLibraryItemId);
-            get().actions.publishDownloadEvent({
-              libraryItemId: cancelledLibraryItemId,
-              title: cancelledTitle,
-              status: "cancelled",
-              finishedAt: Math.max(Date.now(), cancelledStartedAt),
-            });
-          }
-          logDownload("cancel:complete", {
-            libraryItemId: cancelledLibraryItemId ?? null,
-            nextToken,
-          });
-        },
-
-        setActiveDownloadSession: (session) => {
-          set({ activeDownloadSession: session });
-        },
-
-        publishDownloadEvent: (event) => {
-          const nextId = get().downloadEventToken + 1;
-          set({
-            downloadEventToken: nextId,
-            lastDownloadEvent: {
-              ...event,
-              id: nextId,
-            },
-          });
-        },
-
-        clearLastDownloadEvent: () => {
-          set({ lastDownloadEvent: undefined });
-        },
-
-        setDownloadProgress: (progress) => {
-          const current = get().downloadProgress;
-          if (
-            current?.libraryItemId === progress?.libraryItemId &&
-            current?.stage === progress?.stage &&
-            current?.progress === progress?.progress &&
-            current?.received === progress?.received &&
-            current?.total === progress?.total &&
-            current?.currentFileName === progress?.currentFileName &&
-            current?.currentFileSize === progress?.currentFileSize &&
-            current?.currentFileIndex === progress?.currentFileIndex &&
-            current?.numberOfFiles === progress?.numberOfFiles &&
-            current?.completedFiles === progress?.completedFiles
-          ) {
-            return;
-          }
-          if (!current && !progress) {
-            return;
-          }
-          set({ downloadProgress: progress });
-        },
-
-        setActiveCancelFn: (cancelFn) => {
-          set({ activeCancelFn: cancelFn });
-        },
-
-        incrementDownloadToken: () => {
-          const next = get().downloadToken + 1;
-          set({ downloadToken: next });
-          return next;
         },
       },
     }),
     {
       name: "laabs-device-books",
       storage: createJSONStorage(() => mmkvStorage),
-      // Persist only durable data; skip in-flight download session state
       partialize: (state) => ({
         downloadedDetailsById: state.downloadedDetailsById,
         downloadedBookData: state.downloadedBookData,
@@ -4164,48 +3482,27 @@ export const selectHasOfflineContent = (state: DeviceBooksState, _userKey?: stri
   );
 };
 
-export const selectActiveDownloadLibraryItemId = (state: DeviceBooksState) =>
-  state.activeDownloadSession?.libraryItemId;
-
-export const selectIsAnyDownloadActive = (state: DeviceBooksState) =>
-  Boolean(state.activeDownloadSession?.libraryItemId);
-
-export const selectIsAnotherDownloadActive = (
-  state: DeviceBooksState,
-  libraryItemId?: string,
-) => {
-  const activeLibraryItemId = selectActiveDownloadLibraryItemId(state);
-  if (!activeLibraryItemId) return false;
-  if (!libraryItemId) return true;
-  return activeLibraryItemId !== libraryItemId;
-};
-
-export const selectIsBookActivelyDownloading = (
-  state: DeviceBooksState,
-  libraryItemId?: string,
-) => {
-  if (!libraryItemId) return false;
-  return selectActiveDownloadLibraryItemId(state) === libraryItemId;
-};
-
-export const selectIsBookDownloaded = (state: DeviceBooksState, libraryItemId: string) => {
-  return hasPlayableDownloadAudio(state.downloadedBookData[libraryItemId]);
-};
+export const selectIsBookDownloaded = (state: DeviceBooksState, libraryItemId: string) =>
+  selectHasPlayableBookDownload(state, libraryItemId);
 
 export const selectIsBookFullyDownloaded = (state: DeviceBooksState, libraryItemId: string) => {
   const details = state.downloadedDetailsById[libraryItemId];
   const downloadData = state.downloadedBookData[libraryItemId];
-  const validAudioTracks = downloadData?.audioTracks.filter((track) =>
-    hasValidRelativeDownloadTrack(track),
+  // Older versions saved same-named files over each other, so count files, not tracks.
+  const files = new Set(
+    downloadData?.audioTracks
+      .filter((track) => hasValidRelativeDownloadTrack(track))
+      .map((track) => track.relativePath),
   );
-  if (!details || !validAudioTracks?.length) return false;
+  if (!details || files.size === 0) return false;
   const expectedTracks = details.audioFiles?.length ?? 0;
-  return expectedTracks === 0 || validAudioTracks.length >= expectedTracks;
+  return expectedTracks === 0 || files.size >= expectedTracks;
 };
 
-export const selectHasPlayableBookDownload = (state: DeviceBooksState, libraryItemId: string) => {
-  return hasPlayableDownloadAudio(state.downloadedBookData[libraryItemId]);
-};
+/** Audio without the book's details is left over from an interrupted download and cannot play. */
+export const selectHasPlayableBookDownload = (state: DeviceBooksState, libraryItemId: string) =>
+  Boolean(state.downloadedDetailsById[libraryItemId]) &&
+  hasPlayableDownloadAudio(state.downloadedBookData[libraryItemId]);
 
 export const selectDownloadOwnerUserId = (
   state: DeviceBooksState,
