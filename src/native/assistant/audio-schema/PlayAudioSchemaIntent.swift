@@ -52,17 +52,19 @@ struct AssistantWarmupAudioQueueResultQuery: EntityQuery, EntityStringQuery {
   }
 }
 
+// Starting audio is its own confirmation, so success returns no dialog: Siri would
+// otherwise talk over the book. Failures throw so Siri still says what went wrong.
 @available(iOS 27.0, *)
 @AppIntent(schema: .audio.playAudio)
-struct PlayAudioSchemaIntent: AudioPlaybackIntent, ForegroundContinuableIntent {
+struct PlayAudioSchemaIntent: AudioPlaybackIntent {
   var audioEntity: AssistantAudioEntity
   var playbackAttributes: Set<AssistantPlaybackAttribute>
   var warmupAudioQueueResult: AssistantWarmupAudioQueueResult?
   var queueLocation: AssistantQueueInsertionLocation?
 
-  static var openAppWhenRun = false
+  static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  func perform() async throws -> some IntentResult {
     let audiobook: AssistantAudioAudiobookEntity
     switch audioEntity {
     case .audiobook(let value):
@@ -74,41 +76,27 @@ struct PlayAudioSchemaIntent: AudioPlaybackIntent, ForegroundContinuableIntent {
         AssistantActionRequest(kind: .resume)
       )
       if case .failure(let code, _) = outcome, code == "signInRequired" {
-        try await requestToContinueInForeground("Open LAABS Audio to choose a session.")
+        try await continueInForeground("Open LAABS Audio to choose a session.")
       }
-      return response(outcome)
+      return try AssistantIntentSupport.finishPlaybackCommand(outcome)
     }
 
     guard let row = AssistantCatalogReader.shared.book(byID: audiobook.id) else {
-      return response(.failure(code: "notFound", message: "Audiobook not found"))
+      throw AssistantSpokenFailure(AssistantIntentSupport.failureMessage(code: "notFound"))
     }
 
     switch AssistantAccessPolicy.canPlay(row, AssistantRuntimeContextStore.shared.current()) {
     case .allowed:
-      return response(
+      return try AssistantIntentSupport.finishPlaybackCommand(
         await AssistantActionDispatcher.shared.perform(
           AssistantActionRequest(kind: .play, libraryItemId: row.libraryItemId)
         )
       )
     case .signInRequired:
-      try await requestToContinueInForeground("Open LAABS Audio to choose a session.")
-      return response(.failure(code: "signInRequired", message: "Sign in required"))
+      try await continueInForeground("Open LAABS Audio to choose a session.")
+      throw AssistantSpokenFailure(AssistantIntentSupport.failureMessage(code: "signInRequired"))
     case .cannotStream:
-      return response(.failure(code: "cannotStream", message: "Download required"))
-    }
-  }
-
-  private func response(_ outcome: AssistantActionOutcome) -> some IntentResult & ProvidesDialog {
-    switch outcome {
-    case .playback(let title, _):
-      if case .audiobook(let audiobook) = audioEntity, audiobook.shouldResume {
-        return .result(dialog: "Resuming \(title).")
-      }
-      return .result(dialog: "Playing \(title).")
-    case .failure(let code, _):
-      return .result(dialog: AssistantIntentSupport.failureDialog(code: code))
-    default:
-      return .result(dialog: "LAABS Audio couldn't complete that request.")
+      throw AssistantSpokenFailure(AssistantIntentSupport.failureMessage(code: "cannotStream"))
     }
   }
 }

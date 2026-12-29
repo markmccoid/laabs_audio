@@ -31,6 +31,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 - `2026-12-28` `pending` - Sheets opened from book details show the same gradient as the book page, not one flat color.
   - Open Download, Chapters, Bookmarks, Shelves and Series from a book with a two-color cover, at both sheet heights, in light and dark mode.
   - Start a download, close the sheet and tap Open on the download message. The sheet should have the book's colors.
+- `2026-12-28` `pending` - Siri starts a book without talking over it, and understands more natural play requests on iOS 27.
+  - Say “Play [book title] in LAABS Audio”. The book should start with no “Playing …” announcement. Ask for a book you don't have and Siri should still say it couldn't find it.
+  - Try “Play [title] by [author] in LAABS Audio” and “Play the audiobook [title] in LAABS Audio”.
+  - Search for a book in Spotlight: it should appear once, with its cover, and open the book page without playing.
 
 - `2026-12-27` `pending` - Sheets opened from book details match the book page's background color, header included.
   - In light and dark mode, open Chapters, Bookmarks, Shelves, Download and Series from a book. Check the header and body are one color and the text is readable.

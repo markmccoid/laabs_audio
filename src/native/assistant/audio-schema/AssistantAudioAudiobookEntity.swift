@@ -1,4 +1,5 @@
 import AppIntents
+import CoreSpotlight
 import Foundation
 import _MediaIntents_AppIntents
 
@@ -8,6 +9,8 @@ struct AssistantAudioAudiobookEntity: Identifiable {
   let id: String
   let libraryItemId: String
   let shouldResume: Bool
+  let coverPath: String?
+  let coverURL: String?
 
   var title: String?
   var author: String?
@@ -25,6 +28,8 @@ struct AssistantAudioAudiobookEntity: Identifiable {
     id = row.id
     libraryItemId = row.libraryItemId
     self.shouldResume = shouldResume
+    coverPath = row.coverPath
+    coverURL = row.coverURL
     title = row.title
     author = row.author
     genre = nil
@@ -41,8 +46,28 @@ struct AssistantAudioAudiobookEntity: Identifiable {
   var displayRepresentation: DisplayRepresentation {
     DisplayRepresentation(
       title: "\(title ?? "Audiobook")",
-      subtitle: author.map { "by \($0)" }
+      subtitle: author.map { "by \($0)" },
+      image: AssistantBookArtwork.image(coverPath: coverPath, coverURL: coverURL)
     )
+  }
+}
+
+// Siri AI finds app content through indexed entities and understands them by schema, so
+// iOS 27 indexes this type instead of the generic AssistantBookEntity.
+@available(iOS 27.0, *)
+extension AssistantAudioAudiobookEntity: IndexedEntity {
+  var attributeSet: CSSearchableItemAttributeSet {
+    let attributes = defaultAttributeSet
+    AssistantBookIndexing.fill(
+      attributes,
+      title: title,
+      author: author,
+      narrator: narrator,
+      series: seriesTitle,
+      coverPath: coverPath,
+      libraryItemId: libraryItemId
+    )
+    return attributes
   }
 }
 
@@ -69,6 +94,23 @@ struct AssistantAudioAudiobookQuery: EntityQuery, EntityStringQuery {
   func suggestedEntities() async throws -> [AssistantAudioAudiobookEntity] {
     AssistantCatalogReader.shared.suggested(limit: 25)
       .map { AssistantAudioAudiobookEntity(row: $0) }
+  }
+}
+
+// Lets the system rebuild a damaged index without waiting for the app to be opened.
+@available(iOS 27.0, *)
+extension AssistantAudioAudiobookQuery: IndexedEntityQuery {
+  func reindexEntities(
+    for identifiers: [AssistantAudioAudiobookEntity.ID],
+    indexDescription: CSSearchableIndexDescription
+  ) async throws {
+    try await AssistantSpotlightIndexer.reindexAudiobooks(identifiers: identifiers)
+  }
+
+  func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws {
+    try await AssistantSpotlightIndexer.reindex(
+      userId: AssistantRuntimeContextStore.shared.current().userId
+    )
   }
 }
 
