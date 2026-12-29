@@ -144,6 +144,10 @@ _Avoid_: Downloaded book (when meaning an Episode)
 The Audiobookshelf User Identity whose local listening state should change when a Downloaded Audio Asset is used while no User Session is signed in.
 _Avoid_: download entitlement, sync server
 
+**Download Queue**:
+The saved, ordered list of audiobooks an Audiobookshelf User Identity has asked to download on this device. One audiobook transfers at a time; an audiobook leaves the queue when it becomes a Downloaded Audio Asset or is removed. It runs only in that identity's own User Session.
+_Avoid_: active download, download session
+
 **Listening State Owner**:
 Whoever's local listening state (Bookmark, Progress Sync Intent, Listening Position, Playback Rate, Listening Interruption) applies to an audiobook right now. For an Audiobookshelf audiobook it is an Audiobookshelf User Identity: the signed-in or remembered User Session identity when present, otherwise the audiobook's Downloaded Audio Asset Owner. For an Imported Audiobook it is always the Device Listener.
 _Avoid_: current user, owner key

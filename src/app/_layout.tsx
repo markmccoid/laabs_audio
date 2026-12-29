@@ -26,7 +26,8 @@ import { isImportedAudiobookId } from "../imported/imported-audiobook-identity";
 import { deviceBooksStore } from "../store/device-books-store";
 import { prepareImportedAudiobooks } from "../imported/imported-audiobook-library";
 import { PlaybackLoadingToastCoordinator } from "../player/playback-loading-toast-coordinator";
-import { ActiveDownloadToastCoordinator } from "../components/bookComponents/active-download-toast-coordinator";
+import { DownloadToasts } from "../components/downloads/download-toasts";
+import { startBookDownloads } from "../downloads/book-downloads";
 import { useSqliteActiveLibraryRefresh } from "../data/sqlite/use-sqlite-active-library-refresh";
 import { LibraryActivationOverlay } from "../components/library-activation-overlay";
 import { LibrarySelectionGate } from "../components/library-selection-gate";
@@ -314,6 +315,18 @@ export default function RootLayout() {
     // off the pre-paint path.
     const task = runAfterStartupPresentation(() => configureRevenueCat());
     return () => task.cancel();
+  }, []);
+
+  useEffect(() => {
+    // Pick up any downloads left in the queue, once the first screen is showing.
+    let stopDownloads: (() => void) | undefined;
+    const task = runAfterStartupPresentation(() => {
+      stopDownloads = startBookDownloads();
+    });
+    return () => {
+      task.cancel();
+      stopDownloads?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -753,7 +766,7 @@ export default function RootLayout() {
       <ThemeProvider value={navigationTheme}>
         <GestureHandlerRootView style={{ flex: 1, backgroundColor: themeColors.bg }}>
           <LibrarySelectionGate />
-          <ActiveDownloadToastCoordinator />
+          <DownloadToasts />
           <PlaybackLoadingToastCoordinator />
           <OfflineConnectionBanner />
           <SessionSignInBanner />

@@ -273,6 +273,7 @@ const SystemSettingsFallback = () => {
 };
 
 export const SettingsSystemScreen = () => {
+  const downloadOnWifiOnly = useSettingsStore((state) => state.downloadOnWifiOnly);
   const useFolioBookDetails = useSettingsStore((state) => state.useFolioBookDetails);
   const useTokenWithCoverImages = useSettingsStore((state) => state.useTokenWithCoverImages);
   const showFavoriteBadgeOnCovers = useSettingsStore((state) => state.showFavoriteBadgeOnCovers);
@@ -290,6 +291,7 @@ export const SettingsSystemScreen = () => {
     setShowFinishedBadgeOnCovers,
     setUseTokenWithCoverImages,
     setUseFolioBookDetails,
+    setDownloadOnWifiOnly,
   } = useSettingsActions();
   const [isCoverImagesExpanded, setIsCoverImagesExpanded] = useState(false);
   const [isCoverBadgesExpanded, setIsCoverBadgesExpanded] = useState(false);
@@ -329,6 +331,13 @@ export const SettingsSystemScreen = () => {
   return (
     <Host style={{ flex: 1 }}>
       <List>
+        <Section title="Downloads">
+          <Toggle isOn={downloadOnWifiOnly} onIsOnChange={setDownloadOnWifiOnly}>
+            <SwiftText>Download books on Wi-Fi only</SwiftText>
+            <SwiftText>On mobile data, queued books wait for Wi-Fi.</SwiftText>
+          </Toggle>
+        </Section>
+
         <Section title="Display">
           <Toggle isOn={useFolioBookDetails} onIsOnChange={setUseFolioBookDetails}>
             <SwiftText>Folio book details</SwiftText>

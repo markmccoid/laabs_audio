@@ -1,8 +1,7 @@
+import { useBookDownloadItem, useDownloadPercent } from "@/downloads/use-book-download";
 import { useGetUserServerState } from "@/hooks/abs-data-hooks";
 import { useResolvedListeningOwnerKey } from "@/auth/listening-owner";
 import {
-  selectIsAnotherDownloadActive,
-  selectIsBookActivelyDownloading,
   selectIsBookFullyDownloaded,
   selectLocalBookmarksForBook,
   useDeviceBooksStore,
@@ -117,25 +116,21 @@ export const BookQuickActions = ({
 }: BookQuickActionsProps) => {
   const themeColors = useThemeColors();
   const segments = useSegments();
-  const downloadProgress = useDeviceBooksStore((state) => state.downloadProgress);
+  const downloadItem = useBookDownloadItem(libraryItemId);
+  const downloadPercent = useDownloadPercent(downloadItem?.id);
   useGetUserServerState();
   const resolvedUserKey = useResolvedListeningOwnerKey(libraryItemId);
   const isDownloaded = useDeviceBooksStore((state) => {
     if (!libraryItemId) return false;
     return selectIsBookFullyDownloaded(state, libraryItemId);
   });
-  const isAnotherDownloadActive = useDeviceBooksStore((state) =>
-    selectIsAnotherDownloadActive(state, libraryItemId),
-  );
   const bookmarkCount = useDeviceBooksStore((state) => {
     if (!libraryItemId) return 0;
     return selectLocalBookmarksForBook(state, libraryItemId, resolvedUserKey).length;
   });
 
-  const isDownloading = useDeviceBooksStore((state) =>
-    selectIsBookActivelyDownloading(state, libraryItemId),
-  );
-  const progressPercent = isDownloading ? clampPercent(downloadProgress?.progress ?? 0) : 0;
+  const isDownloading = downloadItem?.status === "downloading";
+  const progressPercent = isDownloading ? downloadPercent : 0;
   const bookmarkBadgeLabel = bookmarkCount > 99 ? "99+" : String(bookmarkCount);
   const sourceBookRoute: BookDetailRouteSource =
     (segments as string[])[1] === "search"
@@ -154,7 +149,6 @@ export const BookQuickActions = ({
 
   const openDownloads = () => {
     if (!libraryItemId) return;
-    if (isAnotherDownloadActive) return;
     router.push({
       pathname: "/book-downloads",
       params: { libraryItemId, bookPaletteKey, sourceBookRoute },
@@ -202,14 +196,12 @@ export const BookQuickActions = ({
 
       <Pressable
         onPress={openDownloads}
-        disabled={!libraryItemId || isAnotherDownloadActive}
+        disabled={!libraryItemId}
         accessibilityRole="button"
         accessibilityLabel={
           isDownloading
             ? "Open active download status"
-            : isAnotherDownloadActive
-              ? "Another book is downloading"
-              : "Open download options"
+            : "Open download options"
         }
         style={({ pressed }) => ({
           width: 48,
@@ -221,7 +213,7 @@ export const BookQuickActions = ({
           backgroundColor: themeColors.surface,
           alignItems: "center",
           justifyContent: "center",
-          opacity: !libraryItemId ? 0.45 : isAnotherDownloadActive ? 0.45 : pressed ? 0.82 : 1,
+          opacity: !libraryItemId ? 0.45 : pressed ? 0.82 : 1,
         })}
       >
         <DownloadQuickActionIcon

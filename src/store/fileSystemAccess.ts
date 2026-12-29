@@ -79,6 +79,24 @@ export const deleteFromFileSystem = async (fileUri: string) => {
   }
 };
 
+/** Null when there is no such file. */
+export const getFileSize = async (fileUri: string): Promise<number | null> => {
+  try {
+    const info = await FileSystem.getInfoAsync(fileUri);
+    return info.exists && !info.isDirectory ? info.size : null;
+  } catch {
+    return null;
+  }
+};
+
+export const getFreeDiskBytes = async (): Promise<number | null> => {
+  try {
+    return await FileSystem.getFreeDiskStorageAsync();
+  } catch {
+    return null;
+  }
+};
+
 export const downloadFileBlob = (
   url: string,
   filename: string,

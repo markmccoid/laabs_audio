@@ -1,10 +1,9 @@
+import { useBookDownloadItem, useDownloadPercent } from "@/downloads/use-book-download";
 import { useResolvedListeningOwnerKey } from "@/auth/listening-owner";
 import { useBookShelfManagementOptions } from "@/hooks/use-shelf-membership-options";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import type { BookDetailRouteSource } from "@/navigation/book-links";
 import {
-  selectIsAnotherDownloadActive,
-  selectIsBookActivelyDownloading,
   selectIsBookFullyDownloaded,
   selectLocalBookmarksForBook,
   useDeviceBooksStore,
@@ -105,15 +104,10 @@ export const EditorialActionStrip = ({
   const ebookGreen = useEbookAccentColor();
   const resolvedUserKey = useResolvedListeningOwnerKey(libraryItemId);
 
-  const downloadProgress = useDeviceBooksStore((state) => state.downloadProgress);
+  const downloadItem = useBookDownloadItem(libraryItemId);
+  const downloadPercent = useDownloadPercent(downloadItem?.id);
   const isFullyDownloaded = useDeviceBooksStore((state) =>
     libraryItemId ? selectIsBookFullyDownloaded(state, libraryItemId) : false,
-  );
-  const isDownloadingRaw = useDeviceBooksStore((state) =>
-    selectIsBookActivelyDownloading(state, libraryItemId),
-  );
-  const isAnotherDownloadActive = useDeviceBooksStore((state) =>
-    selectIsAnotherDownloadActive(state, libraryItemId),
   );
   const bookmarkCount = useDeviceBooksStore((state) =>
     libraryItemId ? selectLocalBookmarksForBook(state, libraryItemId, resolvedUserKey).length : 0,
@@ -127,20 +121,21 @@ export const EditorialActionStrip = ({
     return eligible.filter((option) => option.isMember).length;
   }, [libraryItemId, shelfOptions]);
 
-  const isDownloading = isDownloadingRaw && !isFullyDownloaded;
-  const progressPercent = isDownloading ? clampPercent(downloadProgress?.progress ?? 0) : 0;
+  const isDownloading = downloadItem?.status === "downloading" && !isFullyDownloaded;
+  const progressPercent = isDownloading ? downloadPercent : 0;
 
   const downloadTile = resolveDownloadTilePresentation({
     isFullyDownloaded,
     isDownloading,
-    isAnotherDownloadActive,
+    isQueued: downloadItem?.status === "queued",
+    hasFailed: downloadItem?.status === "failed",
     progressPercent,
     totalBytes: totalAudioBytes,
   });
 
   const downloadColor = isFullyDownloaded ? ebookGreen : themeColors.accent;
   const openDownloads = () => {
-    if (!libraryItemId || isAnotherDownloadActive) return;
+    if (!libraryItemId) return;
     router.push({
       pathname: "/book-downloads",
       params: { libraryItemId, bookPaletteKey, sourceBookRoute: sourceTab },
@@ -170,7 +165,6 @@ export const EditorialActionStrip = ({
       icon: isFullyDownloaded ? "checkmark.circle.fill" : "arrow.down.circle",
       color: downloadColor,
       onPress: openDownloads,
-      disabled: isAnotherDownloadActive,
     },
     {
       label: "Bookmarks",
@@ -198,7 +192,7 @@ export const EditorialActionStrip = ({
       }}
     >
       {tools.map((tool, index) => {
-        const disabled = !libraryItemId || ("disabled" in tool && tool.disabled);
+        const disabled = !libraryItemId;
         return (
           <Pressable
             key={tool.label}

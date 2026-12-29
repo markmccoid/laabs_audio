@@ -8,7 +8,7 @@ export type PrimaryPlayLabelParams = {
 
 export type PlaybackSourceBadge = "On Device" | "Stream" | "Offline";
 
-export type DownloadTileTone = "downloaded" | "downloading" | "busy" | "available";
+export type DownloadTileTone = "downloaded" | "downloading" | "queued" | "failed" | "available";
 
 export type DownloadTilePresentation = {
   label: string;
@@ -98,13 +98,15 @@ export const resolveAudioFilesTotalBytes = (
 export const resolveDownloadTilePresentation = ({
   isFullyDownloaded,
   isDownloading,
-  isAnotherDownloadActive,
+  isQueued = false,
+  hasFailed = false,
   progressPercent,
   totalBytes,
 }: {
   isFullyDownloaded: boolean;
   isDownloading: boolean;
-  isAnotherDownloadActive: boolean;
+  isQueued?: boolean;
+  hasFailed?: boolean;
   progressPercent: number;
   totalBytes?: number | null;
 }): DownloadTilePresentation => {
@@ -129,12 +131,12 @@ export const resolveDownloadTilePresentation = ({
     };
   }
 
-  if (isAnotherDownloadActive) {
-    return {
-      label: "Download",
-      sublabel: "Busy",
-      tone: "busy",
-    };
+  if (isQueued) {
+    return { label: "Queued", sublabel: "Waiting", tone: "queued" };
+  }
+
+  if (hasFailed) {
+    return { label: "Download", sublabel: "Failed", tone: "failed" };
   }
 
   return {

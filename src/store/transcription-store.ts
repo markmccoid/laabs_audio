@@ -7,8 +7,8 @@ import { createStore } from "zustand/vanilla";
  * Deliberately NOT MMKV-persisted: SQLite (`book_transcripts` and friends) is the
  * durable record — see docs/book-transcript-implementation-plan.md Phase 3. This
  * store holds the single active task's live progress, a lazily hydrated per-book
- * status mirror for the UI, and the runtime "transcribe after this download"
- * intent set by the download sheet's checkbox.
+ * status mirror for the UI. The "transcribe after this download" choice is saved
+ * with the book in the download queue.
  *
  * Invariant (CONTEXT.md): at most one Book Transcript may be in progress at a
  * time — hence a single `activeTask`, never a queue.
@@ -35,12 +35,6 @@ export type ActiveTranscriptionTask = {
   currentFileFraction: number;
 };
 
-/** Runtime intent recorded by the download sheet's "also transcribe" checkbox. */
-export type PendingTranscribeAfterDownload = {
-  libraryItemId: string;
-  localeIdentifier: string;
-};
-
 /**
  * A checkbox intent that could not be honoured (no queue in v1). The orchestrator
  * toasts, and surfaces it here so Phase 4 UI can also reflect it if it wants to.
@@ -54,7 +48,6 @@ export type DroppedTranscribeAfterDownload = {
 type TranscriptionState = {
   activeTask: ActiveTranscriptionTask | null;
   statusById: Record<string, BookTranscriptionRuntimeStatus>;
-  pendingAfterDownload: PendingTranscribeAfterDownload | null;
   droppedAfterDownload: DroppedTranscribeAfterDownload | null;
   actions: {
     beginTask: (task: {
@@ -70,8 +63,6 @@ type TranscriptionState = {
     endTask: () => void;
     setStatus: (libraryItemId: string, status: BookTranscriptionRuntimeStatus) => void;
     clearStatus: (libraryItemId: string) => void;
-    setPendingAfterDownload: (pending: PendingTranscribeAfterDownload) => void;
-    clearPendingAfterDownload: () => void;
     setDroppedAfterDownload: (
       dropped: Omit<DroppedTranscribeAfterDownload, "droppedAtMs">,
     ) => void;
@@ -89,7 +80,6 @@ const clampCount = (value: number) =>
 export const transcriptionStore = createStore<TranscriptionState>()((set) => ({
   activeTask: null,
   statusById: {},
-  pendingAfterDownload: null,
   droppedAfterDownload: null,
   actions: {
     beginTask: ({ libraryItemId, totalTracks, completedTracks, phase }) =>
@@ -163,9 +153,6 @@ export const transcriptionStore = createStore<TranscriptionState>()((set) => ({
         const { [libraryItemId]: _removed, ...rest } = state.statusById;
         return { statusById: rest };
       }),
-    setPendingAfterDownload: (pending) =>
-      set({ pendingAfterDownload: pending, droppedAfterDownload: null }),
-    clearPendingAfterDownload: () => set({ pendingAfterDownload: null }),
     setDroppedAfterDownload: (dropped) =>
       set({ droppedAfterDownload: { ...dropped, droppedAtMs: Date.now() } }),
     clearDroppedAfterDownload: () => set({ droppedAfterDownload: null }),
@@ -173,7 +160,6 @@ export const transcriptionStore = createStore<TranscriptionState>()((set) => ({
       set({
         activeTask: null,
         statusById: {},
-        pendingAfterDownload: null,
         droppedAfterDownload: null,
       }),
   },
@@ -203,14 +189,6 @@ export const selectBookTranscriptionStatus = (
   if (state.activeTask?.libraryItemId === libraryItemId) return "active";
   return state.statusById[libraryItemId] ?? "idle";
 };
-
-export const selectPendingTranscribeAfterDownload = (state: TranscriptionState) =>
-  state.pendingAfterDownload;
-
-export const selectIsTranscribeAfterDownloadRequested = (
-  state: TranscriptionState,
-  libraryItemId: string,
-) => state.pendingAfterDownload?.libraryItemId === libraryItemId;
 
 export const selectDroppedTranscribeAfterDownload = (state: TranscriptionState) =>
   state.droppedAfterDownload;

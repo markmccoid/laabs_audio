@@ -27,10 +27,6 @@ import { queryClient } from "@/query/query-client";
 import { queryKeys } from "@/query/query-keys";
 import type { DownloadTrack } from "@/store/device-books-store";
 import {
-  selectIsAnyDownloadActive as selectIsAnyBookDownloadActive,
-  deviceBooksStore,
-} from "@/store/device-books-store";
-import {
   deleteFromFileSystem,
   downloadFileBlob,
   ensureAppDirectory,
@@ -317,7 +313,6 @@ export const deviceEpisodeDownloadsStore = createStore<EpisodeDownloadsState>()(
             return;
           }
           if (activeSession) return;
-          if (selectIsAnyBookDownloadActive(deviceBooksStore.getState())) return;
 
           const myToken = get().actions.incrementDownloadToken();
           const isTokenActive = () => get().downloadToken === myToken;
