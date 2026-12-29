@@ -1007,6 +1007,7 @@ _Avoid_: Siri response, dialog, snippet
 - Control Center and Action-button **Assistant Actions** are deferred beyond the first Assistant Actions release.
 - An **Assistant Reply** speaks at most five **Assistant Books** for a list result and shows the rest.
 - A play **Assistant Action** with no spoken title is a Resume **Assistant Action**.
+- A play, Resume, or Pause **Assistant Action** that succeeds gives no **Assistant Reply**; the audio changing is the confirmation. Only a failure is spoken.
 - Finding an **Assistant Book** by spoken text matches against title, author, series, and narrator; series and narrator are matching criteria, not list results, in the first release.
 
 ## Example dialogue

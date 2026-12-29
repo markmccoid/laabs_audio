@@ -86,6 +86,35 @@ extension AssistantText {
     guard !normalized.isEmpty else { return [] }
     return normalized.split(whereSeparator: \.isWhitespace).map(String.init)
   }
+
+  private static let playbackFillerWords: Set<String> = [
+    "audiobook", "audiobooks", "book", "called", "from", "my", "narrated", "read",
+  ]
+
+  /// Other ways to read a spoken play request that matched nothing word for word, such as
+  /// "the shining by stephen king" or "the audiobook dune". Expects normalized text.
+  /// Ordered from closest to the spoken words to loosest.
+  static func playbackReadings(of normalized: String) -> [(title: String, author: String?)] {
+    let words = tokens(from: normalized)
+    let trimmed = words.enumerated().filter { index, word in
+      if playbackFillerWords.contains(word) { return false }
+      // "the audiobook dune": this "the" belongs to the filler word, not to the title.
+      let next = index + 1 < words.count ? words[index + 1] : nil
+      return !(word == "the" && next.map(playbackFillerWords.contains) == true)
+    }.map(\.element)
+
+    var readings = [splitAuthor(words), splitAuthor(trimmed)].compactMap { $0 }
+    let loosest = trimmed.filter { $0 != "by" }
+    if !loosest.isEmpty, loosest.count < words.count {
+      readings.append((loosest.joined(separator: " "), nil))
+    }
+    return readings
+  }
+
+  private static func splitAuthor(_ words: [String]) -> (title: String, author: String?)? {
+    guard let by = words.lastIndex(of: "by"), by > 0, by < words.count - 1 else { return nil }
+    return (words[..<by].joined(separator: " "), words[(by + 1)...].joined(separator: " "))
+  }
 }
 
 struct AssistantAuthorCredit: Equatable, Sendable {

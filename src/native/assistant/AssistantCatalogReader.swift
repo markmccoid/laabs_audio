@@ -209,13 +209,30 @@ final class AssistantCatalogReader: @unchecked Sendable {
   func playbackMatch(text: String, limit: Int = 10) -> AssistantPlaybackMatch {
     let normalized = AssistantText.normalize(text)
     guard !normalized.isEmpty else { return .none }
-    switch query(AssistantSearchCriteria(text: text, sort: .relevance, limit: limit)) {
+    // Use the words as spoken first, so a title that contains "by" or "book" still wins.
+    let asSpoken = playbackMatch(title: normalized, author: nil, limit: limit)
+    guard asSpoken == .none else { return asSpoken }
+    for reading in AssistantText.playbackReadings(of: normalized) {
+      let match = playbackMatch(title: reading.title, author: reading.author, limit: limit)
+      if match != .none { return match }
+    }
+    return .none
+  }
+
+  private func playbackMatch(title: String, author: String?, limit: Int) -> AssistantPlaybackMatch {
+    let criteria = AssistantSearchCriteria(
+      text: title,
+      author: author.map { .combinedCreditContains($0) },
+      sort: .relevance,
+      limit: limit
+    )
+    switch query(criteria) {
     case .unavailable:
       return .unavailable
     case .libraryRequired:
       return .libraryRequired
     case .success(let page):
-      let exactTitles = page.books.filter { $0.titleNormalized == normalized }
+      let exactTitles = page.books.filter { $0.titleNormalized == title }
       if exactTitles.count == 1, let unique = exactTitles.first {
         return .unique(unique)
       }

@@ -10,6 +10,42 @@ enum AssistantBookLinks {
   }
 }
 
+enum AssistantBookArtwork {
+  static func image(coverPath: String?, coverURL: String?) -> DisplayRepresentation.Image {
+    if let coverPath, FileManager.default.fileExists(atPath: coverPath) {
+      return .init(url: URL(fileURLWithPath: coverPath))
+    }
+    if let coverURL, let url = URL(string: coverURL) {
+      return .init(url: url)
+    }
+    return .init(systemName: "book.closed.fill")
+  }
+}
+
+/// Spotlight fields shared by the generic entity (iOS 18–26) and the audio-schema entity (iOS 27).
+enum AssistantBookIndexing {
+  static func fill(
+    _ attributes: CSSearchableItemAttributeSet,
+    title: String?,
+    author: String?,
+    narrator: String?,
+    series: String?,
+    coverPath: String?,
+    libraryItemId: String
+  ) {
+    attributes.title = title
+    attributes.contentDescription = [
+      author.map { "by \($0)" },
+      narrator.map { "Narrated by \($0)" },
+    ].compactMap { $0 }.joined(separator: " · ")
+    attributes.keywords = [author, series, narrator].compactMap { $0 }
+    if let coverPath, FileManager.default.fileExists(atPath: coverPath) {
+      attributes.thumbnailURL = URL(fileURLWithPath: coverPath)
+    }
+    attributes.contentURL = AssistantBookLinks.url(libraryItemId: libraryItemId)
+  }
+}
+
 struct AssistantBookEntity: AppEntity, Identifiable {
   static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Audiobook")
   static var defaultQuery = AssistantBookQuery()
@@ -62,18 +98,10 @@ struct AssistantBookEntity: AppEntity, Identifiable {
   var displayRepresentation: DisplayRepresentation {
     let percent = Int((progressPercent * 100).rounded())
     let byline = author.map { "by \($0)" } ?? "Unknown author"
-    let image: DisplayRepresentation.Image
-    if let coverPath, FileManager.default.fileExists(atPath: coverPath) {
-      image = .init(url: URL(fileURLWithPath: coverPath))
-    } else if let coverURL, let url = URL(string: coverURL) {
-      image = .init(url: url)
-    } else {
-      image = .init(systemName: "book.closed.fill")
-    }
     return DisplayRepresentation(
       title: "\(title)",
       subtitle: "\(byline) · \(percent)%",
-      image: image
+      image: AssistantBookArtwork.image(coverPath: coverPath, coverURL: coverURL)
     )
   }
 }
@@ -82,16 +110,15 @@ struct AssistantBookEntity: AppEntity, Identifiable {
 extension AssistantBookEntity: IndexedEntity {
   var attributeSet: CSSearchableItemAttributeSet {
     let attributes = defaultAttributeSet
-    attributes.title = title
-    attributes.contentDescription = [
-      author.map { "by \($0)" },
-      narrator.map { "Narrated by \($0)" },
-    ].compactMap { $0 }.joined(separator: " · ")
-    attributes.keywords = [author, series, narrator].compactMap { $0 }
-    if let coverPath, FileManager.default.fileExists(atPath: coverPath) {
-      attributes.thumbnailURL = URL(fileURLWithPath: coverPath)
-    }
-    attributes.contentURL = AssistantBookLinks.url(libraryItemId: libraryItemId)
+    AssistantBookIndexing.fill(
+      attributes,
+      title: title,
+      author: author,
+      narrator: narrator,
+      series: series,
+      coverPath: coverPath,
+      libraryItemId: libraryItemId
+    )
     return attributes
   }
 }

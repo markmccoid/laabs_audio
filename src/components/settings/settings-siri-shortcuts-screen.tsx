@@ -1,9 +1,15 @@
 import { useThemeColors } from "@/theme/use-app-theme";
 import * as Linking from "expo-linking";
 import { SymbolView } from "expo-symbols";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Text, View } from "react-native";
+
+// Naming a book in one sentence relies on the iOS 27 audio schema (PlayAudioSchemaIntent).
+const supportsPlayByName = Platform.OS === "ios" && Number.parseInt(Platform.Version, 10) >= 27;
 
 const ASSISTANT_PHRASES = [
+  ...(supportsPlayByName
+    ? ["Play [book title] in LAABS Audio", "Play [book title] by [author] in LAABS Audio"]
+    : []),
   "Search [anything] in LAABS Audio",
   "Find an audiobook in LAABS Audio",
   "Look up a book in LAABS Audio",
@@ -18,7 +24,7 @@ const ASSISTANT_PHRASES = [
   "Mark this position in LAABS Audio",
   "Set a sleep timer in LAABS Audio",
   "Sleep timer LAABS Audio",
-] as const;
+];
 
 export const SettingsSiriShortcutsScreen = () => {
   const themeColors = useThemeColors();

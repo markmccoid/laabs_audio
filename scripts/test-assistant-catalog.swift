@@ -24,6 +24,7 @@ struct AssistantCatalogTests {
     assertAuthorCountAndPagination()
     assertDuplicateTitlesStayAmbiguous()
     assertFourOrMoreRetained()
+    assertSpokenPlayRequests()
     assertAuthorCredits()
     assertSearchCopy()
     assertWrongUserAndContract(db: db, dbPath: dbURL.path)
@@ -283,6 +284,38 @@ struct AssistantCatalogTests {
       precondition(books.count >= 4, "discovery must retain four or more matches")
     default:
       preconditionFailure("overflow query should stay ambiguous")
+    }
+  }
+
+  /// iOS 27 Siri passes the request as free text, not a clean title.
+  static func assertSpokenPlayRequests() {
+    let expected = [
+      "Dune": "dune",
+      "Dune by Frank Herbert": "dune",
+      "the audiobook Dune by Frank Herbert": "dune",
+      "my audiobook Homogenic": "homogenic",
+      "The Talisman by Stephen King": "talisman",
+      "The Shining narrated by Campbell Scott": "shining-downloaded",
+      "the book called Dune Messiah": "dune-messiah",
+      "Overflow Book 03 by Overflow Author": "overflow-3",
+    ]
+    for (spoken, id) in expected {
+      guard case .unique(let row) = AssistantCatalogReader.shared.playbackMatch(text: spoken) else {
+        preconditionFailure("\(spoken) should resolve to one book")
+      }
+      precondition(row.libraryItemId == id, "\(spoken) resolved to \(row.libraryItemId)")
+    }
+    guard case .ambiguous(let editions, _) = AssistantCatalogReader.shared.playbackMatch(
+      text: "The Shining by Stephen King"
+    ) else {
+      preconditionFailure("two editions must stay ambiguous")
+    }
+    precondition(editions.count == 2)
+    for spoken in ["my audiobook", "Dune by Stephen King", "Missing Title by Frank Herbert"] {
+      precondition(
+        AssistantCatalogReader.shared.playbackMatch(text: spoken) == .none,
+        "\(spoken) must not guess a book"
+      )
     }
   }
 

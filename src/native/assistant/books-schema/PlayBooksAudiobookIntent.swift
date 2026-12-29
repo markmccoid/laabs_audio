@@ -1,41 +1,35 @@
 import AppIntents
 
+// Success is silent for the same reason as PlayAudioSchemaIntent: the book starting is
+// the confirmation. Failures throw so Siri still says what went wrong.
+//
+// `.books.playAudiobook` is deprecated in iOS 27 in favor of `.audio.playAudio`. It stays
+// for iOS 18–26 and for shortcuts people already saved with it.
 @available(iOS 18.0, *)
 @AppIntent(schema: .books.playAudiobook)
-struct PlayBooksAudiobookIntent: ForegroundContinuableIntent {
+struct PlayBooksAudiobookIntent: AudioPlaybackIntent, ForegroundContinuableIntent {
   @Parameter(title: "Audiobook")
   var target: AssistantBooksAudiobookEntity
 
   static var openAppWhenRun = false
 
-  func perform() async throws -> some IntentResult & ProvidesDialog {
+  func perform() async throws -> some IntentResult {
     guard let row = AssistantCatalogReader.shared.book(byID: target.id) else {
-      return response(.failure(code: "notFound", message: "Audiobook not found"))
+      throw AssistantSpokenFailure(AssistantIntentSupport.failureMessage(code: "notFound"))
     }
 
     switch AssistantAccessPolicy.canPlay(row, AssistantRuntimeContextStore.shared.current()) {
     case .allowed:
-      return response(
+      return try AssistantIntentSupport.finishPlaybackCommand(
         await AssistantActionDispatcher.shared.perform(
           AssistantActionRequest(kind: .play, libraryItemId: row.libraryItemId)
         )
       )
     case .signInRequired:
       try await requestToContinueInForeground("Open LAABS Audio to choose a session.")
-      return response(.failure(code: "signInRequired", message: "Sign in required"))
+      throw AssistantSpokenFailure(AssistantIntentSupport.failureMessage(code: "signInRequired"))
     case .cannotStream:
-      return response(.failure(code: "cannotStream", message: "Download required"))
-    }
-  }
-
-  private func response(_ outcome: AssistantActionOutcome) -> some IntentResult & ProvidesDialog {
-    switch outcome {
-    case .playback(let title, _):
-      return .result(dialog: "Playing \(title).")
-    case .failure(let code, _):
-      return .result(dialog: AssistantIntentSupport.failureDialog(code: code))
-    default:
-      return .result(dialog: "LAABS Audio couldn't complete that request.")
+      throw AssistantSpokenFailure(AssistantIntentSupport.failureMessage(code: "cannotStream"))
     }
   }
 }
