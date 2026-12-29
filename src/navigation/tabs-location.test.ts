@@ -1,4 +1,4 @@
-import { resolveTabsLocation } from "./tabs-location";
+import { getRootRoutes, resolveTabsLocation } from "./tabs-location";
 
 const rootRoutes = (tab: string, page: { name: string; params?: object }) => [
   {
@@ -13,13 +13,14 @@ const rootRoutes = (tab: string, page: { name: string; params?: object }) => [
 
 describe("resolveTabsLocation", () => {
   it.each([
-    ["(home)", "home"],
-    ["library", "library"],
-    ["search", "search"],
-    ["settings", "home"],
-  ])("opens book pages from %s in %s", (tab, routeSource) => {
+    ["(home)", "home", true],
+    ["library", "library", true],
+    ["search", "search", true],
+    ["settings", "home", false],
+  ])("opens book pages from %s in %s", (tab, routeSource, isBookTab) => {
     expect(resolveTabsLocation(rootRoutes(tab, { name: "index" }))).toEqual({
       routeSource,
+      isBookTab,
       visibleLibraryItemId: undefined,
     });
   });
@@ -28,7 +29,7 @@ describe("resolveTabsLocation", () => {
     const params = { libraryItemId: "book-1" };
     expect(
       resolveTabsLocation(rootRoutes("search", { name: "[libraryItemId]", params })),
-    ).toEqual({ routeSource: "search", visibleLibraryItemId: "book-1" });
+    ).toEqual({ routeSource: "search", isBookTab: true, visibleLibraryItemId: "book-1" });
     expect(
       resolveTabsLocation(rootRoutes("search", { name: "episode-detail", params }))
         .visibleLibraryItemId,
@@ -38,5 +39,12 @@ describe("resolveTabsLocation", () => {
   it("falls back to Home when the tabs have not mounted yet", () => {
     expect(resolveTabsLocation([{ name: "main-player" }]).routeSource).toBe("home");
     expect(resolveTabsLocation([{ name: "(tabs)" }]).routeSource).toBe("home");
+  });
+
+  it("looks inside Expo Router's own root route", () => {
+    const routes = [{ name: "(tabs)" }, { name: "download-queue" }];
+    expect(getRootRoutes({ routes: [{ name: "__root", state: { routes } }] })).toBe(routes);
+    expect(getRootRoutes({ routes })).toBe(routes);
+    expect(getRootRoutes(undefined)).toEqual([]);
   });
 });

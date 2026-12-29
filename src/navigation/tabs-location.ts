@@ -6,11 +6,21 @@ type RouteNode = {
   state?: { index?: number; routes: readonly RouteNode[] };
 };
 
+const BOOK_TABS = new Set(["(home)", "library", "search"]);
+
 export type TabsLocation = {
   /** The tab whose stack a book page should open in. Tabs without book pages count as Home. */
   routeSource: BookDetailRouteSource;
-  /** The item whose detail page is on top of that tab, if one is. */
+  /** False on tabs without book pages, such as Settings. */
+  isBookTab: boolean;
+  /** The item whose detail page is on top of the open tab, if one is. */
   visibleLibraryItemId?: string;
+};
+
+/** The root stack's routes. Expo Router keeps that stack inside a single "__root" route. */
+export const getRootRoutes = (rootState: RouteNode["state"]): readonly RouteNode[] => {
+  const routes = rootState?.routes ?? [];
+  return routes[0]?.name === "__root" ? (routes[0].state?.routes ?? []) : routes;
 };
 
 const activeRoute = (state: RouteNode["state"]) =>
@@ -24,6 +34,7 @@ export const resolveTabsLocation = (rootRoutes: readonly RouteNode[]): TabsLocat
 
   return {
     routeSource: tab?.name === "library" || tab?.name === "search" ? tab.name : "home",
+    isBookTab: tab !== undefined && BOOK_TABS.has(tab.name),
     visibleLibraryItemId:
       page?.name === "[libraryItemId]" && typeof libraryItemId === "string"
         ? libraryItemId

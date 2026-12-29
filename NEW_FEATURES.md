@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-29` `pending` - Opening a book from the Downloads sheet no longer stacks a second copy of its page.
+  - On the page of a book that is downloading, tap the floating button, then that book. The sheet should close, and Back should leave the book in one tap.
+  - Tap a different book in the sheet. Its page should open on top, in the same tab.
+
 - `2026-12-29` `pending` - The download sheet is one card that follows the book: not downloaded, queued, downloading, failed or on this device.
   - Open the sheet in each state. A queued book says how many are ahead of it; a running one shows percent, size and files done.
   - Turn on airplane mode mid-download. The sheet should say it is waiting for a connection, then carry on.

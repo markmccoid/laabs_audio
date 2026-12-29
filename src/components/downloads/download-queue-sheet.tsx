@@ -5,20 +5,11 @@ import { describeDownload } from "@/downloads/download-status";
 import type { DownloadQueueItem } from "@/downloads/download-queue-store";
 import { useDownloadProgress, useDownloadQueueItems } from "@/downloads/use-book-download";
 import { useCachedBookSummary } from "@/hooks/abs-data-hooks";
-import { getBookDetailHref } from "@/navigation/book-links";
+import { useOpenBook } from "@/navigation/use-open-book";
 import { useThemeColors } from "@/theme/use-app-theme";
-import { router } from "expo-router";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-const openBook = (item: DownloadQueueItem) => {
-  router.back();
-  // The sheet has to be on its way out before the book page can be pushed.
-  setTimeout(() => {
-    router.push(getBookDetailHref(item.libraryItemId, { routeSource: item.sourceBookRoute }));
-  }, 0);
-};
 
 const RowButton = ({
   symbol,
@@ -55,6 +46,7 @@ const RowButton = ({
 
 const QueueRow = ({ item, isLast }: { item: DownloadQueueItem; isLast: boolean }) => {
   const themeColors = useThemeColors();
+  const openBook = useOpenBook();
   const progress = useDownloadProgress(item.id);
   const blockReason = useDownloadBlockReason();
   const summary = useCachedBookSummary(item.libraryItemId);
@@ -76,7 +68,7 @@ const QueueRow = ({ item, isLast }: { item: DownloadQueueItem; isLast: boolean }
         accessibilityRole="button"
         accessibilityLabel={title}
         accessibilityHint="Opens the book"
-        onPress={() => openBook(item)}
+        onPress={() => openBook(item.libraryItemId)}
         style={({ pressed }) => ({
           flex: 1,
           flexDirection: "row",
