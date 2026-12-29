@@ -1,71 +1,124 @@
-import { primaryColorForMode } from "@/cover-palette/palette";
+import { linearBackgroundStyle } from "@/cover-palette/palette";
+import { useCachedCoverPalette } from "@/cover-palette/use-cover-palette";
 import { useIsDarkTheme, useNavigationTheme, useThemeColors } from "@/theme/use-app-theme";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { ThemeProvider } from "expo-router/react-navigation";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { useWindowDimensions } from "react-native";
 import { ScopedVariables } from "uniwind";
 import { resolveBookDetailSheetColors } from "./book-detail-sheet-colors";
 
-const BookDetailBackgroundContext = createContext<string | undefined>(undefined);
+type BookSheet = {
+  /** Which cover's colors to use; passed on to sheets opened from this one. */
+  paletteKey: string;
+  /** False while the cover's colors are unknown: the sheet then keeps the app theme. */
+  hasGradient: boolean;
+};
 
-// Child sheets inherit the originating book color across root stack presentations.
-export const useBookDetailSheetBackground = () => useContext(BookDetailBackgroundContext);
+const BookSheetContext = createContext<BookSheet | null>(null);
 
-const BookDetailSheetNavigationTheme = ({ children }: { children: ReactNode }) => (
-  <ThemeProvider value={useNavigationTheme()}>{children}</ThemeProvider>
-);
+// Child sheets inherit the originating book's colors across root stack presentations.
+export const useBookSheetPaletteKey = () => useContext(BookSheetContext)?.paletteKey;
+
+const useHasGradient = () => useContext(BookSheetContext)?.hasGradient ?? false;
+
+/** Fill for a sheet's root view: see-through when the book's gradient is behind it. */
+export const useSheetBackgroundColor = () => {
+  const { bg } = useThemeColors();
+  return useHasGradient() ? "transparent" : bg;
+};
 
 /**
  * Colors for a sheet's own title bar. It normally stands out as a card; in a sheet
- * opened from book details it continues the sheet background and its buttons stand out.
+ * opened from book details the gradient continues behind it and its buttons stand out.
  */
 export const useSheetHeaderColors = () => {
   const { bg, surface } = useThemeColors();
-  return useBookDetailSheetBackground()
-    ? { headerBackground: bg, headerControl: surface }
+  return useHasGradient()
+    ? { headerBackground: "transparent", headerControl: surface }
     : { headerBackground: surface, headerControl: bg };
 };
 
-const BookColoredSheet = ({ background, children }: { background: string; children: ReactNode }) => {
-  const mode = useIsDarkTheme() ? "dark" : "light";
-  const { accent } = useThemeColors();
-  const colors = useMemo(
-    () => resolveBookDetailSheetColors(primaryColorForMode(background, mode), mode, accent),
-    [accent, background, mode],
+/** Nested stacks paint the navigation theme's background, which would hide the gradient. */
+const BookSheetNavigationTheme = ({ children }: { children: ReactNode }) => {
+  const theme = useNavigationTheme();
+  const hasGradient = useHasGradient();
+  const value = useMemo(
+    () =>
+      hasGradient ? { ...theme, colors: { ...theme.colors, background: "transparent" } } : theme,
+    [hasGradient, theme],
   );
-  const variables = useMemo(
-    () => ({
+  return <ThemeProvider value={value}>{children}</ThemeProvider>;
+};
+
+const NO_VARIABLES = {};
+
+/** Roughly a sheet's native title bar; the gradient starts below it. */
+const NATIVE_HEADER_HEIGHT = 70;
+
+type Props = {
+  children: ReactNode;
+  /** Set for sheets that show the native title bar rather than drawing their own. */
+  nativeHeader?: boolean;
+};
+
+const BookColoredSheet = ({ paletteKey, nativeHeader, children }: Props & { paletteKey: string }) => {
+  const mode = useIsDarkTheme() ? "dark" : "light";
+  const { accent, bg } = useThemeColors();
+  const { width, height } = useWindowDimensions();
+  const palette = useCachedCoverPalette(paletteKey);
+  const hasGradient = palette !== null;
+
+  const variables = useMemo(() => {
+    if (!palette) return NO_VARIABLES;
+    const colors = resolveBookDetailSheetColors(palette, mode, bg, accent);
+    return {
       "--color-bg": colors.bg,
       "--color-surface": colors.surface,
       "--color-text-muted": colors.textMuted,
       "--color-border": colors.border,
       "--color-accent": colors.accent,
       "--color-accent-foreground": colors.accentForeground,
-    }),
-    [colors],
-  );
+    };
+  }, [accent, bg, mode, palette]);
+  const sheet = useMemo(() => ({ paletteKey, hasGradient }), [hasGradient, paletteKey]);
 
   return (
-    <BookDetailBackgroundContext.Provider value={colors.bg}>
+    <BookSheetContext.Provider value={sheet}>
       <ScopedVariables variables={variables}>
-        <Stack.Screen
-          options={{
-            contentStyle: { backgroundColor: colors.bg },
-            headerStyle: { backgroundColor: colors.bg },
-            headerShadowVisible: false,
-          }}
-        />
-        <BookDetailSheetNavigationTheme>{children}</BookDetailSheetNavigationTheme>
+        {palette ? (
+          <Stack.Screen
+            options={{
+              // A style on the sheet itself: a backdrop view would sit between the sheet
+              // and its scroll view, which UIKit needs to find to resize the sheet.
+              contentStyle: {
+                backgroundColor: palette.colors[0],
+                ...linearBackgroundStyle(
+                  palette,
+                  bg,
+                  { width, height },
+                  nativeHeader ? NATIVE_HEADER_HEIGHT : 0,
+                ),
+              },
+              // Opaque: lists scroll underneath it.
+              headerStyle: { backgroundColor: palette.colors[0] },
+              headerShadowVisible: false,
+            }}
+          />
+        ) : null}
+        <BookSheetNavigationTheme>{children}</BookSheetNavigationTheme>
       </ScopedVariables>
-    </BookDetailBackgroundContext.Provider>
+    </BookSheetContext.Provider>
   );
 };
 
-export const BookDetailSheetTheme = ({ children }: { children: ReactNode }) => {
-  const { bookDetailBackground } = useLocalSearchParams<{ bookDetailBackground?: string }>();
-  if (typeof bookDetailBackground !== "string" || !/^#[0-9a-f]{6}$/i.test(bookDetailBackground)) {
-    return children;
-  }
+export const BookDetailSheetTheme = ({ children, nativeHeader = false }: Props) => {
+  const { bookPaletteKey } = useLocalSearchParams<{ bookPaletteKey?: string }>();
+  if (typeof bookPaletteKey !== "string" || !bookPaletteKey) return children;
 
-  return <BookColoredSheet background={bookDetailBackground}>{children}</BookColoredSheet>;
+  return (
+    <BookColoredSheet paletteKey={bookPaletteKey} nativeHeader={nativeHeader}>
+      {children}
+    </BookColoredSheet>
+  );
 };

@@ -1,3 +1,4 @@
+import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import {
   ZOOM_SPANS_SECONDS,
   type BookmarkSheetKind,
@@ -103,6 +104,7 @@ export const BookmarkSheetView = ({
   actions: BookmarkSheetViewActions;
 }) => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const insets = useSafeAreaInsets();
   const isDark = useIsDarkTheme();
   const dangerColor = useDangerColor();
@@ -545,7 +547,7 @@ export const BookmarkSheetView = ({
           >
             <Text
               style={{
-                color: selected ? themeColors.surface : themeColors.textMuted,
+                color: selected ? themeColors.bg : themeColors.textMuted,
                 fontSize: 12,
                 fontWeight: "700",
               }}
@@ -647,7 +649,7 @@ export const BookmarkSheetView = ({
 
   if (model.unavailableMessage) {
     return (
-      <View style={{ flex: 1, padding: 16, gap: 16, backgroundColor: themeColors.bg }}>
+      <View style={{ flex: 1, padding: 16, gap: 16, backgroundColor: sheetBackground }}>
         {renderHeader()}
         <Text style={{ color: themeColors.textMuted, fontSize: 14 }}>{model.unavailableMessage}</Text>
       </View>
@@ -656,7 +658,7 @@ export const BookmarkSheetView = ({
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: themeColors.bg }}
+      style={{ flex: 1, backgroundColor: sheetBackground }}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
       // The note sits at the bottom of a tall sheet: inset the scroll content by the

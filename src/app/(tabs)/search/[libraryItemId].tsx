@@ -1,4 +1,5 @@
 import { LibraryItemScreen } from "@/components/detail/library-item-screen";
+import { getCoverPaletteKey } from "@/cover-palette/cover-palette-store";
 import { OPEN_DOWNLOAD_SHEET_PARAM } from "@/navigation/book-links";
 import { useActiveLibraryExperience } from "@/auth/active-library-experience";
 import { router, useLocalSearchParams } from "expo-router";
@@ -29,7 +30,11 @@ const SearchItem = () => {
       router.setParams({ [OPEN_DOWNLOAD_SHEET_PARAM]: "" });
       router.push({
         pathname: "/book-downloads",
-        params: { libraryItemId, sourceBookRoute: "search" },
+        params: {
+          libraryItemId,
+          sourceBookRoute: "search",
+          bookPaletteKey: getCoverPaletteKey({ libraryItemId }),
+        },
       });
     }, 0);
 

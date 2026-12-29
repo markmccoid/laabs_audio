@@ -3,7 +3,13 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useState } from "react";
 import { StyleSheet } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
-import type { CoverBackgroundPalette } from "./palette";
+import {
+  BACKGROUND_STOPS,
+  GLOW_END,
+  GLOW_OPACITY,
+  withAlpha,
+  type CoverBackgroundPalette,
+} from "./palette";
 
 type Props = {
   palette: CoverBackgroundPalette | null;
@@ -14,11 +20,6 @@ type Props = {
   /** Mesh only: let the gradient drift (e.g. while audio is playing). */
   animated?: boolean;
 };
-
-const withAlpha = (hex: string, alpha: number) =>
-  `${hex}${Math.round(alpha * 255)
-    .toString(16)
-    .padStart(2, "0")}`;
 
 /**
  * Full-bleed cover-colored background. Renders nothing until the palette is known.
@@ -54,16 +55,16 @@ export const CoverPaletteBackground = ({
     <Animated.View entering={entering} pointerEvents="none" style={StyleSheet.absoluteFill}>
       <LinearGradient
         colors={[primary, secondary, baseColor]}
-        locations={[0, 0.38, 0.8]}
+        locations={BACKGROUND_STOPS}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
       {/* A soft accent glow from the top-right corner keeps it from reading as a flat band. */}
       <LinearGradient
-        colors={[withAlpha(accent, 0.4), withAlpha(accent, 0)]}
+        colors={[withAlpha(accent, GLOW_OPACITY), withAlpha(accent, 0)]}
         start={{ x: 1, y: 0 }}
-        end={{ x: 0.35, y: 0.45 }}
+        end={GLOW_END}
         style={StyleSheet.absoluteFill}
       />
     </Animated.View>

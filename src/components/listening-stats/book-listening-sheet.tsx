@@ -1,3 +1,4 @@
+import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import { useLocalSearchParams } from "expo-router";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
@@ -26,6 +27,7 @@ const NO_CHAPTERS: SessionChapter[] = [];
 
 export const BookListeningSheet = () => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     libraryItemId?: string;
@@ -60,7 +62,7 @@ export const BookListeningSheet = () => {
     : [];
 
   return (
-    <View collapsable={false} style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    <View collapsable={false} style={{ flex: 1, backgroundColor: sheetBackground }}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{ padding: 16, paddingBottom: insets.bottom + 24, gap: 20 }}

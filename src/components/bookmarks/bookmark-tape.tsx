@@ -1131,7 +1131,7 @@ export const BookmarkTape = ({
           >
             <Text
               style={{
-                color: colors.surface,
+                color: colors.bg,
                 fontSize: 13,
                 fontWeight: "700",
                 fontVariant: ["tabular-nums"],

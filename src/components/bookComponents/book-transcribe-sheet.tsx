@@ -1,3 +1,4 @@
+import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import { useGetItemDetails } from "@/hooks/abs-data-hooks";
 import { transcriptionStore } from "@/store/transcription-store";
 import { useThemeColors } from "@/theme/use-app-theme";
@@ -42,6 +43,7 @@ const resolveParam = (value: string | string[] | undefined) =>
 
 export const BookTranscribeSheet = () => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const insets = useSafeAreaInsets();
   const { libraryItemId: libraryItemIdParam } = useLocalSearchParams<{
     libraryItemId?: string | string[];
@@ -101,7 +103,7 @@ export const BookTranscribeSheet = () => {
         automaticallyAdjustContentInsets={false}
         automaticallyAdjustsScrollIndicatorInsets={false}
         contentContainerStyle={{
-          backgroundColor: themeColors.bg,
+          backgroundColor: sheetBackground,
           flexGrow: 1,
           paddingHorizontal: 16,
           paddingTop: 35,
