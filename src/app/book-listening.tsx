@@ -2,7 +2,7 @@ import { BookDetailSheetTheme } from "@/components/bookComponents/book-detail-sh
 import { BookListeningSheet } from "@/components/listening-stats/book-listening-sheet";
 
 const BookListeningRoute = () => (
-  <BookDetailSheetTheme>
+  <BookDetailSheetTheme nativeHeader>
     <BookListeningSheet />
   </BookDetailSheetTheme>
 );

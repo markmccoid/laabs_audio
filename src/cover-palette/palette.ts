@@ -212,17 +212,6 @@ const SLOTS: Record<ThemeMode, [Slot, Slot, Slot, Slot]> = {
   ],
 };
 
-/** The same primary background color for the given theme, whichever theme `hex` was built for. */
-export const primaryColorForMode = (hex: string, mode: ThemeMode) => {
-  const lab = hexToOklab(hex);
-  if (!lab) return hex;
-  const [l, a, b] = lab;
-  const midpoint = (SLOTS.light[0].lightness + SLOTS.dark[0].lightness) / 2;
-  if (l > midpoint === (mode === "light")) return hex;
-  const { lightness, maxChroma } = SLOTS[mode][0];
-  return oklchToHex(lightness, Math.min(Math.hypot(a, b), maxChroma), Math.atan2(b, a));
-};
-
 const DEEP_SLOT: Slot = { lightness: 0.31, maxChroma: 0.075 };
 
 /** Hue distance in radians, 0..π. */
@@ -296,6 +285,56 @@ export const buildBackgroundPalette = (
   );
 
   return { colors, deep, dominant, isNeutral: false };
+};
+
+// ---------------------------------------------------------------------------
+// Linear background layout, shared by the book page and the sheets opened from it
+
+/** Where primary, secondary and the screen's base color sit, as fractions of the height. */
+export const BACKGROUND_STOPS = [0, 0.38, 0.8] as const;
+/** The accent glow runs from the top-right corner to this point. */
+export const GLOW_END = { x: 0.35, y: 0.45 } as const;
+export const GLOW_OPACITY = 0.4;
+
+export const withAlpha = (hex: string, alpha: number) =>
+  `${hex}${Math.round(alpha * 255)
+    .toString(16)
+    .padStart(2, "0")}`;
+
+/**
+ * The linear background as view styles, for surfaces that can only take a style.
+ * Sized for a full screen, so a sheet shows the same gradient as the page and it stays
+ * put while the sheet is dragged between heights. (Stops past the end of a shorter
+ * gradient would not work instead: iOS clamps them to its edge.)
+ *
+ * `solidTop` keeps that many points at the top in the primary color, without the glow,
+ * to continue an opaque title bar.
+ */
+export const linearBackgroundStyle = (
+  { colors: [primary, secondary, accent] }: CoverBackgroundPalette,
+  baseColor: string,
+  { width, height }: { width: number; height: number },
+  solidTop = 0,
+) => {
+  const [, middle, end] = BACKGROUND_STOPS.map((stop) => Math.round(stop * height));
+  const layers = [
+    `linear-gradient(180deg, ${primary} ${solidTop}px, ${secondary} ${middle}px, ${baseColor} ${end}px)`,
+  ];
+  if (solidTop === 0) {
+    const glowX = (GLOW_END.x - 1) * width;
+    const glowY = GLOW_END.y * height;
+    // CSS angles run clockwise from straight up.
+    const glowAngle = (Math.atan2(glowX, -glowY) * 180) / Math.PI + 360;
+    const glowLength = Math.round(Math.hypot(glowX, glowY));
+    layers.unshift(
+      `linear-gradient(${glowAngle.toFixed(1)}deg, ${withAlpha(accent, GLOW_OPACITY)} 0px, ${withAlpha(accent, 0)} ${glowLength}px)`,
+    );
+  }
+  return {
+    backgroundImage: layers.join(", "),
+    backgroundSize: `100% ${Math.round(height)}px`,
+    backgroundRepeat: "no-repeat",
+  };
 };
 
 // ---------------------------------------------------------------------------

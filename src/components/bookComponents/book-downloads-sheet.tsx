@@ -1,3 +1,4 @@
+import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import { downloadsApi } from "@/api/downloads-api";
 import type { LibraryItemSummary } from "@/api/library-items-api";
 import { useCachedBookSummary, useGetItemDetails } from "@/hooks/abs-data-hooks";
@@ -32,6 +33,7 @@ const resolveParam = (value: string | string[] | undefined) =>
 
 export const BookDownloadsSheet = () => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const insets = useSafeAreaInsets();
   const {
     libraryItemId: libraryItemIdParam,
@@ -168,7 +170,7 @@ export const BookDownloadsSheet = () => {
       automaticallyAdjustContentInsets={false}
       automaticallyAdjustsScrollIndicatorInsets={false}
       contentContainerStyle={{
-        backgroundColor: themeColors.bg,
+        backgroundColor: sheetBackground,
         flexGrow: 1,
         paddingHorizontal: 16,
         paddingTop: 35,

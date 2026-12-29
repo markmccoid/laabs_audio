@@ -25,7 +25,7 @@ import {
 
 type Props = {
   libraryItemId: string | undefined;
-  bookDetailBackground?: string;
+  bookPaletteKey?: string;
   sourceTab: BookDetailRouteSource;
   totalAudioBytes: number | null;
 };
@@ -96,7 +96,7 @@ const DownloadRing = ({
 
 export const EditorialActionStrip = ({
   libraryItemId,
-  bookDetailBackground,
+  bookPaletteKey,
   sourceTab,
   totalAudioBytes,
 }: Props) => {
@@ -143,7 +143,7 @@ export const EditorialActionStrip = ({
     if (!libraryItemId || isAnotherDownloadActive) return;
     router.push({
       pathname: "/book-downloads",
-      params: { libraryItemId, bookDetailBackground, sourceBookRoute: sourceTab },
+      params: { libraryItemId, bookPaletteKey, sourceBookRoute: sourceTab },
     });
   };
 
@@ -151,7 +151,7 @@ export const EditorialActionStrip = ({
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-bookmarks",
-      params: { libraryItemId, bookDetailBackground },
+      params: { libraryItemId, bookPaletteKey },
     });
   };
 
@@ -159,7 +159,7 @@ export const EditorialActionStrip = ({
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-bookshelves",
-      params: { libraryItemId, bookDetailBackground },
+      params: { libraryItemId, bookPaletteKey },
     });
   };
 

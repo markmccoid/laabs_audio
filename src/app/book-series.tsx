@@ -3,7 +3,7 @@ import { BookSeriesSheet } from "@/components/bookComponents/book-series-sheet";
 
 const BookSeriesRoute = () => {
   return (
-    <BookDetailSheetTheme>
+    <BookDetailSheetTheme nativeHeader>
       <BookSeriesSheet />
     </BookDetailSheetTheme>
   );

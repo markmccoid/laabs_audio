@@ -38,7 +38,7 @@ export const describeBookOutcome = (
 
 type Props = {
   libraryItemId: string | undefined;
-  bookDetailBackground?: string;
+  bookPaletteKey?: string;
   positionSeconds: number;
   durationSeconds: number;
   isFinished: boolean;
@@ -48,7 +48,7 @@ type Props = {
 /** The book page's listening summary. Shows nothing until the book has been listened to. */
 export const BookListeningCard = ({
   libraryItemId,
-  bookDetailBackground,
+  bookPaletteKey,
   positionSeconds,
   durationSeconds,
   isFinished,
@@ -90,7 +90,7 @@ export const BookListeningCard = ({
             pathname: "/book-listening",
             params: {
               libraryItemId,
-              bookDetailBackground,
+              bookPaletteKey,
               positionSeconds: String(Math.floor(positionSeconds)),
               durationSeconds: String(Math.floor(durationSeconds)),
               isFinished: isFinished ? "1" : "0",

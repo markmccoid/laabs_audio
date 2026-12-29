@@ -1,6 +1,6 @@
 import type { BookmarkViewRecord } from "@/bookmarks/bookmark-contracts";
 import type { TemporaryPlaybackStatus } from "@/player";
-import { useSheetHeaderColors } from "@/components/bookComponents/book-detail-sheet-theme";
+import { useSheetBackgroundColor, useSheetHeaderColors } from "@/components/bookComponents/book-detail-sheet-theme";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
 import { MenuView, type MenuAction, type NativeActionEvent } from "@expo/ui/community/menu";
@@ -69,6 +69,7 @@ export const BookmarkListView = ({
   headerAccessory?: ReactNode;
 }) => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const { headerBackground, headerControl } = useSheetHeaderColors();
   const insets = useSafeAreaInsets();
   const isPlayPending = model.pendingPlayId !== null;
@@ -118,7 +119,7 @@ export const BookmarkListView = ({
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }} collapsable={false}>
+    <View style={{ flex: 1, backgroundColor: sheetBackground }} collapsable={false}>
       <View
         collapsable={false}
         style={{

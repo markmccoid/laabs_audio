@@ -167,6 +167,10 @@ const currentAuth = () => {
   };
 };
 
+/** Names a cover's cached colors, so another screen can show them without the cover itself. */
+export const getCoverPaletteKey = (input: CoverPaletteInput) =>
+  resolveCoverPaletteRequest(input, currentAuth())?.key;
+
 /**
  * Starts extraction ahead of navigation (e.g. on press-in of a cover) so the
  * colors are usually ready before the zoom transition finishes.

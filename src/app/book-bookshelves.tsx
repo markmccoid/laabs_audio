@@ -3,7 +3,7 @@ import { BookBookshelvesSheet } from "@/components/bookComponents/book-bookshelv
 
 const BookBookshelvesRoute = () => {
   return (
-    <BookDetailSheetTheme>
+    <BookDetailSheetTheme nativeHeader>
       <BookBookshelvesSheet />
     </BookDetailSheetTheme>
   );

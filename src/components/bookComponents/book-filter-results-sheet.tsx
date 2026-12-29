@@ -1,3 +1,4 @@
+import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import { useAuthStore } from "@/auth/auth-store";
 import { LIBRARY_BOOK_ACTIONS } from "@/components/books/book-action-types";
 import {
@@ -50,6 +51,7 @@ const getFilterLabel = (filterType: FilterType) => {
 
 export const BookFilterResultsSheet = () => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const insets = useSafeAreaInsets();
   const [searchText, setSearchText] = useState("");
   const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
@@ -183,7 +185,7 @@ export const BookFilterResultsSheet = () => {
   const filterLabel = filterType ? getFilterLabel(filterType) : "Filter";
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    <View style={{ flex: 1, backgroundColor: sheetBackground }}>
       <Stack.Screen options={{ headerTitle: title }} />
       <Stack.SearchBar
         placement="inline"

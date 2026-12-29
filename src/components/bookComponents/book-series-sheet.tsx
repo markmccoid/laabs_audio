@@ -1,3 +1,4 @@
+import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import type { LibraryItemSummary } from "@/api/library-items-api";
 import {
   normalizeUserProgressByLibraryItemId,
@@ -29,6 +30,7 @@ const resolveParam = (value: string | string[] | undefined) =>
 
 export const BookSeriesSheet = () => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const insets = useSafeAreaInsets();
   const activeLibraryId = useAuthStore((state) => state.activeLibraryId);
   const activeLibraryUserKey = useAuthStore(
@@ -143,7 +145,7 @@ export const BookSeriesSheet = () => {
   );
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    <View style={{ flex: 1, backgroundColor: sheetBackground }}>
       <Stack.Screen options={{ headerTitle: seriesName }} />
 
       {!seriesId ? (

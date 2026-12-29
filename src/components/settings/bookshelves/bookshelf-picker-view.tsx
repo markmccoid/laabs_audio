@@ -1,3 +1,4 @@
+import { useSheetBackgroundColor } from "@/components/bookComponents/book-detail-sheet-theme";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { router, Stack } from "expo-router";
 import { SymbolView } from "expo-symbols";
@@ -80,12 +81,13 @@ export const BookshelfPickerView = ({
   onToggle,
 }: BookshelfPickerViewProps) => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const insets = useSafeAreaInsets();
 
   return (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
-      style={{ flex: 1, backgroundColor: themeColors.bg }}
+      style={{ flex: 1, backgroundColor: sheetBackground }}
       contentContainerStyle={{
         paddingHorizontal: 16,
         paddingTop: 12,

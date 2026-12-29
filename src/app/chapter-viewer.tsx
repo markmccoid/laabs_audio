@@ -1,4 +1,4 @@
-import { BookDetailSheetTheme, useSheetHeaderColors } from "@/components/bookComponents/book-detail-sheet-theme";
+import { BookDetailSheetTheme, useSheetBackgroundColor, useSheetHeaderColors } from "@/components/bookComponents/book-detail-sheet-theme";
 import { normalizeUserProgressByLibraryItemId } from "@/api/me-api";
 import { PlayerSheetTheme } from "@/components/main-player/player-sheet-theme";
 import { useGetItemDetails, useGetUserServerState } from "@/hooks/abs-data-hooks";
@@ -35,6 +35,7 @@ const findChapterForPosition = <T extends { startMs: number; endMs: number }>(
 
 const ChapterViewerSheet = () => {
   const themeColors = useThemeColors();
+  const sheetBackground = useSheetBackgroundColor();
   const { headerBackground, headerControl } = useSheetHeaderColors();
   const dangerColor = useDangerColor();
   const params = useLocalSearchParams<{ libraryItemId?: string | string[] }>();
@@ -169,7 +170,7 @@ const ChapterViewerSheet = () => {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: themeColors.bg }}>
+    <View style={{ flex: 1, backgroundColor: sheetBackground }}>
       <View
         style={{
           paddingHorizontal: 20,

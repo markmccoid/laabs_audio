@@ -3,7 +3,7 @@ import { BookFilterResultsSheet } from "@/components/bookComponents/book-filter-
 
 const BookFilterResultsRoute = () => {
   return (
-    <BookDetailSheetTheme>
+    <BookDetailSheetTheme nativeHeader>
       <BookFilterResultsSheet />
     </BookDetailSheetTheme>
   );

@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-28` `pending` - Sheets opened from book details show the same gradient as the book page, not one flat color.
+  - Open Download, Chapters, Bookmarks, Shelves and Series from a book with a two-color cover, at both sheet heights, in light and dark mode.
+  - Start a download, close the sheet and tap Open on the download message. The sheet should have the book's colors.
+
 - `2026-12-27` `pending` - Sheets opened from book details match the book page's background color, header included.
   - In light and dark mode, open Chapters, Bookmarks, Shelves, Download and Series from a book. Check the header and body are one color and the text is readable.
 

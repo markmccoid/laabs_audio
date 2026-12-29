@@ -13,6 +13,18 @@ import {
 } from "./cover-palette-store";
 import { buildBackgroundPalette, type CoverBackgroundPalette } from "./palette";
 
+/** Theme-shaped colors already extracted (or being extracted) for a palette key. */
+export const useCachedCoverPalette = (key: string | null): CoverBackgroundPalette | null => {
+  const isDark = useIsDarkTheme();
+  const { accent } = useThemeColors();
+  const swatches = useSyncExternalStore(subscribeCoverPalettes, () => getCachedSwatches(key));
+
+  return useMemo(
+    () => (swatches ? buildBackgroundPalette(swatches, isDark ? "dark" : "light", accent) : null),
+    [accent, isDark, swatches],
+  );
+};
+
 /**
  * Theme-shaped background colors for a cover. Returns null until the colors are
  * known (or when they cannot be extracted, e.g. on a build without the native
@@ -25,8 +37,6 @@ export const useCoverPalette = (
   const accessToken = useAuthStore((state) => state.accessToken);
   const serverUrl = useAuthStore((state) => state.serverUrl);
   const preferTokened = useSettingsStore((state) => state.useTokenWithCoverImages);
-  const isDark = useIsDarkTheme();
-  const { accent } = useThemeColors();
 
   const request = useMemo(
     () =>
@@ -50,8 +60,5 @@ export const useCoverPalette = (
     if (key) forgetFailedCoverPalette(key);
   });
 
-  return useMemo(
-    () => (swatches ? buildBackgroundPalette(swatches, isDark ? "dark" : "light", accent) : null),
-    [accent, isDark, swatches],
-  );
+  return useCachedCoverPalette(key);
 };

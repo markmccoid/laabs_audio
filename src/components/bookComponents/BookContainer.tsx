@@ -8,6 +8,7 @@ import { useCoverImageSource } from "@/components/images/cover-image";
 import { BookListeningCard } from "@/components/listening-stats/book-listening-card";
 import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
 import { CoverPaletteBackground } from "@/cover-palette/cover-palette-background";
+import { getCoverPaletteKey } from "@/cover-palette/cover-palette-store";
 import { useCoverPalette } from "@/cover-palette/use-cover-palette";
 import {
   useGetItemDetails,
@@ -270,7 +271,8 @@ const BookContainer = ({ libraryItemId }: Props) => {
     coverUri: coverURL,
     localCoverUri,
   });
-  const bookDetailBackground = coverPalette?.colors[0];
+  // The sheets opened from here use it to show the same gradient.
+  const bookPaletteKey = getCoverPaletteKey({ libraryItemId, coverUri: coverURL, localCoverUri });
   // The blurred-cover background stays as the fallback, and stays underneath when
   // the palette arrives after mount so the gradient fades in over it.
   const [paletteReadyOnMount] = useState(() => coverPalette != null);
@@ -388,7 +390,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
       params: {
         seriesId,
         seriesName,
-        bookDetailBackground,
+        bookPaletteKey,
         ...(libraryItemId ? { currentAudiobookId: libraryItemId } : {}),
         sourceTab,
       },
@@ -404,7 +406,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
       params: {
         filterType,
         filterValue,
-        bookDetailBackground,
+        bookPaletteKey,
         sourceTab,
       },
     });
@@ -414,7 +416,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
     if (!libraryItemId) return;
     router.push({
       pathname: "/book-downloads",
-      params: { libraryItemId, sourceBookRoute: sourceTab, bookDetailBackground },
+      params: { libraryItemId, sourceBookRoute: sourceTab, bookPaletteKey },
     });
   };
 
@@ -707,7 +709,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
             />
 
             <EditorialListeningBar
-              bookDetailBackground={bookDetailBackground}
+              bookPaletteKey={bookPaletteKey}
               libraryItemId={libraryItemId}
               openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
               playbackSourceLabel={playbackSourceLabel}
@@ -721,7 +723,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
             />
 
             <EditorialActionStrip
-              bookDetailBackground={bookDetailBackground}
+              bookPaletteKey={bookPaletteKey}
               libraryItemId={libraryItemId}
               sourceTab={sourceTab}
               totalAudioBytes={totalAudioBytes}
@@ -792,7 +794,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
 
               <BookQuickActions
                 libraryItemId={libraryItemId}
-                bookDetailBackground={bookDetailBackground}
+                bookPaletteKey={bookPaletteKey}
               />
             </View>
             <View className="h-[12]" />
@@ -893,7 +895,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
         )}
         {!isMissingFromCurrentLibrary && !hasItemLoadError && (
           <BookListeningCard
-            bookDetailBackground={bookDetailBackground}
+            bookPaletteKey={bookPaletteKey}
             libraryItemId={libraryItemId}
             positionSeconds={progressSeconds}
             durationSeconds={resolvedDurationSeconds}

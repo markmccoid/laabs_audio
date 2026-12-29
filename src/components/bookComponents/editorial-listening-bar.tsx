@@ -29,7 +29,7 @@ import {
 
 type Props = {
   libraryItemId: string | undefined;
-  bookDetailBackground?: string;
+  bookPaletteKey?: string;
   openPlayerOnPlaybackStart: boolean;
   playbackSourceLabel: PlaybackSourceBadge;
   chapters: Chapter[];
@@ -43,7 +43,7 @@ type Props = {
 
 export const EditorialListeningBar = ({
   libraryItemId,
-  bookDetailBackground,
+  bookPaletteKey,
   openPlayerOnPlaybackStart,
   playbackSourceLabel,
   chapters,
@@ -126,7 +126,7 @@ export const EditorialListeningBar = ({
     if (!libraryItemId) return;
     router.push({
       pathname: "/chapter-viewer",
-      params: { libraryItemId, bookDetailBackground },
+      params: { libraryItemId, bookPaletteKey },
     });
   };
 
