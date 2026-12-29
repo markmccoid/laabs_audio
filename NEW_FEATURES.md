@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-29` `pending` - The download sheet is one card that follows the book: not downloaded, queued, downloading, failed or on this device.
+  - Open the sheet in each state. A queued book says how many are ahead of it; a running one shows percent, size and files done.
+  - Turn on airplane mode mid-download. The sheet should say it is waiting for a connection, then carry on.
+  - Tick "Also transcribe after download" before or during a download, then reopen the sheet. The choice should still be there.
+  - With several downloads, tap "Show all downloads" to switch to the queue.
+
 - `2026-12-29` `pending` - See and manage downloads from anywhere: covers show each book's download state, and a floating button opens the queue.
   - Queue three books. Their covers show a clock while waiting, a filling ring while downloading and a cloud when done. Check Home, Lists, Search, the book page and related books.
   - Tap the round button above the mini player. Remove a waiting book, cancel the running one, and tap a book to open its page.

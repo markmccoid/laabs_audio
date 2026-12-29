@@ -1,136 +1,168 @@
 import type { LibraryItemSummary } from "@/api/library-items-api";
-import { getBookTranscriptStatus } from "@/data/sqlite/shadow-db-transcripts";
-import { exportTranscriptEpub, TranscriptEpubExportError } from "@/sharing/transcript-epub-export";
+import { DownloadRing } from "@/components/downloads/download-ring";
+import { cancelBookDownload, enqueueBookDownload, retryBookDownload } from "@/downloads/book-downloads";
+import { useDownloadBlockReason } from "@/downloads/download-conditions";
+import { describeDownload } from "@/downloads/download-status";
+import {
+  useBookDownloadItem,
+  useDownloadProgress,
+  useDownloadQueueItems,
+} from "@/downloads/use-book-download";
+import type { BookDetailRouteSource } from "@/navigation/book-links";
+import { playerService } from "@/player";
 import {
   selectIsBookFullyDownloaded,
   useDeviceBooksActions,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
-import type { BookDetailRouteSource } from "@/navigation/book-links";
-import { playerService } from "@/player";
 import { useThemeColors } from "@/theme/use-app-theme";
-import { cancelBookDownload, enqueueBookDownload, retryBookDownload } from "@/downloads/book-downloads";
-import { useDownloadBlockReason } from "@/downloads/download-conditions";
-import { DOWNLOAD_BLOCK_LABELS } from "@/downloads/download-labels";
-import { useBookDownloadItem, useDownloadProgress } from "@/downloads/use-book-download";
+import { formatBytes } from "@/utils/formatUtils";
 import { router } from "expo-router";
-import { Alert, Pressable, Text, View } from "react-native";
-import { toast } from "react-native-sonner";
+import { SymbolView, type SFSymbol } from "expo-symbols";
+import type { ReactNode } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { confirmTranscriptBeforeDelete } from "./confirm-transcript-delete";
 
-const formatPercent = (value: number | undefined) => {
-  if (!Number.isFinite(value)) return "0%";
-  return `${Math.max(0, Math.min(100, value as number))}%`;
-};
-
-/**
- * Ask the user what should happen to this book's Book Transcript before its
- * download is deleted — the Transcript dies with the download (CONTEXT.md
- * lifetime rule), so a complete transcript gets one last Transcript EPUB Export
- * offer. Resolves `true` when the deletion should go ahead.
- *
- * Dismissing the iOS share sheet is NOT a cancellation: only an export FAILURE
- * sends the user back to the choice.
- */
-const confirmTranscriptBeforeDelete = async (libraryItemId: string): Promise<boolean> => {
-  const transcript = await getBookTranscriptStatus(libraryItemId).catch(() => null);
-  if (!transcript) return true;
-
-  if (transcript.status === "in_progress") {
-    return new Promise<boolean>((resolve) => {
-      Alert.alert(
-        "Stop transcription?",
-        "Deleting will stop and discard the in-progress transcription for this book.",
-        [
-          { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-          { text: "Continue", style: "destructive", onPress: () => resolve(true) },
-        ],
-        { cancelable: true, onDismiss: () => resolve(false) },
-      );
-    });
-  }
-
-  if (transcript.status !== "complete") return true;
-
-  return new Promise<boolean>((resolve) => {
-    Alert.alert(
-      "Delete transcript too?",
-      "Removing this download also removes its transcript. Export it as an EPUB first?",
-      [
-        {
-          text: "Export EPUB then delete",
-          onPress: () => {
-            void exportTranscriptEpub({ libraryItemId })
-              .then(() => resolve(true))
-              .catch(async (error: unknown) => {
-                toast.error("Export failed", {
-                  description:
-                    error instanceof TranscriptEpubExportError || error instanceof Error
-                      ? error.message
-                      : undefined,
-                });
-                // Export failed — re-ask rather than silently destroying the transcript.
-                resolve(await confirmTranscriptBeforeDelete(libraryItemId));
-              });
-          },
-        },
-        {
-          text: "Delete without exporting",
-          style: "destructive",
-          onPress: () => resolve(true),
-        },
-        { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) },
-    );
-  });
-};
+const FAILED_COLOR = "#c2410c";
+const STATUS_SIZE = 56;
 
 type Props = {
   libraryItemId?: string;
   summary?: LibraryItemSummary | null;
-  context?: "inline" | "sheet";
   sourceBookRoute?: BookDetailRouteSource | null;
+  fileCount: number;
+  /** Null when the server does not report sizes, or they are still loading. */
+  totalBytes: number | null;
   /** Set when the book should also be transcribed once it has downloaded. */
   transcribeLocale?: string | null;
+  /** Options that belong to the download, shown under its buttons. */
+  children?: ReactNode;
 };
 
+type DownloadState = "available" | "queued" | "downloading" | "failed" | "downloaded";
+
+const ActionButton = ({
+  label,
+  onPress,
+  tone = "secondary",
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  tone?: "primary" | "secondary" | "destructive";
+  disabled?: boolean;
+}) => {
+  const themeColors = useThemeColors();
+  const isPrimary = tone === "primary";
+  return (
+    <Pressable
+      accessibilityRole="button"
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flex: 1,
+        minHeight: 44,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingHorizontal: 12,
+        borderRadius: 12,
+        borderCurve: "continuous",
+        borderWidth: isPrimary ? 0 : 1,
+        borderColor: themeColors.border,
+        backgroundColor: isPrimary ? themeColors.accent : themeColors.bg,
+        opacity: disabled ? 0.6 : pressed ? 0.85 : 1,
+      })}
+    >
+      <Text
+        style={{
+          fontSize: 15,
+          fontWeight: "600",
+          color: isPrimary
+            ? themeColors.accentForeground
+            : tone === "destructive"
+              ? FAILED_COLOR
+              : themeColors.text,
+        }}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+};
+
+const StatusSymbol = ({ name, color }: { name: SFSymbol; color: string }) => {
+  const themeColors = useThemeColors();
+  return (
+    <View
+      style={{
+        width: STATUS_SIZE,
+        height: STATUS_SIZE,
+        borderRadius: STATUS_SIZE / 2,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: themeColors.bg,
+      }}
+    >
+      <SymbolView name={name} size={26} tintColor={color} />
+    </View>
+  );
+};
+
+/** One card for everything about a book's download; its content follows the book's state. */
 const DownloadControls = ({
   libraryItemId,
   summary,
-  context = "inline",
-  sourceBookRoute,
+  sourceBookRoute = null,
+  fileCount,
+  totalBytes,
   transcribeLocale = null,
+  children,
 }: Props) => {
   const themeColors = useThemeColors();
   const { deleteDownloadedBookData } = useDeviceBooksActions();
-  const isDownloaded = useDeviceBooksStore((state) => {
-    if (!libraryItemId) return false;
-    return selectIsBookFullyDownloaded(state, libraryItemId);
-  });
+  const isDownloaded = useDeviceBooksStore((state) =>
+    libraryItemId ? selectIsBookFullyDownloaded(state, libraryItemId) : false,
+  );
   const item = useBookDownloadItem(libraryItemId);
   const progress = useDownloadProgress(item?.id);
   const blockReason = useDownloadBlockReason();
-  const hasFailed = item?.status === "failed";
-  const showDownloadingState = Boolean(item) && !hasFailed && !isDownloaded;
-  const isBookDownloadsSheet = context === "sheet";
-  const progressValue = progress?.percent ?? 0;
+  const queueItems = useDownloadQueueItems();
+
+  const state: DownloadState = isDownloaded ? "downloaded" : (item?.status ?? "available");
   const isCancelling = progress?.phase === "cancelling";
-  const statusLabel = isCancelling
-    ? "Cancelling download..."
-    : progress?.phase === "finalizing"
-      ? "Finishing up..."
-      : item?.status === "downloading"
-        ? "Downloading"
-        : blockReason
-          ? DOWNLOAD_BLOCK_LABELS[blockReason]
-          : "Waiting for its turn";
+  const percent = progress?.percent ?? 0;
+  const size = [
+    totalBytes ? formatBytes(totalBytes) : null,
+    fileCount > 0 ? `${fileCount} ${fileCount === 1 ? "file" : "files"}` : null,
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
+  const waiting = queueItems.filter((other) => other.status !== "failed");
+  const booksAhead = waiting.findIndex((other) => other.id === item?.id);
+
+  const title = {
+    available: "Listen offline",
+    queued: "Queued",
+    downloading: "Downloading",
+    failed: "Download failed",
+    downloaded: "On this device",
+  }[state];
+  const detail = (() => {
+    if (state === "available") return size || "Save this book to this device.";
+    if (state === "downloaded") return [size, "Plays without a connection"].filter(Boolean).join("\n");
+    if (!item) return "";
+    const status = describeDownload(item, progress, blockReason);
+    if (state === "queued" && !blockReason && booksAhead > 0) {
+      return booksAhead === 1 ? "Next, after the current book" : `${booksAhead} books ahead of it`;
+    }
+    if (state === "downloading" && progress?.phase === "downloading" && progress.totalBytes) {
+      return `${status}\n${progress.completedFiles} of ${progress.totalFiles} files done`;
+    }
+    return status;
+  })();
 
   const handleDownload = () => {
     if (!libraryItemId) return;
-    if (item) {
-      retryBookDownload(item.id);
-      return;
-    }
     enqueueBookDownload({
       libraryItemId,
       title: summary?.title,
@@ -138,6 +170,10 @@ const DownloadControls = ({
       sourceBookRoute,
       transcribeLocale,
     });
+  };
+
+  const handleCancel = () => {
+    if (item) void cancelBookDownload(item.id);
   };
 
   const handleDelete = async () => {
@@ -148,14 +184,11 @@ const DownloadControls = ({
     const playbackSnapshot = await playerService.prepareForDownloadedBookDeletion(libraryItemId);
     await deleteDownloadedBookData(libraryItemId);
     await playerService.resumeAfterDownloadedBookDeletion(playbackSnapshot);
-    if (isBookDownloadsSheet) {
-      router.back();
-    }
+    router.back();
   };
 
   return (
     <View
-      className="z-10"
       style={{
         borderRadius: 20,
         borderCurve: "continuous",
@@ -163,166 +196,113 @@ const DownloadControls = ({
         borderColor: themeColors.border,
         backgroundColor: themeColors.surface,
         padding: 16,
-        gap: 10,
-        boxShadow: "0 10px 22px rgba(15, 23, 42, 0.1)",
+        gap: 16,
       }}
     >
-      <Text selectable style={{ fontSize: 16, fontWeight: "600", color: themeColors.text }}>
-        {!showDownloadingState
-          ? "Offline Download"
-          : item?.status === "downloading"
-            ? "Download in Progress"
-            : "Queued"}
-      </Text>
-      {!showDownloadingState ? (
-        <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
-          {isDownloaded
-            ? "Downloaded and ready for offline playback."
-            : hasFailed
-              ? `Download failed. ${item?.failure?.message ?? ""}`.trim()
-              : "Download this book for offline playback."}
-        </Text>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+        {state === "downloading" ? (
+          <View style={{ alignItems: "center", justifyContent: "center" }}>
+            <DownloadRing
+              percent={percent}
+              size={STATUS_SIZE}
+              strokeWidth={5}
+              color={themeColors.accent}
+              trackColor={themeColors.border}
+            />
+            <Text
+              maxFontSizeMultiplier={1}
+              style={{
+                position: "absolute",
+                color: themeColors.text,
+                fontSize: 14,
+                fontWeight: "700",
+                fontVariant: ["tabular-nums"],
+              }}
+            >
+              {percent}%
+            </Text>
+          </View>
+        ) : state === "failed" ? (
+          <StatusSymbol name="exclamationmark.triangle.fill" color={FAILED_COLOR} />
+        ) : state === "queued" ? (
+          <StatusSymbol name="clock" color={themeColors.accent} />
+        ) : state === "downloaded" ? (
+          <StatusSymbol name="checkmark.icloud.fill" color={themeColors.accent} />
+        ) : (
+          <StatusSymbol name="icloud.and.arrow.down" color={themeColors.accent} />
+        )}
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text selectable style={{ color: themeColors.text, fontSize: 18, fontWeight: "700" }}>
+            {title}
+          </Text>
+          <Text
+            selectable
+            style={{
+              color: themeColors.textMuted,
+              fontSize: 14,
+              lineHeight: 19,
+              fontVariant: ["tabular-nums"],
+            }}
+          >
+            {detail}
+          </Text>
+        </View>
+      </View>
+
+      <View style={{ flexDirection: "row", gap: 10 }}>
+        {state === "available" ? (
+          <ActionButton label="Download" tone="primary" onPress={handleDownload} />
+        ) : state === "downloading" ? (
+          <ActionButton
+            label={isCancelling ? "Cancelling…" : "Cancel Download"}
+            disabled={isCancelling}
+            onPress={handleCancel}
+          />
+        ) : state === "queued" ? (
+          <ActionButton label="Remove from Queue" onPress={handleCancel} />
+        ) : state === "failed" ? (
+          <>
+            <ActionButton label="Remove" onPress={handleCancel} />
+            <ActionButton
+              label="Try Again"
+              tone="primary"
+              onPress={() => item && retryBookDownload(item.id)}
+            />
+          </>
+        ) : (
+          <ActionButton
+            label="Remove Download"
+            tone="destructive"
+            onPress={() => void handleDelete()}
+          />
+        )}
+      </View>
+
+      {item && queueItems.length > 1 ? (
+        <Pressable
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={() => router.replace("/download-queue")}
+          style={({ pressed }) => ({ alignSelf: "center", opacity: pressed ? 0.6 : 1 })}
+        >
+          <Text style={{ color: themeColors.accent, fontSize: 14, fontWeight: "600" }}>
+            {`Show all ${queueItems.length} downloads`}
+          </Text>
+        </Pressable>
       ) : null}
 
-      {showDownloadingState ? (
-        <View style={{ gap: 10 }}>
-          <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 12 }}>
-            <Text
-              selectable
-              numberOfLines={2}
-              ellipsizeMode="middle"
-              style={{
-                flex: 1,
-                fontSize: 15,
-                fontWeight: "700",
-                color: themeColors.text,
-              }}
-            >
-              {statusLabel}
-            </Text>
-            <Text
-              selectable
-              style={{
-                fontSize: 16,
-                fontWeight: "800",
-                color: themeColors.text,
-              }}
-            >
-              {formatPercent(progressValue)}
-            </Text>
-          </View>
-          <View
-            style={{
-              height: 6,
-              width: "100%",
-              borderRadius: 999,
-              backgroundColor: themeColors.border,
-            }}
-          >
-            <View
-              style={{
-                height: 6,
-                borderRadius: 999,
-                backgroundColor: themeColors.accent,
-                width: `${progressValue}%`,
-              }}
-            />
-          </View>
-          {progress && progress.totalFiles > 0 ? (
-            <Text
-              selectable
-              style={{ fontSize: 14, fontWeight: "600", color: themeColors.textMuted }}
-            >
-              {`${progress.completedFiles} of ${progress.totalFiles} files done`}
-            </Text>
-          ) : null}
-          <Pressable
-            onPress={() => {
-              if (item) void cancelBookDownload(item.id);
-            }}
-            disabled={isCancelling}
-            style={({ pressed }) => ({
-              borderRadius: 12,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: themeColors.border,
-              paddingVertical: 8,
-              opacity: isCancelling ? 0.6 : pressed ? 0.8 : 1,
-              backgroundColor: themeColors.bg,
-            })}
-          >
-            <Text
-              selectable
-              style={{
-                textAlign: "center",
-                fontSize: 13,
-                fontWeight: "600",
-                color: themeColors.text,
-              }}
-            >
-              {isCancelling
-                ? "Cancelling..."
-                : item?.status === "downloading"
-                  ? "Cancel Download"
-                  : "Remove from Queue"}
-            </Text>
-          </Pressable>
+      {children ? (
+        <View
+          style={{
+            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopColor: themeColors.border,
+            paddingTop: 14,
+            gap: 10,
+          }}
+        >
+          {children}
         </View>
-      ) : isDownloaded ? (
-        <View style={{ gap: 8 }}>
-          <Pressable
-            onPress={() => {
-              void handleDelete();
-            }}
-            style={({ pressed }) => ({
-              borderRadius: 12,
-              borderCurve: "continuous",
-              borderWidth: 1,
-              borderColor: themeColors.border,
-              paddingVertical: 8,
-              opacity: pressed ? 0.8 : 1,
-              backgroundColor: themeColors.bg,
-            })}
-          >
-            <Text
-              selectable
-              style={{
-                textAlign: "center",
-                fontSize: 13,
-                fontWeight: "600",
-                color: themeColors.text,
-              }}
-            >
-              Remove Download
-            </Text>
-          </Pressable>
-        </View>
-      ) : (
-        <View style={{ gap: 8 }}>
-          <Pressable
-            onPress={handleDownload}
-            style={({ pressed }) => ({
-              borderRadius: 12,
-              borderCurve: "continuous",
-              paddingVertical: 10,
-              backgroundColor: themeColors.accent,
-              opacity: pressed ? 0.85 : 1,
-            })}
-          >
-            <Text
-              selectable
-              style={{
-                textAlign: "center",
-                fontSize: 13,
-                fontWeight: "600",
-                color: themeColors.accentForeground,
-              }}
-            >
-              {hasFailed ? "Try Again" : "Download Book"}
-            </Text>
-          </Pressable>
-        </View>
-      )}
+      ) : null}
     </View>
   );
 };
