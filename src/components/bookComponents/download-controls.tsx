@@ -155,7 +155,8 @@ const DownloadControls = ({
     if (state === "queued" && !blockReason && booksAhead > 0) {
       return booksAhead === 1 ? "Next, after the current book" : `${booksAhead} books ahead of it`;
     }
-    if (state === "downloading" && progress?.phase === "downloading" && progress.totalBytes) {
+    const showsFiles = progress?.phase === "downloading" && progress.totalFiles > 1;
+    if (state === "downloading" && !blockReason && progress?.totalBytes && showsFiles) {
       return `${status}\n${progress.completedFiles} of ${progress.totalFiles} files done`;
     }
     return status;
