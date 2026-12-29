@@ -18,5 +18,5 @@ export const describeDownload = (
   if (progress.phase === "finalizing") return "Finishing up…";
   return progress.totalBytes
     ? `${formatBytes(progress.receivedBytes)} of ${formatBytes(progress.totalBytes)}`
-    : `${progress.completedFiles} of ${progress.totalFiles} files`;
+    : `${progress.completedFiles} of ${progress.totalFiles} ${progress.totalFiles === 1 ? "file" : "files"}`;
 };

@@ -14,11 +14,10 @@ import {
 import { useThemeColors } from "@/theme/use-app-theme";
 import { resolveBookLocale } from "@/transcription/transcription-planning";
 import { useTranscriptionAvailability } from "@/transcription/use-transcription-availability";
-import { formatBytes } from "@/utils/formatUtils";
 import { SymbolView } from "expo-symbols";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { Alert, Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import DownloadControls from "./download-controls";
 import { collectEbookFiles } from "./ebook-files";
@@ -49,7 +48,7 @@ export const BookDownloadsSheet = () => {
       ? sourceBookRouteParam
       : null;
   const cachedSummary = useCachedBookSummary(libraryItemId);
-  const { data: bookData, isLoading } = useGetItemDetails(libraryItemId);
+  const { data: bookData } = useGetItemDetails(libraryItemId);
   const [activeEbookIno, setActiveEbookIno] = useState<string | null>(null);
 
   const { fileCount, totalBytes, hasKnownSize } = useMemo(() => {
@@ -181,112 +180,83 @@ export const BookDownloadsSheet = () => {
       }}
     >
       <Stack.Screen options={{ title: "Download" }} />
-      <View
-        style={{
-          borderRadius: 16,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: themeColors.border,
-          backgroundColor: themeColors.surface,
-          padding: 14,
-          gap: 8,
-        }}
-      >
-        <Text selectable style={{ color: themeColors.text, fontSize: 16, fontWeight: "700" }}>
-          Download info
+      <View style={{ gap: 2, paddingHorizontal: 4, paddingBottom: 4 }}>
+        <Text
+          accessibilityRole="header"
+          style={{ color: themeColors.text, fontSize: 20, fontWeight: "700" }}
+        >
+          Download
         </Text>
-        {isLoading ? (
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-            <ActivityIndicator size="small" color={themeColors.accent} />
-            <Text selectable style={{ color: themeColors.textMuted, fontSize: 13 }}>
-              Calculating file details...
-            </Text>
-          </View>
-        ) : (
-          <>
-            <Text selectable style={{ color: themeColors.textMuted, fontSize: 13 }}>
-              Files: {fileCount}
-            </Text>
-            <Text selectable style={{ color: themeColors.textMuted, fontSize: 13 }}>
-              Size: {hasKnownSize ? formatBytes(totalBytes) : "Unknown"}
-            </Text>
-          </>
-        )}
+        {summary?.title ? (
+          <Text numberOfLines={1} style={{ color: themeColors.textMuted, fontSize: 14 }}>
+            {summary.title}
+          </Text>
+        ) : null}
       </View>
 
       <DownloadControls
         libraryItemId={libraryItemId}
         summary={summary}
-        context="sheet"
         sourceBookRoute={sourceBookRoute}
+        fileCount={fileCount}
+        totalBytes={hasKnownSize ? totalBytes : null}
         transcribeLocale={
           transcribeAfterDownload && !hasServerTranscript && !isTranscriptionActive
             ? transcriptionLocale
             : null
         }
-      />
+      >
+        {showTranscribeCheckbox ? (
+          <>
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{
+                checked: transcribeAfterDownload,
+                disabled: isTranscriptionActive,
+              }}
+              onPress={handleToggleTranscribeAfterDownload}
+              style={({ pressed }) => ({
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 10,
+                opacity: isTranscriptionActive ? 0.5 : pressed ? 0.8 : 1,
+              })}
+            >
+              <SymbolView
+                name={transcribeAfterDownload ? "checkmark.square.fill" : "square"}
+                size={22}
+                tintColor={transcribeAfterDownload ? themeColors.accent : themeColors.textMuted}
+              />
+              <Text style={{ flex: 1, fontSize: 14, fontWeight: "600", color: themeColors.text }}>
+                Also transcribe after download
+              </Text>
+            </Pressable>
 
-      {showTranscribeCheckbox ? (
-        <View
-          style={{
-            borderRadius: 20,
-            borderCurve: "continuous",
-            borderWidth: 1,
-            borderColor: themeColors.border,
-            backgroundColor: themeColors.surface,
-            padding: 16,
-            gap: 10,
-            boxShadow: "0 10px 22px rgba(15, 23, 42, 0.1)",
-          }}
-        >
-          <Pressable
-            accessibilityRole="checkbox"
-            accessibilityState={{
-              checked: transcribeAfterDownload,
-              disabled: isTranscriptionActive,
-            }}
-            onPress={handleToggleTranscribeAfterDownload}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 10,
-              opacity: isTranscriptionActive ? 0.5 : pressed ? 0.8 : 1,
-            })}
-          >
-            <SymbolView
-              name={transcribeAfterDownload ? "checkmark.square.fill" : "square"}
-              size={22}
-              tintColor={transcribeAfterDownload ? themeColors.accent : themeColors.textMuted}
-            />
-            <Text style={{ flex: 1, fontSize: 14, fontWeight: "600", color: themeColors.text }}>
-              Also transcribe after download
-            </Text>
-          </Pressable>
+            {isTranscriptionActive ? (
+              <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
+                {activeTranscriptionTitle
+                  ? `Transcription in progress for ${activeTranscriptionTitle}`
+                  : "Another transcription is in progress"}
+              </Text>
+            ) : (
+              <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
+                Runs on this device once the download finishes. The text is machine-generated and
+                will contain errors.
+              </Text>
+            )}
 
-          {isTranscriptionActive ? (
-            <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
-              {activeTranscriptionTitle
-                ? `Transcription in progress for ${activeTranscriptionTitle}`
-                : "Another transcription is in progress"}
-            </Text>
-          ) : (
-            <Text selectable style={{ fontSize: 12, color: themeColors.textMuted }}>
-              Runs on this device once the download finishes. The text is machine-generated and
-              will contain errors.
-            </Text>
-          )}
-
-          {resolvedLocale.isNonEnglish ? (
-            <TranscriptionLanguageRow
-              variant="inline"
-              localeIdentifier={transcriptionLocale}
-              needsConfirmation={localeOverride === null}
-              disabled={isTranscriptionActive}
-              onChange={handleLocaleChange}
-            />
-          ) : null}
-        </View>
-      ) : null}
+            {resolvedLocale.isNonEnglish ? (
+              <TranscriptionLanguageRow
+                variant="inline"
+                localeIdentifier={transcriptionLocale}
+                needsConfirmation={localeOverride === null}
+                disabled={isTranscriptionActive}
+                onChange={handleLocaleChange}
+              />
+            ) : null}
+          </>
+        ) : null}
+      </DownloadControls>
 
       {hasResolvedLibraryFiles ? (
         <TranscribeControls libraryItemId={libraryItemId} hasServerTranscript={hasServerTranscript} />
