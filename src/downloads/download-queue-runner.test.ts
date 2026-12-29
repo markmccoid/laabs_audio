@@ -38,6 +38,7 @@ const createHarness = (filesPerBook = 1) => {
     freeBytes: null as number | null,
     fetchError: null as Error | null,
   };
+  const onHandedOver = jest.fn();
   let conditionsChanged = () => undefined as void;
 
   const runner = createDownloadQueueRunner({
@@ -106,6 +107,7 @@ const createHarness = (filesPerBook = 1) => {
     },
     isBookDownloaded: (id) => downloaded.has(id),
     wait: async () => undefined,
+    onHandedOver,
     onEvent: (event) => events.push(event),
   });
 
@@ -113,6 +115,7 @@ const createHarness = (filesPerBook = 1) => {
     runner,
     disk,
     transfers,
+    onHandedOver,
     events,
     downloaded,
     state,
@@ -165,13 +168,14 @@ describe("download queue runner", () => {
     expect(await h.add("a")).toBeNull();
   });
 
-  it("runs three files at once and adds the book only when all have arrived", async () => {
+  it("hands over every file at once and adds the book only when all have arrived", async () => {
     const h = createHarness(5);
     h.runner.start();
+    h.onHandedOver.mockClear();
     const id = await h.add("a");
-    expect(h.transfers).toHaveLength(3);
+    expect(h.transfers).toHaveLength(5);
+    expect(h.onHandedOver).toHaveBeenCalledTimes(1);
     await h.transfers[0].finish();
-    expect(h.transfers).toHaveLength(4);
     expect(h.downloaded.size).toBe(0);
     expect(downloadProgressStore.getState().progressById[id]).toMatchObject({
       percent: 20,
@@ -186,6 +190,26 @@ describe("download queue runner", () => {
       "a/3.mp3",
       "a/4.mp3",
     ]);
+  });
+
+  it("lets iOS suspend the app again once the queue is empty", async () => {
+    const h = createHarness();
+    h.runner.start();
+    await h.add("a");
+    h.onHandedOver.mockClear();
+    await h.last().finish();
+    expect(h.onHandedOver).toHaveBeenCalledTimes(1);
+  });
+
+  it("restarts the running book without losing finished files", async () => {
+    const h = createHarness(2);
+    h.runner.start();
+    await h.add("a");
+    await h.transfers[0].finish();
+    h.runner.restartCurrent();
+    await flush();
+    expect(h.transfers[1].isCancelled).toBe(true);
+    expect(h.transfers.slice(2).map((transfer) => transfer.key)).toEqual(["a/1"]);
   });
 
   it("cancels the running book, deletes its files and moves on", async () => {

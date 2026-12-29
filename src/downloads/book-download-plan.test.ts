@@ -26,8 +26,8 @@ describe("planBookFiles", () => {
 
   it("cleans characters a file name cannot hold and names nameless files", () => {
     expect(
-      planBookFiles([file("a/b: c.mp3"), { ino: "x" }]).map((planned) => planned.localFileName),
-    ).toEqual(["a_b_ c.mp3", "track-2"]);
+      planBookFiles([file("a/b: c #1.mp3"), { ino: "x" }]).map((planned) => planned.localFileName),
+    ).toEqual(["a_b_ c _1.mp3", "track-2"]);
   });
 });
 

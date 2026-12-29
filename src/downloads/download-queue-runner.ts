@@ -20,8 +20,10 @@ import {
 } from "./download-queue-store";
 
 /**
- * Works through the download queue one book at a time, several files per book.
+ * Works through the download queue one book at a time.
  *
+ * - All of a book's files are handed over at once, so iOS can finish the book
+ *   while the app is suspended. iOS decides how many run at the same time.
  * - A book runs only in the session of the user who queued it, and stops as soon
  *   as that session, the connection or the Wi-Fi rule no longer allows it.
  * - Nothing is added to the device library until every file has arrived.
@@ -30,7 +32,6 @@ import {
  * - A failed book steps aside and the next one starts.
  */
 
-export const MAX_PARALLEL_FILES = 3;
 const MAX_FILE_ATTEMPTS = 3;
 const RETRY_BASE_DELAY_MS = 1_500;
 const PROGRESS_INTERVAL_MS = 250;
@@ -114,6 +115,11 @@ export type DownloadQueueRunnerDeps = {
   discardBook: (libraryItemId: string) => Promise<void>;
   isBookDownloaded: (libraryItemId: string) => boolean;
   wait: (milliseconds: number) => Promise<void>;
+  /**
+   * Nothing is left that needs the app awake: every transfer of the current book
+   * has been handed over, or there is no book to download.
+   */
+  onHandedOver: () => void;
   onEvent: (event: DownloadLifecycleEvent) => void;
 };
 
@@ -257,25 +263,33 @@ export const createDownloadQueueRunner = (deps: DownloadQueueRunnerDeps) => {
     let firstError: unknown = null;
     const halted = () => run.stopReason !== null || firstError !== null;
 
+    let handingOver = 0;
+
     const transferOnce = async (file: PlannedBookFile, refreshToken: boolean) => {
       await Promise.race([deps.waitForPlaybackStart(), run.stopped]);
       if (halted()) throw new RunStopped();
-      const transfer = await deps.startTransfer({
-        libraryItemId,
-        ino: file.ino,
-        fileUri: uriOf(file),
-        refreshToken,
-        isStopped: halted,
-        onProgress: (receivedBytes, totalBytes) => {
-          if (halted() || files[file.index].completed) return;
-          files[file.index] = {
-            receivedBytes,
-            totalBytes: file.sizeBytes ?? (totalBytes > 0 ? totalBytes : null),
-            completed: false,
-          };
-          publish("downloading");
-        },
-      });
+      handingOver += 1;
+      const transfer = await deps
+        .startTransfer({
+          libraryItemId,
+          ino: file.ino,
+          fileUri: uriOf(file),
+          refreshToken,
+          isStopped: halted,
+          onProgress: (receivedBytes, totalBytes) => {
+            if (halted() || files[file.index].completed) return;
+            files[file.index] = {
+              receivedBytes,
+              totalBytes: file.sizeBytes ?? (totalBytes > 0 ? totalBytes : null),
+              completed: false,
+            };
+            publish("downloading");
+          },
+        })
+        .finally(() => {
+          handingOver -= 1;
+          if (handingOver === 0) deps.onHandedOver();
+        });
       run.transfers.add(transfer);
       try {
         // A stop can arrive while the transfer is being set up.
@@ -330,21 +344,14 @@ export const createDownloadQueueRunner = (deps: DownloadQueueRunnerDeps) => {
     };
 
     const remaining = plan.filter((file) => !files[file.index].completed);
-    const worker = async () => {
-      for (let file = remaining.shift(); file && !halted(); file = remaining.shift()) {
-        try {
-          await downloadFile(file);
-        } catch (error) {
-          if (!halted()) {
-            firstError = error;
-            await Promise.allSettled([...run.transfers].map((transfer) => transfer.cancel()));
-          }
-          return;
-        }
-      }
-    };
     await Promise.all(
-      Array.from({ length: Math.min(MAX_PARALLEL_FILES, remaining.length) }, worker),
+      remaining.map((file) =>
+        downloadFile(file).catch(async (error: unknown) => {
+          if (halted()) return;
+          firstError = error;
+          await Promise.allSettled([...run.transfers].map((transfer) => transfer.cancel()));
+        }),
+      ),
     );
     checkStopped();
     if (firstError) throw firstError;
@@ -444,6 +451,7 @@ export const createDownloadQueueRunner = (deps: DownloadQueueRunnerDeps) => {
       (item) => item.status === "queued" && deps.getBlockReason(item) === null,
     );
     if (next) startRun(next);
+    else deps.onHandedOver();
   };
 
   const retryNetworkFailures = () => {
@@ -480,6 +488,8 @@ export const createDownloadQueueRunner = (deps: DownloadQueueRunnerDeps) => {
         current?.stop("blocked");
       };
     },
+    /** Start the running book's remaining files afresh, under changed rules. */
+    restartCurrent: () => current?.stop("blocked"),
     /** The user came back to the app: give network failures another try. */
     resume: () => {
       retryNetworkFailures();

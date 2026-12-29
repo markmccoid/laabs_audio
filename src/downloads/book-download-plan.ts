@@ -23,8 +23,9 @@ export type PlannedBookFile = {
   startOffset: number;
 };
 
+// "#" and "%" are legal in names but change meaning inside a file:// address.
 const sanitizeFileName = (value: string) =>
-  value.replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim();
+  value.replace(/[\\/:*?"<>|#%]/g, "_").replace(/\s+/g, " ").trim();
 
 const knownSize = (value: number | null | undefined) =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
