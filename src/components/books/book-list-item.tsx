@@ -13,7 +13,6 @@ import { useBookShelfManagementOptions } from "@/hooks/use-shelf-membership-opti
 import {
   resolveStoredDownloadCoverUri,
   selectHasPlayableBookDownload,
-  selectIsBookFullyDownloaded,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
 import { useEbookAccentColor, useThemeColors } from "@/theme/use-app-theme";
@@ -63,9 +62,6 @@ export const BookListItem = ({
   const hasEbook = hasEbookAvailable(book);
   const isDownloaded = useDeviceBooksStore((state) =>
     selectHasPlayableBookDownload(state, book.id),
-  );
-  const isFullyDownloaded = useDeviceBooksStore((state) =>
-    selectIsBookFullyDownloaded(state, book.id),
   );
   const localCoverUri = useDeviceBooksStore((state) =>
     resolveStoredDownloadCoverUri(state.downloadedBookData[book.id]),
@@ -136,7 +132,7 @@ export const BookListItem = ({
               variant="thumb"
               showFavoriteIndicator={isFavorite}
               showFinishedIndicator={isFinished}
-              showDownloadedIndicator={isFullyDownloaded}
+              showDownloadStatus
               style={{
                 width: 100,
                 height: 100,

@@ -19,6 +19,7 @@ type Props = {
   showProgressLine?: boolean;
   showFinishedIndicator?: boolean;
   showDownloadedIndicator?: boolean;
+  showDownloadStatus?: boolean;
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
@@ -36,6 +37,7 @@ const BookImage = ({
   showProgressLine = false,
   showFinishedIndicator = false,
   showDownloadedIndicator = false,
+  showDownloadStatus = false,
 }: Props) => {
   const themeColors = useThemeColors();
   const { width } = useWindowDimensions();
@@ -64,6 +66,7 @@ const BookImage = ({
             showFavoriteIndicator={showFavoriteIndicator}
             showFinishedIndicator={showFinishedIndicator}
             showDownloadedIndicator={showDownloadedIndicator}
+            showDownloadStatus={showDownloadStatus}
             style={{
               width: imageSize,
               height: imageSize,

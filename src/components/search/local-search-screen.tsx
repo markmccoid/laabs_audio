@@ -34,6 +34,7 @@ const LocalBookRow = ({ item }: { item: LocalBook }) => {
             libraryItemId={book.id}
             coverUri={book.cover}
             variant="thumb"
+            showDownloadStatus
             style={{
               width: 56,
               height: 56,

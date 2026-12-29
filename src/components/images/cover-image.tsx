@@ -3,6 +3,7 @@ import { useAuthStore } from "@/auth/auth-store";
 import { DEFAULT_BOOK_COVER } from "@/constants/default-book-cover";
 import { useSettingsStore } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
+import { CoverBadgeFrame, CoverDownloadBadge } from "@/components/downloads/cover-download-badge";
 import { ImportedCoverBadge } from "@/components/imported/imported-badge";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import { useCoverRetry } from "./use-cover-retry";
@@ -21,7 +22,10 @@ export type CoverImageProps = Omit<ImageProps, "source"> & {
   variant?: CoverImageVariant;
   showFavoriteIndicator?: boolean;
   showFinishedIndicator?: boolean;
+  /** A plain "on this device" cloud, for callers that work it out themselves (Episodes). */
   showDownloadedIndicator?: boolean;
+  /** Show this audiobook's place in the download queue, or that it is on the device. */
+  showDownloadStatus?: boolean;
 };
 
 const isLocalUri = (value?: string | null) =>
@@ -156,6 +160,8 @@ export const useCoverImageSource = ({
   ]);
 
   const source = useMemo(() => {
+    // A cover that has just been downloaded: `mode` only catches up a frame later.
+    if (candidates.localUri && mode !== "default") return { uri: candidates.localUri };
     switch (mode) {
       case "local":
         return candidates.localUri ? { uri: candidates.localUri } : DEFAULT_BOOK_COVER;
@@ -205,6 +211,7 @@ export const CoverImage = ({
   showFavoriteIndicator = false,
   showFinishedIndicator = false,
   showDownloadedIndicator = false,
+  showDownloadStatus = false,
   onError,
   style,
   ...props
@@ -221,7 +228,9 @@ export const CoverImage = ({
   const shouldShowFavoriteIndicator = showFavoriteIndicator && showFavoriteBadgeOnCovers;
   const shouldShowFinishedIndicator = showFinishedIndicator && showFinishedBadgeOnCovers;
   const shouldShowImportedIndicator = isImportedAudiobookId(libraryItemId);
-  const shouldShowDownloadedIndicator = showDownloadedIndicator && !shouldShowImportedIndicator;
+  const shouldShowDownloadStatus = showDownloadStatus && !shouldShowImportedIndicator;
+  const shouldShowDownloadedIndicator =
+    showDownloadedIndicator && !shouldShowDownloadStatus && !shouldShowImportedIndicator;
 
   const handleError: NonNullable<ImageProps["onError"]> = (event) => {
     resolved.onError(event);
@@ -232,6 +241,8 @@ export const CoverImage = ({
     !shouldShowFinishedIndicator &&
     !shouldShowFavoriteIndicator &&
     !shouldShowDownloadedIndicator &&
+    // Kept in the badge layout even without a badge, so the cover does not reload when one appears.
+    !shouldShowDownloadStatus &&
     !shouldShowImportedIndicator
   ) {
     return <Image {...props} style={style} source={resolved.source} onError={handleError} />;
@@ -240,6 +251,8 @@ export const CoverImage = ({
   const flattenedStyle = StyleSheet.flatten(style);
   const indicatorSize = variant === "thumb" ? 20 : 28;
   const indicatorInset = variant === "thumb" ? 6 : 10;
+  // The regular badge would hide half of a list-sized cover.
+  const isSmallCover = typeof flattenedStyle?.width === "number" && flattenedStyle.width < 90;
 
   return (
     <View
@@ -295,24 +308,17 @@ export const CoverImage = ({
           <SymbolView name="checkmark.circle.fill" size={indicatorSize} tintColor="#008000" />
         </View>
       ) : null}
+      {shouldShowDownloadStatus ? (
+        <CoverDownloadBadge
+          libraryItemId={libraryItemId}
+          size={isSmallCover ? 14 : indicatorSize}
+          inset={isSmallCover ? 3 : indicatorInset}
+        />
+      ) : null}
       {shouldShowDownloadedIndicator ? (
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            bottom: indicatorInset,
-            left: indicatorInset,
-            borderRadius: 999,
-            borderCurve: "continuous",
-            backgroundColor: "rgba(255,255,255,0.82)",
-            boxShadow: "0 4px 10px rgba(15, 23, 42, 0.22)",
-            paddingHorizontal: 4,
-            paddingBottom: 4,
-            paddingTop: 3,
-          }}
-        >
+        <CoverBadgeFrame inset={indicatorInset}>
           <SymbolView name="icloud.fill" size={indicatorSize} tintColor={themeColors.accent} />
-        </View>
+        </CoverBadgeFrame>
       ) : null}
       {shouldShowImportedIndicator ? <ImportedCoverBadge size={indicatorSize} inset={indicatorInset} /> : null}
     </View>

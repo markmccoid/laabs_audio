@@ -25,6 +25,11 @@ const mockAuth = mockStore({
   serverUrl: "https://abs.example.test",
 });
 
+jest.mock("@/components/downloads/cover-download-badge", () => ({
+  CoverBadgeFrame: jest.fn(),
+  CoverDownloadBadge: jest.fn(),
+}));
+
 jest.mock("@/player/playback-store", () => ({
   get playbackStore() {
     return mockPlayback;

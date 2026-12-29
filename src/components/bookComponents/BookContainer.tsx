@@ -22,7 +22,6 @@ import { shareBook } from "@/sharing/book-share";
 import {
   resolveStoredDownloadCoverUri,
   selectHasPlayableBookDownload,
-  selectIsBookFullyDownloaded,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
 import { useSettingsStore } from "@/store/settings-store";
@@ -86,10 +85,6 @@ const resolveBookDescription = (
 
 const BookContainer = ({ libraryItemId }: Props) => {
   const useFolio = useSettingsStore((state) => state.useFolioBookDetails);
-  const isFullyDownloaded = useDeviceBooksStore(
-    (state) =>
-      !useFolio && Boolean(libraryItemId && selectIsBookFullyDownloaded(state, libraryItemId)),
-  );
   const themeColors = useThemeColors();
   const isDarkTheme = useIsDarkTheme();
   const segments = useSegments();
@@ -786,7 +781,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
                 leftAccessory={<BookRateSetter libraryItemId={libraryItemId} />}
                 showFavoriteIndicator={isFavorite}
                 showFinishedIndicator={isFinished}
-                showDownloadedIndicator={isFullyDownloaded}
+                showDownloadStatus
                 showProgressLine={progressSeconds > 0 || isFinished}
                 progressPercent={visualProgressPercent}
                 maxSize={coverMaxSize}

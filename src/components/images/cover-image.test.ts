@@ -1,5 +1,10 @@
 import { resolveCoverImageCandidates } from "./cover-image";
 
+jest.mock("@/components/downloads/cover-download-badge", () => ({
+  CoverBadgeFrame: jest.fn(),
+  CoverDownloadBadge: jest.fn(),
+}));
+
 jest.mock("../../auth/auth-store", () => ({
   authStore: { getState: jest.fn() },
   useAuthStore: jest.fn(),

@@ -66,7 +66,7 @@ function Neighbor({
               coverUri={book.cover}
               localCoverUri={localCoverUri}
               variant="thumb"
-              showDownloadedIndicator={false}
+              showDownloadStatus
               style={{ width: size, height: size, borderRadius: 7 }}
             />
           </Link.AppleZoom>
@@ -146,7 +146,7 @@ export function FolioHero({
               coverUri={coverURL}
               localCoverUri={localCoverUri}
               variant="full"
-              showDownloadedIndicator={false}
+              showDownloadStatus
               style={{
                 width: size,
                 height: size,
