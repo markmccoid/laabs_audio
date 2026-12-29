@@ -75,7 +75,7 @@ const extractFileNameFromUri = (uri: string) => {
   return lastSlash >= 0 ? trimmed.slice(lastSlash + 1) : trimmed;
 };
 
-const buildDownloadDirectoryRelativePath = (libraryItemId: string) =>
+export const bookDownloadDirectory = (libraryItemId: string) =>
   `${BOOK_DOWNLOADS_DIRECTORY}/${libraryItemId}`;
 
 const toLegacyDownloadRelativePath = (
@@ -96,11 +96,11 @@ const toLegacyDownloadRelativePath = (
       return normalized;
     }
     const fileName = extractFileNameFromUri(normalized) || fallbackFileName?.trim() || "";
-    return fileName ? `${buildDownloadDirectoryRelativePath(libraryItemId)}/${fileName}` : null;
+    return fileName ? `${bookDownloadDirectory(libraryItemId)}/${fileName}` : null;
   }
 
   const fileName = extractFileNameFromUri(normalized) || fallbackFileName?.trim() || "";
-  return fileName ? `${buildDownloadDirectoryRelativePath(libraryItemId)}/${fileName}` : null;
+  return fileName ? `${bookDownloadDirectory(libraryItemId)}/${fileName}` : null;
 };
 
 const normalizeDownloadTrackRecord = (
@@ -894,7 +894,7 @@ const isTransientPlaylistError = (error: unknown) => {
 
 // Root directory for all offline downloads
 export const ensureDownloadDir = async (libraryItemId: string) => {
-  return ensureAppDirectory(buildDownloadDirectoryRelativePath(libraryItemId));
+  return ensureAppDirectory(bookDownloadDirectory(libraryItemId));
 };
 
 const deleteFileIfExists = async (uri: string) => {
@@ -3255,7 +3255,7 @@ export const deviceBooksStore = createStore<DeviceBooksState>()(
           }
           // The folder holds only this book's download, including files of an unfinished one.
           const directoryUri = resolveDocumentRelativePath(
-            buildDownloadDirectoryRelativePath(libraryItemId),
+            bookDownloadDirectory(libraryItemId),
           );
           if (directoryUri) {
             await deleteFileIfExists(directoryUri);

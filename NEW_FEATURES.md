@@ -4,6 +4,12 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-28` `pending` - Book downloads keep going while the app is in the background or the phone is locked. Needs a new app build.
+  - Start a large book, lock the phone for a few minutes, then open the app. The book should be finished or much further along.
+  - Queue two books and lock the phone. The second should start once the first is done, though iOS may take its time.
+  - Start a large book, then swipe the app away. iOS stops the download; reopening the app should carry on from the finished files.
+  - With Wi-Fi only switched on, leave Wi-Fi mid-download. Nothing should download until Wi-Fi is back.
+
 - `2026-12-28` `pending` - Queue several books to download. They download one after another, and the queue survives closing the app.
   - Download three books in a row, then remove the second from its download sheet. The first and third should finish and play offline.
   - Close the app from the app switcher mid-download and reopen it. The book should carry on, keeping the files it already had.

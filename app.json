@@ -65,6 +65,7 @@
       "expo-sqlite",
       "./plugins/with-carplay",
       "./plugins/with-transcription-background",
+      "./plugins/with-background-downloads",
       [
         "expo-widgets",
         {
