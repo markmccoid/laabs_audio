@@ -2,7 +2,6 @@ import { LibraryItemSummary } from "@/api/library-items-api";
 import { CoverImage } from "@/components/images/cover-image";
 import {
   resolveStoredDownloadCoverUri,
-  selectIsBookFullyDownloaded,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
 import { useThemeColors } from "@/theme/use-app-theme";
@@ -20,9 +19,6 @@ export const LibraryGridItem = ({ libraryItem, isFavorite = false, isFinished = 
   const themeColors = useThemeColors();
   const localCoverUri = useDeviceBooksStore((state) =>
     resolveStoredDownloadCoverUri(state.downloadedBookData[libraryItem.id]),
-  );
-  const isDownloaded = useDeviceBooksStore((state) =>
-    selectIsBookFullyDownloaded(state, libraryItem.id),
   );
 
   return (
@@ -45,7 +41,7 @@ export const LibraryGridItem = ({ libraryItem, isFavorite = false, isFinished = 
             variant="thumb"
             showFavoriteIndicator={isFavorite}
             showFinishedIndicator={isFinished}
-            showDownloadedIndicator={isDownloaded}
+            showDownloadStatus
             style={{
               width: "100%",
               aspectRatio: 1,

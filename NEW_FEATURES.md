@@ -4,6 +4,11 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-29` `pending` - See and manage downloads from anywhere: covers show each book's download state, and a floating button opens the queue.
+  - Queue three books. Their covers show a clock while waiting, a filling ring while downloading and a cloud when done. Check Home, Lists, Search, the book page and related books.
+  - Tap the round button above the mini player. Remove a waiting book, cancel the running one, and tap a book to open its page.
+  - Check that the button never covers anything you need, with and without the mini player and after scrolling the tab bar away. It is hidden on the full player.
+
 - `2026-12-28` `pending` - Book downloads keep going while the app is in the background or the phone is locked. Needs a new app build.
   - Start a large book, lock the phone for a few minutes, then open the app. The book should be finished or much further along.
   - Queue two books and lock the phone. The second should start once the first is done, though iOS may take its time.

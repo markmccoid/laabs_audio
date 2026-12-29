@@ -26,6 +26,7 @@ import { isImportedAudiobookId } from "../imported/imported-audiobook-identity";
 import { deviceBooksStore } from "../store/device-books-store";
 import { prepareImportedAudiobooks } from "../imported/imported-audiobook-library";
 import { PlaybackLoadingToastCoordinator } from "../player/playback-loading-toast-coordinator";
+import { DownloadQueueButton } from "../components/downloads/download-queue-button";
 import { DownloadToasts } from "../components/downloads/download-toasts";
 import { startBookDownloads } from "../downloads/book-downloads";
 import { useSqliteActiveLibraryRefresh } from "../data/sqlite/use-sqlite-active-library-refresh";
@@ -871,6 +872,10 @@ export default function RootLayout() {
                 options={sheetScreenOptions(themeColors.surface)}
               />
               <Stack.Screen
+                name="download-queue"
+                options={sheetScreenOptions(themeColors.surface)}
+              />
+              <Stack.Screen
                 name="book-transcribe"
                 options={sheetScreenOptions(themeColors.surface)}
               />
@@ -974,6 +979,7 @@ export default function RootLayout() {
               />
             </Stack>
           </View>
+          <DownloadQueueButton />
           <Toaster />
         </GestureHandlerRootView>
       </ThemeProvider>

@@ -48,7 +48,7 @@ const RelatedBookCard = ({
       variant="thumb"
       showFavoriteIndicator={false}
       showFinishedIndicator={false}
-      showDownloadedIndicator={false}
+      showDownloadStatus
       style={{
         width: COVER_SIZE,
         height: COVER_SIZE,
