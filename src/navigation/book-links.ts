@@ -37,6 +37,14 @@ export const getBookDetailHref = (
 export const createSharedBookLink = (libraryItemId: string) =>
   Linking.createURL(`/${libraryItemId}`);
 
+const WIDGET_LINK_QUERY = "from=widget";
+
+// The widget's own link, so a widget tap can be told apart from a shared link.
+export const createWidgetBookLink = (libraryItemId: string) =>
+  `${createSharedBookLink(libraryItemId)}?${WIDGET_LINK_QUERY}`;
+
+export const isWidgetBookLink = (url: string) => url.endsWith(`?${WIDGET_LINK_QUERY}`);
+
 const RESERVED_ROOT_SEGMENTS = new Set([
   "(tabs)",
   "login",

@@ -1,8 +1,8 @@
 import { AssistantBridgeModule } from "@/native/assistant";
 import * as Linking from "expo-linking";
 import {
-  router,
   useGlobalSearchParams,
+  useNavigationContainerRef,
   useRootNavigationState,
   useSegments,
 } from "expo-router";
@@ -14,10 +14,12 @@ import {
   peekAssistantOpenInFlight,
   rememberAssistantOpenInFlight,
 } from "./assistant-open-destination";
-import { extractBookDetailIdFromUrl, getBookDetailHref } from "./book-links";
+import { extractBookDetailIdFromUrl, isWidgetBookLink } from "./book-links";
+import { getRootStack } from "./tabs-location";
+import { useOpenBook } from "./use-open-book";
 
-// Full-screen player routes. A book link must not stack a detail page on them.
-const PLAYER_ROOT_SEGMENTS = new Set(["main-player", "read-along"]);
+// Full-screen player routes.
+const PLAYER_ROUTES = new Set(["main-player", "read-along"]);
 
 type UseAssistantOpenNavigationOptions = {
   canNavigate: boolean;
@@ -26,6 +28,8 @@ type UseAssistantOpenNavigationOptions = {
 export const useAssistantOpenNavigation = ({
   canNavigate,
 }: UseAssistantOpenNavigationOptions) => {
+  const navigationRef = useNavigationContainerRef();
+  const openBook = useOpenBook();
   const navigationState = useRootNavigationState();
   const segments = useSegments();
   const params = useGlobalSearchParams<{ libraryItemId?: string | string[] }>();
@@ -36,7 +40,6 @@ export const useAssistantOpenNavigation = ({
         ? params.libraryItemId[0]
         : params.libraryItemId
       : undefined;
-  const playerVisible = PLAYER_ROOT_SEGMENTS.has(segments[0] ?? "");
   const navigationReady = Boolean(navigationState?.key) && canNavigate;
   const dispatchedRequestIdRef = useRef<string | null>(null);
 
@@ -66,7 +69,7 @@ export const useAssistantOpenNavigation = ({
       rememberAssistantOpenInFlight(request.libraryItemId);
       dispatchedRequestIdRef.current = request.id;
       // Keep the request in native storage until the destination route actually becomes visible.
-      router.push(getBookDetailHref(request.libraryItemId));
+      openBook(request.libraryItemId);
     };
 
     // Subscribe before peeking so a write during startup cannot fall between the two operations.
@@ -87,14 +90,17 @@ export const useAssistantOpenNavigation = ({
         return;
       }
       if (visibleBookId === libraryItemId) return;
-      if (playerVisible) {
-        // The player already shows the playing book (a widget tap): leave it up.
-        if (playbackStore.getState().libraryItemId === libraryItemId) return;
-        // Another book: close the player so its detail opens over the tabs.
-        router.dismissAll();
-      }
+      // A widget tap while the player already shows that book: leave the player up.
+      if (
+        isWidgetBookLink(url) &&
+        playbackStore.getState().libraryItemId === libraryItemId &&
+        getRootStack(navigationRef.getRootState()).routes.some(({ name }) =>
+          PLAYER_ROUTES.has(name),
+        )
+      )
+        return;
       rememberAssistantOpenInFlight(libraryItemId);
-      router.push(getBookDetailHref(libraryItemId));
+      openBook(libraryItemId);
     });
     deliverPending();
 
@@ -103,5 +109,5 @@ export const useAssistantOpenNavigation = ({
       appState.remove();
       linking.remove();
     };
-  }, [navigationReady, visibleBookId, playerVisible]);
+  }, [navigationReady, navigationRef, openBook, visibleBookId]);
 };
