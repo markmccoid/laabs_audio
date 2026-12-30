@@ -12,6 +12,7 @@ import {
   useGetSeriesWithProgress,
   useGetUserServerState,
 } from "@/hooks/abs-data-hooks";
+import { useBookListIndicators } from "@/hooks/use-book-list-indicators";
 import {
   getBookDetailHref,
   type BookDetailRouteSource,
@@ -106,6 +107,8 @@ export const BookSeriesSheet = () => {
     seriesLibraryItemIds.length - seriesBooks.length,
   );
 
+  const { favoriteIds } = useBookListIndicators();
+
   const handleBookPress = useCallback(
     (libraryItemId: string) => {
       if (currentAudiobookId && libraryItemId === currentAudiobookId) {
@@ -134,6 +137,7 @@ export const BookSeriesSheet = () => {
           book={item}
           actionIds={LIBRARY_BOOK_ACTIONS}
           isOffline={isOffline}
+          isFavorite={favoriteIds.has(item.id)}
           isFinished={Boolean(progress?.isFinished)}
           isCurrentAudiobook={currentAudiobookId === item.id}
           progress={progress}
@@ -141,7 +145,7 @@ export const BookSeriesSheet = () => {
         />
       );
     },
-    [currentAudiobookId, handleBookPress, isOffline, progressByBookId],
+    [currentAudiobookId, favoriteIds, handleBookPress, isOffline, progressByBookId],
   );
 
   return (

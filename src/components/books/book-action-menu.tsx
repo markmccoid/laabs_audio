@@ -1,11 +1,16 @@
-import type { ResolvedBookAction } from "@/components/books/book-action-types";
+import type { BookMenuItem } from "@/components/books/book-menu-items";
 import {
-  MenuView,
-  type MenuAction,
-  type NativeActionEvent,
-} from "@expo/ui/community/menu";
+  Button,
+  ContextMenu,
+  ControlGroup,
+  Host,
+  Menu,
+  RNHostView,
+  Text,
+} from "@expo/ui/swift-ui";
+import { disabled } from "@expo/ui/swift-ui/modifiers";
 import type { ReactNode } from "react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import {
   View,
   type LayoutChangeEvent,
@@ -13,101 +18,47 @@ import {
   type ViewStyle,
 } from "react-native";
 
-const SHELF_ACTION_PREFIX = "bookshelf:";
-
 type BookActionMenuProps = {
-  title?: string;
-  actions: readonly ResolvedBookAction[];
+  title: string;
+  items: readonly BookMenuItem[];
   children: ReactNode;
-  shouldOpenOnLongPress?: boolean;
   style?: StyleProp<ViewStyle>;
 };
 
-const toMenuAction = (action: ResolvedBookAction): MenuAction => {
-  if (action.id === "bookshelves") {
-    const shelfOptions = action.shelfOptions ?? [];
-
-    return {
-      id: action.id,
-      title: action.label,
-      image: action.systemImage,
-      attributes: { disabled: action.disabled },
-      subactions:
-        shelfOptions.length > 0
-          ? shelfOptions.map(
-              (option): MenuAction => ({
-                id: `${SHELF_ACTION_PREFIX}${option.shelfId}`,
-                title: option.title,
-                image: option.isMember ? "checkmark.circle.fill" : "circle",
-                attributes: { disabled: action.disabled || !option.canMutate },
-              }),
-            )
-          : [
-              {
-                id: `${SHELF_ACTION_PREFIX}none`,
-                title: "No shelves",
-                attributes: { disabled: true },
-              },
-            ],
-    };
+const renderMenuItem = (item: BookMenuItem): ReactNode => {
+  if (item.submenu) {
+    const children = item.submenu.map(renderMenuItem);
+    // Inside a menu, SwiftUI draws a ControlGroup as a row of icons above their labels.
+    return item.layout === "row" ? (
+      <ControlGroup key={item.key}>{children}</ControlGroup>
+    ) : (
+      <Menu key={item.key} label={item.label} systemImage={item.icon}>
+        {children}
+      </Menu>
+    );
   }
 
-  return {
-    id: action.id,
-    title: action.label,
-    image: action.systemImage,
-    attributes: { disabled: action.disabled },
-  };
+  return (
+    <Button
+      key={item.key}
+      label={item.label}
+      systemImage={item.icon}
+      role={item.destructive ? "destructive" : undefined}
+      modifiers={item.disabled ? [disabled(true)] : undefined}
+      onPress={item.onPress}
+    />
+  );
 };
 
-export const BookActionMenu = ({
-  title,
-  actions,
-  children,
-  shouldOpenOnLongPress = true,
-  style,
-}: BookActionMenuProps) => {
-  // Expo 57's iOS MenuView measures its SwiftUI host from the trigger's intrinsic
-  // content width. Give the trigger the width resolved by its React Native parent
-  // so list rows do not shrink-wrap around their text.
+/**
+ * Long-press menu for a book row. Built from the SwiftUI views directly because Expo UI's
+ * `MenuView` can't lay items out in a row.
+ */
+export const BookActionMenu = ({ title, items, children, style }: BookActionMenuProps) => {
+  // The SwiftUI host measures itself from the trigger's intrinsic content width. Give the
+  // trigger the width resolved by its React Native parent so list rows do not shrink-wrap
+  // around their text.
   const [triggerWidth, setTriggerWidth] = useState<number>();
-  const visibleActions = useMemo(
-    () => actions.filter((action) => action.visible),
-    [actions],
-  );
-  const menuActions = useMemo<MenuAction[]>(
-    () => visibleActions.map(toMenuAction),
-    [visibleActions],
-  );
-
-  const handlePressAction = ({ nativeEvent }: NativeActionEvent) => {
-    const eventId = nativeEvent.event;
-
-    if (eventId.startsWith(SHELF_ACTION_PREFIX)) {
-      const shelfId = eventId.slice(SHELF_ACTION_PREFIX.length);
-      const shelfAction = visibleActions.find(
-        (action) => action.id === "bookshelves",
-      );
-      const shelfOption = shelfAction?.shelfOptions?.find(
-        (option) => option.shelfId === shelfId,
-      );
-      if (
-        !shelfAction ||
-        !shelfOption ||
-        shelfAction.disabled ||
-        !shelfOption.canMutate
-      )
-        return;
-
-      void shelfAction.onSelectShelfOption?.(shelfOption);
-      return;
-    }
-
-    const action = visibleActions.find((item) => item.id === eventId);
-    if (!action || action.disabled) return;
-
-    void action.onPress?.();
-  };
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -118,16 +69,23 @@ export const BookActionMenu = ({
 
   return (
     <View style={style} onLayout={handleLayout}>
-      <MenuView
-        title={title}
-        actions={menuActions}
-        shouldOpenOnLongPress={shouldOpenOnLongPress}
-        onPressAction={handlePressAction}
-      >
-        <View style={triggerWidth ? { width: triggerWidth } : undefined}>
-          {children}
-        </View>
-      </MenuView>
+      <Host ignoreSafeArea="all">
+        <ContextMenu>
+          <ContextMenu.Trigger>
+            <RNHostView matchContents boundedByHost>
+              <View style={triggerWidth ? { width: triggerWidth } : undefined}>
+                {children}
+              </View>
+            </RNHostView>
+          </ContextMenu.Trigger>
+          <ContextMenu.Items>
+            {/* Not a Section title: iOS drops that header when the section starts with a
+                ControlGroup row. A bare Text shows as a greyed, untappable title instead. */}
+            <Text>{title}</Text>
+            {items.map(renderMenuItem)}
+          </ContextMenu.Items>
+        </ContextMenu>
+      </Host>
     </View>
   );
 };

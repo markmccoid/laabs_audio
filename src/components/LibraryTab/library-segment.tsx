@@ -112,6 +112,7 @@ export const LibrarySegment = () => {
           book={libraryItem}
           favoriteIds={favoriteIds}
           finishedIds={finishedIds}
+          authorSheetTab="library"
           href={{
             pathname: "/(tabs)/library/[libraryItemId]",
             params: { libraryItemId: libraryItem.id },

@@ -13,11 +13,19 @@ The home shelf book cover has a lower-right quick-action button.
 
 ## Menu actions
 
-Current actions on the home card:
+A row across the top of the long-press menu, each an icon above its label:
+
+- `Fav`: filled heart when the book is a favorite
+- `Read`: filled check when the book is marked read; tapping it then marks the book unread
+- `Share`
+
+Book rows in lists, search and sheets have the same row in their long-press menu. Both menus get their items from `src/components/books/book-menu-items.ts`.
+
+Below it, as a list:
 
 - `Play` / `Pause`
 - `Bookshelves` submenu
-- `Mark as Read` / `Mark as Unread`
+- `View Author`: opens the author's books in the same sheet as Book Details, or a submenu of names when the book has several authors. Left out in the series and filter sheets, and for imported books.
 - `Hide from Continue Listening` / `Show in Continue Listening`
 
 ### Bookshelves submenu
@@ -54,7 +62,7 @@ When confirmed, the app:
 
 ### Mark as Unread
 
-When a book is already marked read, the menu shows `Mark as Unread`.
+When a book is already marked read, `Read` has a filled check and tapping it asks to mark the book unread.
 
 When confirmed, the app:
 

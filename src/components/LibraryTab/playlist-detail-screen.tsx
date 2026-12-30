@@ -65,6 +65,7 @@ export const PlaylistDetailScreen = ({ playlistId }: PlaylistDetailScreenProps) 
           book={book}
           favoriteIds={favoriteIds}
           finishedIds={finishedIds}
+          authorSheetTab="library"
           href={{
             pathname: "/(tabs)/library/[libraryItemId]",
             params: { libraryItemId: book.id },

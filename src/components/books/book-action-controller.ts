@@ -11,7 +11,6 @@ import {
 import { authStore, useAuthStore } from "@/auth/auth-store";
 import { canUseAudiobookshelfServer } from "@/auth/server-connection";
 import type {
-  BookActionHandlers,
   BookActionId,
   ResolvedBookAction,
 } from "@/components/books/book-action-types";
@@ -26,6 +25,10 @@ import {
   useDeviceBooksActions,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
+import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
+import type { BookDetailRouteSource } from "@/navigation/book-links";
+import { openAuthorSheet } from "@/navigation/open-author-sheet";
+import { splitAuthorNames } from "@/utils/author-names";
 import { shareBook } from "@/sharing/book-share";
 import { playerService, usePlaybackStore } from "@/player";
 import { resolveListeningOwnerKey } from "@/auth/listening-owner";
@@ -46,7 +49,8 @@ export type BookActionControllerProps = {
   isFavorite?: boolean;
   isFinished?: boolean;
   actionIds?: readonly BookActionId[];
-  actionHandlers?: BookActionHandlers;
+  /** The tab whose book pages the View Author sheet opens. Without it, View Author is left out. */
+  authorSheetTab?: BookDetailRouteSource;
   shelfMembershipOptions?: readonly ShelfMembershipOption[];
 };
 
@@ -231,7 +235,7 @@ export const useBookActionController = ({
   isFavorite = false,
   isFinished,
   actionIds,
-  actionHandlers,
+  authorSheetTab,
   shelfMembershipOptions = [],
 }: BookActionControllerProps) => {
   const queryClient = useQueryClient();
@@ -700,8 +704,22 @@ export const useBookActionController = ({
               },
             ];
           case "viewAuthor": {
-            const author = book.author?.trim();
-            if (!author || !actionHandlers?.viewAuthor) return [];
+            // The author sheet lists library books, so imported books have nothing to show.
+            if (!authorSheetTab || isImportedAudiobookId(book.id)) return [];
+            const authorOptions = splitAuthorNames(book.author).map((name) => ({
+              name,
+              onPress: () =>
+                openAuthorSheet({
+                  authorName: name,
+                  sourceTab: authorSheetTab,
+                  book: {
+                    libraryItemId: book.id,
+                    coverUri: book.cover,
+                    localCoverUri: coverLocalUri,
+                  },
+                }),
+            }));
+            if (authorOptions.length === 0) return [];
 
             return [
               {
@@ -710,7 +728,9 @@ export const useBookActionController = ({
                 systemImage: "person.text.rectangle",
                 visible: true,
                 disabled: false,
-                onPress: () => actionHandlers.viewAuthor?.({ book }),
+                ...(authorOptions.length > 1
+                  ? { authorOptions }
+                  : { onPress: authorOptions[0].onPress }),
               },
             ];
           }
