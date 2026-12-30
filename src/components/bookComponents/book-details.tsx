@@ -2,7 +2,7 @@ import { useThemeColors } from "@/theme/use-app-theme";
 import React from "react";
 import { SymbolView } from "expo-symbols";
 import { Pressable, Text, View } from "react-native";
-import HtmlToMarkdown from "./HtmlToMarkdown";
+import { ExpandableDescription } from "./expandable-description";
 
 type Props = {
   title?: string | null;
@@ -12,6 +12,7 @@ type Props = {
   maxLines?: number;
   onGenrePress?: (genre: string) => void;
   onTagPress?: (tag: string) => void;
+  onDescriptionCollapse: (pageY: number) => void;
 };
 
 const BookDetails = ({
@@ -22,9 +23,9 @@ const BookDetails = ({
   maxLines = 4,
   onGenrePress,
   onTagPress,
+  onDescriptionCollapse,
 }: Props) => {
   const themeColors = useThemeColors();
-  const [isExpanded, setIsExpanded] = React.useState(false);
   const headingTitle = title?.trim() || "Description";
   const trimmedDescription = description?.trim() ?? "";
   const hasDescription = trimmedDescription.length > 0;
@@ -82,9 +83,14 @@ const BookDetails = ({
     );
   };
 
-  const handleToggle = () => {
-    if (!hasDescription) return;
-    setIsExpanded((prev) => !prev);
+  const descriptionCardStyle = {
+    borderRadius: 18,
+    borderCurve: "continuous" as const,
+    backgroundColor: themeColors.surface,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: themeColors.border,
+    boxShadow: "0 10px 22px rgba(15, 23, 42, 0.08)",
   };
 
   return (
@@ -93,44 +99,30 @@ const BookDetails = ({
         <Text selectable style={{ fontSize: 16, fontWeight: "600", color: themeColors.text }}>
           {headingTitle}
         </Text>
-        <Pressable
-          onPress={handleToggle}
-          disabled={!hasDescription}
-          style={({ pressed }) => ({
-            borderRadius: 18,
-            borderCurve: "continuous",
-            backgroundColor: themeColors.surface,
-            padding: 14,
-            borderWidth: 1,
-            borderColor: themeColors.border,
-            boxShadow: "0 10px 22px rgba(15, 23, 42, 0.08)",
-            opacity: pressed ? 0.9 : 1,
-          })}
-        >
-          {hasDescription ? (
-            <View
-              style={{
-                maxHeight: isExpanded ? undefined : maxLines * 20 + 4,
-                overflow: "hidden",
-              }}
-            >
-              <HtmlToMarkdown html={trimmedDescription} textColor={themeColors.textMuted} />
-            </View>
-          ) : (
+        {hasDescription ? (
+          <ExpandableDescription
+            key={trimmedDescription}
+            html={trimmedDescription}
+            textColor={themeColors.textMuted}
+            collapsedHeight={maxLines * 20 + 4}
+            onCollapse={onDescriptionCollapse}
+            style={({ pressed }) => [descriptionCardStyle, { opacity: pressed ? 0.9 : 1 }]}
+            renderLabel={({ isExpanded }) => (
+              <Text selectable style={{ marginTop: 8, fontSize: 12, color: themeColors.textMuted }}>
+                {isExpanded ? "Tap to collapse" : "Tap to expand"}
+              </Text>
+            )}
+          />
+        ) : (
+          <View style={descriptionCardStyle}>
             <Text selectable style={{ fontSize: 14, lineHeight: 20, color: themeColors.textMuted }}>
               No description available yet.
             </Text>
-          )}
-          {hasDescription ? (
-            <Text selectable style={{ marginTop: 8, fontSize: 12, color: themeColors.textMuted }}>
-              {isExpanded ? "Tap to collapse" : "Tap to expand"}
-            </Text>
-          ) : (
             <Text selectable style={{ marginTop: 8, fontSize: 12, color: themeColors.textMuted }}>
               Description will appear here when available.
             </Text>
-          )}
-        </Pressable>
+          </View>
+        )}
       </View>
 
       <CollapsibleChipRow

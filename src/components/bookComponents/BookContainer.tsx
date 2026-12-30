@@ -24,7 +24,7 @@ import {
   selectHasPlayableBookDownload,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
-import { useSettingsStore } from "@/store/settings-store";
+import { selectBookDetailsLayout, useSettingsStore } from "@/store/settings-store";
 import { useBookTranscriptionStatus } from "@/store/transcription-store";
 import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { getBookTranscriptUiStatus } from "@/transcription/book-transcription";
@@ -38,17 +38,32 @@ import { SymbolView } from "expo-symbols";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Animated, {
+  cancelAnimation,
+  scrollTo,
+  useAnimatedReaction,
+  useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
+  withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useShelfBookCardMenuActions } from "../Home/shelf-book-card-menu-shared";
 import { resolveAudioFilesTotalBytes, resolvePlaybackSourceBadge } from "./book-detail-formatters";
 import { EditorialAboutAndInfo } from "./editorial-about-and-info";
+import { DESCRIPTION_TIMING } from "./expandable-description";
 import { EditorialActionStrip } from "./editorial-action-strip";
 import { FolioHero } from "./folio-hero";
 import BookRating from "./book-rating";
+import { OpenFolioAbout } from "./open-folio/open-folio-about";
+import { OpenFolioActions } from "./open-folio/open-folio-actions";
+import { OpenFolioHeaderBlur } from "./open-folio/open-folio-header-blur";
+import { OpenFolioHeaderTitle } from "./open-folio/open-folio-header-title";
+import { OpenFolioHero } from "./open-folio/open-folio-hero";
+import { OpenFolioListening } from "./open-folio/open-folio-listening";
+import { OpenFolioRelated } from "./open-folio/open-folio-related";
+import { OpenFolioSection } from "./open-folio/open-folio-section";
 import { useRelatedBooks } from "./use-related-books";
 import { EditorialListeningBar } from "./editorial-listening-bar";
 import { EditorialRelatedCarousels } from "./editorial-related-carousels";
@@ -65,6 +80,9 @@ import { useBookProgressDisplay } from "./use-book-progress-display";
 type Props = {
   libraryItemId: string | undefined;
 };
+
+/** Room for a section heading between the header and the text below it. */
+const SECTION_HEADING_SPACE = 60;
 
 const hasHtmlMarkup = (value?: string | null) => typeof value === "string" && /<[^>]+>/.test(value);
 
@@ -84,7 +102,9 @@ const resolveBookDescription = (
 };
 
 const BookContainer = ({ libraryItemId }: Props) => {
-  const useFolio = useSettingsStore((state) => state.useFolioBookDetails);
+  const layout = useSettingsStore(selectBookDetailsLayout);
+  const useFolio = layout !== "original";
+  const useOpenFolio = layout === "open-folio";
   const themeColors = useThemeColors();
   const isDarkTheme = useIsDarkTheme();
   const segments = useSegments();
@@ -145,11 +165,39 @@ const BookContainer = ({ libraryItemId }: Props) => {
   // insets, the list starts at contentOffset.y = -headerHeight, before any scroll event.
   const headerHeight = useHeaderHeight();
   const scrollOffsetY = useSharedValue(-headerHeight);
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const reduceMotion = useReducedMotion();
+  // Drives the page while a description closes. A finger on the page takes over from it.
+  const revealScrollY = useSharedValue<number | null>(null);
   const handleScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollOffsetY.value = event.contentOffset.y;
     },
+    onBeginDrag: () => {
+      cancelAnimation(revealScrollY);
+    },
   });
+  useAnimatedReaction(
+    () => revealScrollY.value,
+    (y, previousY) => {
+      if (y !== null && y !== previousY) scrollTo(scrollRef, 0, y, false);
+    },
+  );
+  // Collapsing a long description can take away the part on screen. Go back to its heading then,
+  // rather than wherever the shorter page happens to land.
+  const revealCollapsedDescription = (descriptionPageY: number) => {
+    const hiddenBy = headerHeight + SECTION_HEADING_SPACE - descriptionPageY;
+    if (hiddenBy <= 0) return;
+    const startY = scrollOffsetY.get();
+    const targetY = startY - hiddenBy;
+    if (reduceMotion) {
+      // An instant animation to the same place as last time would not register as a change.
+      scrollRef.current?.scrollTo({ y: targetY, animated: false });
+      return;
+    }
+    revealScrollY.set(startY);
+    revealScrollY.set(withTiming(targetY, DESCRIPTION_TIMING));
+  };
   const pinnedBackdropStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: scrollOffsetY.value }],
   }));
@@ -434,6 +482,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
     // the cover backdrop lives inside the ScrollView, pinned in place, rather than before it.
     <View collapsable={false} style={{ flex: 1, backgroundColor: themeColors.bg }}>
       <Animated.ScrollView
+        ref={scrollRef}
         contentInsetAdjustmentBehavior="automatic"
         style={{ flex: 1, backgroundColor: "transparent" }}
         contentContainerStyle={{
@@ -489,7 +538,13 @@ const BookContainer = ({ libraryItemId }: Props) => {
         </Animated.View>
         <Stack.Screen
           options={
-            useFolio
+            useOpenFolio
+              ? {
+                  title: bookTitle,
+                  headerTitle: () => <OpenFolioHeaderTitle title={bookData?.title ?? ""} />,
+                  headerBackButtonDisplayMode: "minimal",
+                }
+              : useFolio
               ? { headerTitle: "Book Details", headerBackButtonDisplayMode: "minimal" }
               : { headerTitle: bookTitle, headerBackButtonDisplayMode: "default" }
           }
@@ -684,6 +739,85 @@ const BookContainer = ({ libraryItemId }: Props) => {
               Please try again after your connection and library access are available.
             </Text>
           </View>
+        ) : useOpenFolio ? (
+          <>
+            <OpenFolioHero
+              libraryItemId={libraryItemId}
+              title={bookTitle}
+              authors={authors}
+              narrator={narrator}
+              durationSeconds={resolvedDurationSeconds}
+              coverURL={coverURL}
+              localCoverUri={localCoverUri}
+              seriesEntries={seriesEntries}
+              seriesBooks={related.seriesBooks}
+              sourceTab={sourceTab}
+              isLocalOnly={isLocalOnly}
+              isFavorite={isFavorite}
+              onSeriesPress={openSeriesSheet}
+              onAuthorPress={(name) => openFilterResultsSheet("author", name)}
+            />
+            <OpenFolioListening
+              key={`listening-${libraryItemId}`}
+              bookPaletteKey={bookPaletteKey}
+              libraryItemId={libraryItemId}
+              openPlayerOnPlaybackStart={openPlayerOnPlaybackStart}
+              playbackSourceLabel={playbackSourceLabel}
+              chapters={chapters}
+              progressSeconds={progressSeconds}
+              remainingSeconds={remainingSeconds}
+              visualProgressPercent={visualProgressPercent}
+              isInProgress={isInProgress}
+              isFinished={isFinished}
+              defaultProgressTimeDisplay={defaultProgressTimeDisplay}
+            />
+            <OpenFolioActions
+              bookPaletteKey={bookPaletteKey}
+              libraryItemId={libraryItemId}
+              sourceTab={sourceTab}
+              totalAudioBytes={totalAudioBytes}
+            />
+            <OpenFolioAbout
+              key={`about-${libraryItemId}`}
+              description={description}
+              genres={genres}
+              tags={tags}
+              narrator={narrator}
+              publishedYear={publishedYear}
+              durationSeconds={resolvedDurationSeconds}
+              book={bookData}
+              hasTranscript={hasTranscript}
+              onEbookPress={openDownloadsSheet}
+              onDescriptionCollapse={revealCollapsedDescription}
+              {...(isLocalOnly
+                ? {}
+                : {
+                    onGenrePress: (genre: string) => openFilterResultsSheet("genre", genre),
+                    onTagPress: (tag: string) => openFilterResultsSheet("tag", tag),
+                    onNarratorPress: (name: string) => openFilterResultsSheet("narrator", name),
+                  })}
+            />
+            {!isLocalOnly ? (
+              <>
+                <OpenFolioRelated
+                  libraryItemId={libraryItemId}
+                  related={related}
+                  series={seriesEntries[0] ?? null}
+                  author={authors[0] ?? null}
+                  sourceTab={sourceTab}
+                  onSeriesPress={openSeriesSheet}
+                  onAuthorPress={(name) => openFilterResultsSheet("author", name)}
+                />
+                <BookRating
+                  libraryItemId={libraryItemId}
+                  item={journalItemInfo}
+                  renderSection={(content) => (
+                    <OpenFolioSection title="Your Rating">{content}</OpenFolioSection>
+                  )}
+                />
+              </>
+            ) : null}
+          </>
         ) : useFolio ? (
           <>
             <FolioHero
@@ -725,7 +859,6 @@ const BookContainer = ({ libraryItemId }: Props) => {
             />
 
             <EditorialAboutAndInfo
-              libraryItemId={libraryItemId}
               description={description}
               genres={genres}
               tags={tags}
@@ -745,6 +878,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
                   : (narratorName) => openFilterResultsSheet("narrator", narratorName)
               }
               onEbookPress={openDownloadsSheet}
+              onDescriptionCollapse={revealCollapsedDescription}
             />
 
             <EditorialRelatedCarousels
@@ -885,6 +1019,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
                 isLocalOnly ? undefined : (genre) => openFilterResultsSheet("genre", genre)
               }
               onTagPress={isLocalOnly ? undefined : (tag) => openFilterResultsSheet("tag", tag)}
+              onDescriptionCollapse={revealCollapsedDescription}
             />
           </>
         )}
@@ -897,9 +1032,23 @@ const BookContainer = ({ libraryItemId }: Props) => {
             // `isFinished` stays false while this book is loaded in the player.
             isFinished={isFinished || Boolean(matchedProgress?.isFinished)}
             finishedAt={matchedProgress?.finishedAt ?? null}
+            renderSection={
+              useOpenFolio
+                ? (content) => (
+                    <OpenFolioSection title="Your Listening">{content}</OpenFolioSection>
+                  )
+                : undefined
+            }
           />
         )}
       </Animated.ScrollView>
+      {useOpenFolio ? (
+        <OpenFolioHeaderBlur
+          scrollOffsetY={scrollOffsetY}
+          headerHeight={headerHeight}
+          tintColor={coverPalette?.colors[0] ?? themeColors.bg}
+        />
+      ) : null}
     </View>
   );
 };

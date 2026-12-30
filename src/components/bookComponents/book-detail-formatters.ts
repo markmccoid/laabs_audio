@@ -19,6 +19,22 @@ export type DownloadTilePresentation = {
 export const clampPercent = (value: number) =>
   Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 0;
 
+/** Never rounds a started book down to 0%, or an unfinished one up to 100%. */
+export const formatProgressPercent = ({
+  fraction,
+  progressSeconds,
+  remainingSeconds,
+}: {
+  fraction: number;
+  progressSeconds: number;
+  remainingSeconds: number;
+}): string => {
+  const percent = clampPercent(fraction * 100);
+  if (percent === 0 && progressSeconds > 0) return "<1%";
+  if (percent === 100 && remainingSeconds > 0) return ">99%";
+  return `${percent}%`;
+};
+
 export const formatBookDuration = (durationSeconds?: number | null): string => {
   const seconds = Math.max(0, Math.floor(durationSeconds ?? 0));
   const hours = Math.floor(seconds / 3600);

@@ -186,6 +186,13 @@ const resolveScopeSettings = (
   scopeKey: string,
 ) => homeShelvesByScope[scopeKey] ?? EMPTY_SCOPE_SETTINGS;
 
+export type BookDetailsLayout = "original" | "folio" | "open-folio";
+
+export const selectBookDetailsLayout = (
+  state: Pick<SettingsState, "useFolioBookDetails" | "useOpenFolioBookDetails">,
+): BookDetailsLayout =>
+  !state.useFolioBookDetails ? "original" : state.useOpenFolioBookDetails ? "open-folio" : "folio";
+
 export type SettingsState = {
   playbackRate: number;
   playbackRateRangeMin: number;
@@ -195,6 +202,8 @@ export type SettingsState = {
   seekForwardSeconds: number;
   defaultBookProgressTimeDisplay: BookProgressTimeDisplay;
   useFolioBookDetails: boolean;
+  /** With Folio on, use its unboxed layout. */
+  useOpenFolioBookDetails: boolean;
   homePreviewSize: HomePreviewSize;
   homeShowTitles: boolean;
   /** Hold book downloads while the device is on mobile data. */
@@ -243,6 +252,7 @@ export type SettingsState = {
     setSeekForwardSeconds: (seconds: number) => void;
     setSkipSeconds: (seconds: number) => void;
     setUseFolioBookDetails: (enabled: boolean) => void;
+    setBookDetailsLayout: (layout: BookDetailsLayout) => void;
     setDefaultBookProgressTimeDisplay: (display: BookProgressTimeDisplay) => void;
     setHomePreviewSize: (size: HomePreviewSize) => void;
     setHomeShowTitles: (enabled: boolean) => void;
@@ -306,6 +316,7 @@ export const settingsStore = createStore<SettingsState>()(
       seekForwardSeconds: DEFAULT_SEEK_FORWARD_SECONDS,
       defaultBookProgressTimeDisplay: "elapsed",
       useFolioBookDetails: false,
+      useOpenFolioBookDetails: false,
       homePreviewSize: DEFAULT_HOME_PREVIEW_SIZE,
       homeShowTitles: true,
       downloadOnWifiOnly: false,
@@ -374,6 +385,11 @@ export const settingsStore = createStore<SettingsState>()(
           });
         },
         setUseFolioBookDetails: (useFolioBookDetails) => set({ useFolioBookDetails }),
+        setBookDetailsLayout: (layout) =>
+          set({
+            useFolioBookDetails: layout !== "original",
+            useOpenFolioBookDetails: layout === "open-folio",
+          }),
         setDefaultBookProgressTimeDisplay: (defaultBookProgressTimeDisplay) =>
           set({ defaultBookProgressTimeDisplay }),
         setHomePreviewSize: (homePreviewSize) => set({ homePreviewSize }),
@@ -683,6 +699,7 @@ export const settingsStore = createStore<SettingsState>()(
         seekForwardSeconds: state.seekForwardSeconds,
         defaultBookProgressTimeDisplay: state.defaultBookProgressTimeDisplay,
         useFolioBookDetails: state.useFolioBookDetails,
+        useOpenFolioBookDetails: state.useOpenFolioBookDetails,
         homePreviewSize: state.homePreviewSize,
         homeShowTitles: state.homeShowTitles,
         downloadOnWifiOnly: state.downloadOnWifiOnly,

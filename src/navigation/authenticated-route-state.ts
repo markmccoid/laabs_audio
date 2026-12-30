@@ -11,6 +11,7 @@ const PLAYER_UTILITY_SHEETS = new Set([
 
 const BOOK_UTILITY_SHEETS = new Set([
   "book-bookshelves",
+  "book-cover",
   "book-downloads",
   "download-queue",
   "book-transcribe",
