@@ -45,6 +45,7 @@ export const SeriesDetailScreen = ({ seriesId }: { seriesId: string }) => {
           book={book}
           favoriteIds={favoriteIds}
           finishedIds={finishedIds}
+          authorSheetTab="library"
           href={{
             pathname: "/(tabs)/library/[libraryItemId]",
             params: { libraryItemId: book.id },

@@ -23,6 +23,7 @@ export const BookshelfBuiltInItem = ({
     isOffline={isOffline}
     isFinished={Boolean(progress?.isFinished)}
     progress={progress}
+    authorSheetTab="home"
     href={{
       pathname: "/(tabs)/(home)/[libraryItemId]",
       params: { libraryItemId: book.id },

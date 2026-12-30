@@ -1,6 +1,6 @@
 import type { LibraryItemSummary } from "@/api/library-items-api";
 import type { UserBookProgress } from "@/api/me-api";
-import type { CoverMenuItem } from "@/components/Home/cover-menu-items";
+import type { BookMenuItem } from "@/components/books/book-menu-items";
 import { setImportedBookFinished } from "@/imported/imported-audiobook-library";
 import { usePlaybackStore } from "@/player";
 import { requestPlaybackToggleForIdentity } from "@/player/request-playback-toggle";
@@ -23,7 +23,7 @@ import { confirmRemoveImportedAudiobook } from "./imported-audiobook-screen";
 export const useImportedBookCoverMenuItems = (
   book: LibraryItemSummary,
   progress?: UserBookProgress,
-): CoverMenuItem[] => {
+): BookMenuItem[] => {
   const isAudioPresent = useImportedBooksStore((state) =>
     Boolean(state.importedBooksById[book.id]?.audioPresent),
   );
@@ -93,7 +93,7 @@ export const useImportedBookCoverMenuItems = (
               disabled: !option.canMutate,
               onPress: () => toggleShelf(option.shelfId, option.isMember),
             })),
-          } satisfies CoverMenuItem,
+          } satisfies BookMenuItem,
         ]
       : []),
     {

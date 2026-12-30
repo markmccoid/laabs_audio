@@ -10,6 +10,7 @@ import {
   type SqliteSearchParams,
 } from "@/data/sqlite/search-repository";
 import { useWindowedItemSummaries } from "@/data/sqlite/use-windowed-item-summaries";
+import { useBookListIndicators } from "@/hooks/use-book-list-indicators";
 import {
   getBookDetailHref,
   type BookDetailRouteSource,
@@ -150,6 +151,8 @@ export const BookFilterResultsSheet = () => {
   const { itemById, onViewableItemsChanged } =
     useWindowedItemSummaries(resultIds);
 
+  const { favoriteIds } = useBookListIndicators();
+
   const handleBookPress = useCallback(
     (libraryItemId: string) => {
       const destination = getBookDetailHref(libraryItemId, {
@@ -173,12 +176,13 @@ export const BookFilterResultsSheet = () => {
           book={book}
           actionIds={LIBRARY_BOOK_ACTIONS}
           isOffline={isOffline}
+          isFavorite={favoriteIds.has(libraryItemId)}
           isFinished={Boolean(finishedIds?.has(libraryItemId))}
           onPress={() => handleBookPress(libraryItemId)}
         />
       );
     },
-    [finishedIds, handleBookPress, isOffline, itemById],
+    [favoriteIds, finishedIds, handleBookPress, isOffline, itemById],
   );
 
   const title = filterValue ?? "Books";

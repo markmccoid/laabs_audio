@@ -12,6 +12,7 @@ export type ShelfBookCardMenuProps = {
   progress?: UserBookProgress;
   isFavorite?: boolean;
   includeShelfMembershipOptions?: boolean;
+  authorSheetTab?: BookActionControllerProps["authorSheetTab"];
 };
 
 export const useShelfBookCardMenuActions = ({
@@ -19,6 +20,7 @@ export const useShelfBookCardMenuActions = ({
   progress,
   isFavorite = false,
   includeShelfMembershipOptions = true,
+  authorSheetTab,
 }: ShelfBookCardMenuProps) => {
   const shelfMembershipOptions = useHomeCardShelfMembershipOptions(
     includeShelfMembershipOptions ? book.id : null,
@@ -30,5 +32,6 @@ export const useShelfBookCardMenuActions = ({
     isFavorite,
     actionIds: HOME_BOOK_ACTIONS,
     shelfMembershipOptions,
+    authorSheetTab,
   } satisfies BookActionControllerProps);
 };

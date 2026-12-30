@@ -2,10 +2,10 @@ import type { LibraryItemSummary } from "@/api/library-items-api";
 import type { UserBookProgress } from "@/api/me-api";
 import { hasEbookAvailable } from "@/components/bookComponents/ebook-files";
 import { BookActionMenu } from "@/components/books/book-action-menu";
+import { toBookMenuItems } from "@/components/books/book-menu-items";
 import { useBookActionController } from "@/components/books/book-action-controller";
 import {
   LIBRARY_BOOK_ACTIONS,
-  type BookActionHandlers,
   type BookActionId,
 } from "@/components/books/book-action-types";
 import { CoverImage } from "@/components/images/cover-image";
@@ -15,6 +15,7 @@ import {
   selectHasPlayableBookDownload,
   useDeviceBooksStore,
 } from "@/store/device-books-store";
+import type { BookDetailRouteSource } from "@/navigation/book-links";
 import { useEbookAccentColor, useThemeColors } from "@/theme/use-app-theme";
 import { formatSeconds } from "@/utils/formatUtils";
 import type { Href } from "expo-router";
@@ -38,7 +39,8 @@ export type BookListItemProps = {
   progress?: UserBookProgress;
   actionIds?: readonly BookActionId[];
   enableLongPressMenu?: boolean;
-  actionHandlers?: BookActionHandlers;
+  /** Adds View Author to the long-press menu; the tab its books open in. */
+  authorSheetTab?: BookDetailRouteSource;
   showRowBorders?: boolean;
 };
 
@@ -54,7 +56,7 @@ export const BookListItem = ({
   progress,
   actionIds = LIBRARY_BOOK_ACTIONS,
   enableLongPressMenu = true,
-  actionHandlers,
+  authorSheetTab,
   showRowBorders = true,
 }: BookListItemProps) => {
   const themeColors = useThemeColors();
@@ -75,7 +77,7 @@ export const BookListItem = ({
     isFavorite,
     isFinished,
     actionIds: enableLongPressMenu ? actionIds : [],
-    actionHandlers,
+    authorSheetTab,
     shelfMembershipOptions,
   });
   const showOfflineUnavailable = isOffline && !isDownloaded;
@@ -382,8 +384,7 @@ export const BookListItem = ({
   return (
     <BookActionMenu
       title={book.title}
-      actions={resolvedActions}
-      shouldOpenOnLongPress
+      items={toBookMenuItems(resolvedActions, { isFavorite, isFinished })}
       style={{ width: "100%" }}
     >
       {linkedContent}

@@ -1,10 +1,10 @@
 import type { LibraryItemSummary } from "@/api/library-items-api";
 import type { UserBookProgress } from "@/api/me-api";
+import { toBookMenuItems, type BookMenuItem } from "@/components/books/book-menu-items";
 import { useImportedBookCoverMenuItems } from "@/components/imported/imported-book-cover-menu-items";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import { Link } from "expo-router";
 import type { ReactElement } from "react";
-import { toCoverMenuItems, type CoverMenuItem } from "./cover-menu-items";
 import { useShelfBookCardMenuActions } from "./shelf-book-card-menu-shared";
 
 type ShelfBookCoverLinkProps = {
@@ -22,9 +22,15 @@ const coverHref = (libraryItemId: string) => ({
   params: { libraryItemId },
 });
 
-const renderMenuItem = (item: CoverMenuItem) =>
+const renderMenuItem = (item: BookMenuItem) =>
   item.submenu ? (
-    <Link.Menu key={item.key} title={item.label} icon={item.icon}>
+    <Link.Menu
+      key={item.key}
+      title={item.label}
+      icon={item.icon}
+      inline={item.layout === "row"}
+      elementSize={item.layout === "row" ? "medium" : undefined}
+    >
       {item.submenu.map(renderMenuItem)}
     </Link.Menu>
   ) : (
@@ -48,7 +54,7 @@ const CoverLinkWithMenu = ({
   children,
 }: {
   book: LibraryItemSummary;
-  items: readonly CoverMenuItem[];
+  items: readonly BookMenuItem[];
   children: ReactElement;
 }) => (
   <Link href={coverHref(book.id)} asChild>
@@ -63,9 +69,20 @@ const LibraryBookCoverLink = ({
   progress,
   children,
 }: Omit<ShelfBookCoverLinkProps, "renderMenu">) => {
-  const { resolvedActions } = useShelfBookCardMenuActions({ book, isFavorite, progress });
+  const { resolvedActions } = useShelfBookCardMenuActions({
+    book,
+    isFavorite,
+    progress,
+    authorSheetTab: "home",
+  });
   return (
-    <CoverLinkWithMenu book={book} items={toCoverMenuItems(resolvedActions)}>
+    <CoverLinkWithMenu
+      book={book}
+      items={toBookMenuItems(resolvedActions, {
+        isFavorite,
+        isFinished: Boolean(progress?.isFinished),
+      })}
+    >
       {children}
     </CoverLinkWithMenu>
   );

@@ -125,7 +125,8 @@ export const buildSearchExpression = (
   }
 
   if (params.author) {
-    clauses.push("COALESCE(item.author, '') = ?");
+    // Co-authors are joined with ", ", so match the name as a whole entry in that list.
+    clauses.push("instr(', ' || COALESCE(item.author, '') || ', ', ', ' || ? || ', ') > 0");
     bindings.push(params.author);
   }
 

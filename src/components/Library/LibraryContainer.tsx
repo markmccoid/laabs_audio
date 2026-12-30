@@ -208,6 +208,7 @@ const LibraryContainer = ({
           book={libraryItem}
           favoriteIds={favoriteIds}
           finishedIds={finishedIds}
+          authorSheetTab="search"
           href={`/(tabs)/search/${libraryItem.id}`}
         />
       );

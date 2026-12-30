@@ -4,6 +4,15 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-30` `pending` - View Author in the long-press menu of books on Home, in lists and in search.
+  - Choose it on a book with one author: a sheet should list that author's books, including ones written with someone else. Tap one; its page should open in the same tab.
+  - On a book with several authors, View Author should list each name.
+  - In an author or series sheet, books that are favorites should show the heart, and Fav should remove the favorite.
+
+- `2026-12-30` `pending` - Fav, Read and Share now sit in a row across the top of the menu you get by long-pressing a book on Home, in a list or in search results.
+  - Long-press a Home cover, then a book row in Lists and in Search. The three should be side by side, each with its icon, above Play and Bookshelves.
+  - Tap Fav, then long-press again. The heart should be filled; tapping it again removes the favorite. Read works the same way, after a confirmation.
+
 - `2026-12-30` `pending` - A third book page layout, Open Folio, and descriptions that open and close smoothly in every layout.
   - Choose it in Settings → System → Display → Book details layout. Original and Folio should look the same as before.
   - In Open Folio, check the book title in the header, the blur as the page scrolls under it, the chapter line, and the Play and round action buttons.
