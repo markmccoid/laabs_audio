@@ -1,13 +1,14 @@
 import { useMemo } from "react";
 import { NodeHtmlMarkdown } from "node-html-markdown";
-import Markdown from "react-native-markdown-display";
+import Markdown, { type RenderRules } from "react-native-markdown-display";
 
 type Props = {
   html: string;
   textColor?: string;
+  rules?: RenderRules;
 };
 
-const HtmlToMarkdown = ({ html, textColor = "black" }: Props) => {
+const HtmlToMarkdown = ({ html, textColor = "black", rules }: Props) => {
   const markdown = useMemo(() => {
     const validHtmlInput = typeof html === "string" ? html : "";
     return NodeHtmlMarkdown.translate(validHtmlInput, {}, undefined, undefined);
@@ -15,6 +16,7 @@ const HtmlToMarkdown = ({ html, textColor = "black" }: Props) => {
 
   return (
     <Markdown
+      rules={rules}
       style={{
         body: { color: textColor, fontSize: 14, lineHeight: 20 },
         heading1: { fontSize: 22, fontWeight: "700", color: textColor },

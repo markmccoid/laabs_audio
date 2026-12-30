@@ -7,10 +7,9 @@ import { SymbolView, type SFSymbol } from "expo-symbols";
 import React, { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { formatBookDuration, resolveAudioFilesTotalBytes } from "./book-detail-formatters";
-import HtmlToMarkdown from "./HtmlToMarkdown";
+import { ExpandableDescription } from "./expandable-description";
 
 type Props = {
-  libraryItemId: string | undefined;
   description?: string | null;
   genres: string[];
   tags: string[];
@@ -24,6 +23,7 @@ type Props = {
   onTagPress?: (tag: string) => void;
   onNarratorPress?: (narrator: string) => void;
   onEbookPress: () => void;
+  onDescriptionCollapse: (pageY: number) => void;
 };
 
 type InfoRow = {
@@ -49,7 +49,7 @@ function summarizeFormats(formats: string[]) {
   return [formats.length, labels.join(", ")].filter(Boolean).join(" · ");
 }
 
-function getFileInfo(book?: ItemDetailsWithSummary) {
+export function getFileInfo(book?: ItemDetailsWithSummary) {
   const audio = book?.audioFiles ?? book?.media?.audioFiles ?? [];
   const audioCount = book?.numAudioFiles ?? book?.media?.numAudioFiles;
   const audioLabel = audio.length
@@ -92,7 +92,6 @@ function getFileInfo(book?: ItemDetailsWithSummary) {
 const COLLAPSED_DESCRIPTION_HEIGHT = 104;
 
 export const EditorialAboutAndInfo = ({
-  libraryItemId,
   description,
   genres,
   tags,
@@ -106,16 +105,11 @@ export const EditorialAboutAndInfo = ({
   onTagPress,
   onNarratorPress,
   onEbookPress,
+  onDescriptionCollapse,
 }: Props) => {
   const themeColors = useThemeColors();
   const isDarkTheme = useIsDarkTheme();
   const ebookGreen = useEbookAccentColor();
-  const [expandedState, setExpandedState] = useState<{
-    libraryItemId: string | undefined;
-    expanded: boolean;
-  }>({ libraryItemId, expanded: false });
-  const isDescriptionExpanded =
-    expandedState.libraryItemId === libraryItemId ? expandedState.expanded : false;
 
   const trimmedDescription = description?.trim() ?? "";
   const hasDescription = trimmedDescription.length > 0;
@@ -274,6 +268,16 @@ export const EditorialAboutAndInfo = ({
     );
   };
 
+  const descriptionCardStyle = {
+    borderRadius: 18,
+    borderCurve: "continuous" as const,
+    backgroundColor: themeColors.surface,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: themeColors.border,
+  };
+
   return (
     <View style={{ marginTop: 24, gap: 20 }}>
       {/* About Section */}
@@ -284,38 +288,15 @@ export const EditorialAboutAndInfo = ({
         >
           About
         </Text>
-        <Pressable
-          onPress={() => {
-            if (!hasDescription) return;
-            setExpandedState((prev) => ({
-              libraryItemId,
-              expanded: prev.libraryItemId === libraryItemId ? !prev.expanded : true,
-            }));
-          }}
-          disabled={!hasDescription}
-          accessibilityRole={hasDescription ? "button" : undefined}
-          accessibilityState={hasDescription ? { expanded: isDescriptionExpanded } : undefined}
-          style={({ pressed }) => ({
-            borderRadius: 18,
-            borderCurve: "continuous",
-            backgroundColor: themeColors.surface,
-            paddingHorizontal: 16,
-            paddingVertical: 14,
-            borderWidth: 1,
-            borderColor: themeColors.border,
-            opacity: hasDescription && pressed ? 0.92 : 1,
-          })}
-        >
-          {hasDescription ? (
-            <>
-              <View
-                style={{
-                  maxHeight: isDescriptionExpanded ? undefined : COLLAPSED_DESCRIPTION_HEIGHT,
-                  overflow: "hidden",
-                }}
-              >
-                <HtmlToMarkdown html={trimmedDescription} textColor={themeColors.textMuted} />
-              </View>
+        {hasDescription ? (
+          <ExpandableDescription
+            key={trimmedDescription}
+            html={trimmedDescription}
+            textColor={themeColors.textMuted}
+            collapsedHeight={COLLAPSED_DESCRIPTION_HEIGHT}
+            onCollapse={onDescriptionCollapse}
+            style={({ pressed }) => [descriptionCardStyle, { opacity: pressed ? 0.92 : 1 }]}
+            renderLabel={({ isExpanded }) => (
               <Text
                 style={{
                   marginTop: 10,
@@ -324,15 +305,17 @@ export const EditorialAboutAndInfo = ({
                   color: themeColors.accent,
                 }}
               >
-                {isDescriptionExpanded ? "Show less" : "Show more"}
+                {isExpanded ? "Show less" : "Show more"}
               </Text>
-            </>
-          ) : (
+            )}
+          />
+        ) : (
+          <View style={descriptionCardStyle}>
             <Text style={{ fontSize: 14, lineHeight: 20, color: themeColors.textMuted }}>
               No description available yet.
             </Text>
-          )}
-        </Pressable>
+          </View>
+        )}
       </View>
 
       {/* Genres & Tags */}

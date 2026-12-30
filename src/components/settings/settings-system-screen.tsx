@@ -1,6 +1,8 @@
 import {
+  selectBookDetailsLayout,
   useSettingsActions,
   useSettingsStore,
+  type BookDetailsLayout,
 } from "@/store/settings-store";
 import {
   DEFAULT_LIGHT_ACCENT_COLOR,
@@ -15,6 +17,7 @@ import {
   HStack,
   Host,
   List,
+  Picker,
   Section,
   Spacer,
   Text as SwiftText,
@@ -27,10 +30,18 @@ import {
   buttonStyle,
   foregroundStyle,
   padding,
+  pickerStyle,
   shapes,
+  tag,
 } from "@expo/ui/swift-ui/modifiers";
 import { useState } from "react";
 import { Platform, ScrollView, Switch, Text, View } from "react-native";
+
+const BOOK_DETAILS_LAYOUTS: { value: BookDetailsLayout; label: string }[] = [
+  { value: "original", label: "Original" },
+  { value: "folio", label: "Folio" },
+  { value: "open-folio", label: "Open Folio" },
+];
 
 type AccentThemeCardProps = {
   label: string;
@@ -274,7 +285,7 @@ const SystemSettingsFallback = () => {
 
 export const SettingsSystemScreen = () => {
   const downloadOnWifiOnly = useSettingsStore((state) => state.downloadOnWifiOnly);
-  const useFolioBookDetails = useSettingsStore((state) => state.useFolioBookDetails);
+  const bookDetailsLayout = useSettingsStore(selectBookDetailsLayout);
   const useTokenWithCoverImages = useSettingsStore((state) => state.useTokenWithCoverImages);
   const showFavoriteBadgeOnCovers = useSettingsStore((state) => state.showFavoriteBadgeOnCovers);
   const showFinishedBadgeOnCovers = useSettingsStore((state) => state.showFinishedBadgeOnCovers);
@@ -290,7 +301,7 @@ export const SettingsSystemScreen = () => {
     setShowFavoriteBadgeOnCovers,
     setShowFinishedBadgeOnCovers,
     setUseTokenWithCoverImages,
-    setUseFolioBookDetails,
+    setBookDetailsLayout,
     setDownloadOnWifiOnly,
   } = useSettingsActions();
   const [isCoverImagesExpanded, setIsCoverImagesExpanded] = useState(false);
@@ -339,10 +350,18 @@ export const SettingsSystemScreen = () => {
         </Section>
 
         <Section title="Display">
-          <Toggle isOn={useFolioBookDetails} onIsOnChange={setUseFolioBookDetails}>
-            <SwiftText>Folio book details</SwiftText>
-            <SwiftText>Turn off to use the original layout.</SwiftText>
-          </Toggle>
+          <Picker
+            label="Book details layout"
+            selection={bookDetailsLayout}
+            onSelectionChange={setBookDetailsLayout}
+            modifiers={[pickerStyle("menu")]}
+          >
+            {BOOK_DETAILS_LAYOUTS.map(({ value, label }) => (
+              <SwiftText key={value} modifiers={[tag(value)]}>
+                {label}
+              </SwiftText>
+            ))}
+          </Picker>
 
           <DisclosureGroup
             label="Cover Images"

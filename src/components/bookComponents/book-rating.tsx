@@ -6,7 +6,7 @@ import { useBookRating } from "@/bookmark-sidecar/use-book-rating";
 import { useThemeColors } from "@/theme/use-app-theme";
 import * as Haptics from "expo-haptics";
 import { SymbolView } from "expo-symbols";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type AccessibilityActionEvent } from "react-native";
 import Animated, {
   FadeIn,
@@ -21,6 +21,8 @@ import Animated, {
 type Props = {
   libraryItemId: string | undefined;
   item?: SidecarItemInfo;
+  /** Frames the row as a page section. Not called while ratings are unavailable. */
+  renderSection?: (content: ReactNode) => ReactNode;
 };
 
 const STAR_VALUES = Array.from({ length: BOOK_RATING_MAX }, (_, index) => index + 1);
@@ -77,7 +79,7 @@ const OpenStar = ({ starValue, filled, popKey, color, onPick }: StarProps) => {
  * stars; picking one saves it, pops, and closes the row. Shown only when a
  * LAABS Companion that serves Journal Sidecars is reachable.
  */
-const BookRating = ({ libraryItemId, item }: Props) => {
+const BookRating = ({ libraryItemId, item, renderSection }: Props) => {
   const themeColors = useThemeColors();
   const { value, support, setRating } = useBookRating(libraryItemId, item);
   const sessionKey = useAuthStore((state) => state.activeSessionKey);
@@ -140,7 +142,7 @@ const BookRating = ({ libraryItemId, item }: Props) => {
     }
   };
 
-  return (
+  const content = (
     // No exit or layout animations: the card around this row resizes at once,
     // so a fading-out row would be clipped by the card's edge.
     <Animated.View
@@ -250,6 +252,7 @@ const BookRating = ({ libraryItemId, item }: Props) => {
       )}
     </Animated.View>
   );
+  return renderSection ? renderSection(content) : content;
 };
 
 export default BookRating;

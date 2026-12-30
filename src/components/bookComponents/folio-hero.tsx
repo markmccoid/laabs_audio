@@ -31,7 +31,7 @@ type Props = {
   onAuthorPress: (name: string) => void;
 };
 
-function Neighbor({
+export function Neighbor({
   book,
   direction,
   size,

@@ -971,6 +971,15 @@ export default function RootLayout() {
                 })}
               />
               <Stack.Screen
+                name="book-cover"
+                options={{
+                  headerShown: false,
+                  presentation: "fullScreenModal",
+                  animation: "fade",
+                  contentStyle: { backgroundColor: "#000000" },
+                }}
+              />
+              <Stack.Screen
                 name="book-filter-results"
                 options={sheetScreenOptions(themeColors.surface, {
                   headerShown: true,

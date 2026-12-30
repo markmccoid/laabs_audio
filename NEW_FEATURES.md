@@ -4,6 +4,13 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-30` `pending` - A third book page layout, Open Folio, and descriptions that open and close smoothly in every layout.
+  - Choose it in Settings → System → Display → Book details layout. Original and Folio should look the same as before.
+  - In Open Folio, check the book title in the header, the blur as the page scrolls under it, the chapter line, and the Play and round action buttons.
+  - Tap the cover. It should fill the screen; pinch to zoom, then close it with the X.
+  - In each layout, open a long description, scroll to its end and close it. The page should glide back to the start of the description. Drag during the glide and the page should follow your finger.
+  - Scroll down a book page in each layout. The tab bar should still shrink, with the mini player beside it.
+
 - `2026-12-29` `pending` - Book links and Siri close any open sheet or the player before showing the book's page.
   - Open a sheet on a book page, then open a link to another book. The page should fill the screen, with a Back button, and the sheet should be gone.
   - With the player open, open a shared link to the book that is playing. Its page should show. Tapping the widget should still leave the player up.

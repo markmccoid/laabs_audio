@@ -22,7 +22,7 @@ type CoverCardProps = {
   titleLines?: 1 | 2;
 };
 
-const RelatedBookCard = ({
+export const RelatedBookCard = ({
   book,
   sourceTab,
   isCurrentBook = false,

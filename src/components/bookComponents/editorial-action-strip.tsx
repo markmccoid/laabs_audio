@@ -1,26 +1,15 @@
-import { useBookDownloadItem, useDownloadPercent } from "@/downloads/use-book-download";
-import { useResolvedListeningOwnerKey } from "@/auth/listening-owner";
-import { useBookShelfManagementOptions } from "@/hooks/use-shelf-membership-options";
-import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
-import type { BookDetailRouteSource } from "@/navigation/book-links";
-import {
-  selectIsBookFullyDownloaded,
-  selectLocalBookmarksForBook,
-  useDeviceBooksStore,
-} from "@/store/device-books-store";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
+import type { BookDetailRouteSource } from "@/navigation/book-links";
 import { useEbookAccentColor, useThemeColors } from "@/theme/use-app-theme";
-import { router } from "expo-router";
 import { SymbolView } from "expo-symbols";
-import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import {
   clampPercent,
   formatBookmarkCountSublabel,
   formatShelfCountSublabel,
-  resolveDownloadTilePresentation,
 } from "./book-detail-formatters";
+import { useBookActions } from "./use-book-actions";
 
 type Props = {
   libraryItemId: string | undefined;
@@ -102,62 +91,19 @@ export const EditorialActionStrip = ({
   const themeColors = useThemeColors();
 
   const ebookGreen = useEbookAccentColor();
-  const resolvedUserKey = useResolvedListeningOwnerKey(libraryItemId);
-
-  const downloadItem = useBookDownloadItem(libraryItemId);
-  const downloadPercent = useDownloadPercent(downloadItem?.id);
-  const isFullyDownloaded = useDeviceBooksStore((state) =>
-    libraryItemId ? selectIsBookFullyDownloaded(state, libraryItemId) : false,
-  );
-  const bookmarkCount = useDeviceBooksStore((state) =>
-    libraryItemId ? selectLocalBookmarksForBook(state, libraryItemId, resolvedUserKey).length : 0,
-  );
-
-  const shelfOptions = useBookShelfManagementOptions(libraryItemId);
-  const shelfMemberCount = useMemo(() => {
-    const eligible = isImportedAudiobookId(libraryItemId)
-      ? shelfOptions.filter((option) => option.kind === "custom")
-      : shelfOptions;
-    return eligible.filter((option) => option.isMember).length;
-  }, [libraryItemId, shelfOptions]);
-
-  const isDownloading = downloadItem?.status === "downloading" && !isFullyDownloaded;
-  const progressPercent = isDownloading ? downloadPercent : 0;
-
-  const downloadTile = resolveDownloadTilePresentation({
-    isFullyDownloaded,
+  const {
+    bookmarkCount,
+    downloadTile,
     isDownloading,
-    isQueued: downloadItem?.status === "queued",
-    hasFailed: downloadItem?.status === "failed",
+    isFullyDownloaded,
+    openBookmarks,
+    openBookshelves,
+    openDownloads,
     progressPercent,
-    totalBytes: totalAudioBytes,
-  });
+    shelfMemberCount,
+  } = useBookActions({ libraryItemId, bookPaletteKey, sourceTab, totalAudioBytes });
 
   const downloadColor = isFullyDownloaded ? ebookGreen : themeColors.accent;
-  const openDownloads = () => {
-    if (!libraryItemId) return;
-    router.push({
-      pathname: "/book-downloads",
-      params: { libraryItemId, bookPaletteKey, sourceBookRoute: sourceTab },
-    });
-  };
-
-  const openBookmarks = () => {
-    if (!libraryItemId) return;
-    router.push({
-      pathname: "/book-bookmarks",
-      params: { libraryItemId, bookPaletteKey },
-    });
-  };
-
-  const openBookshelves = () => {
-    if (!libraryItemId) return;
-    router.push({
-      pathname: "/book-bookshelves",
-      params: { libraryItemId, bookPaletteKey },
-    });
-  };
-
   const tools = [
     {
       label: downloadTile.label,
