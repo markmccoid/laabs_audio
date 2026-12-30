@@ -1,5 +1,5 @@
 import type { AuthState } from "../auth/auth-store";
-import { createSharedBookLink } from "../navigation/book-links";
+import { createWidgetBookLink } from "../navigation/book-links";
 import type { PlaybackStoreState } from "../player/playback-store";
 import {
   AUDIO_WIDGET_SNAPSHOT_VERSION,
@@ -117,7 +117,7 @@ export const createActiveAudiobookWidgetSnapshot = (
       title: nonEmpty(playback.bookTitle) ?? nonEmpty(firstTrack.title) ?? "Unknown",
       creator: nonEmpty(firstTrack.author) ?? "Unknown author",
       artworkUri,
-      detailUrl: (options.createDetailUrl ?? createSharedBookLink)(libraryItemId),
+      detailUrl: (options.createDetailUrl ?? createWidgetBookLink)(libraryItemId),
       playback: {
         // Show what was asked for while the engine catches up (ready after a
         // widget Play tap); publishing "paused" there undoes the widget's

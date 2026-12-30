@@ -4,6 +4,11 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-29` `pending` - Book links and Siri close any open sheet or the player before showing the book's page.
+  - Open a sheet on a book page, then open a link to another book. The page should fill the screen, with a Back button, and the sheet should be gone.
+  - With the player open, open a shared link to the book that is playing. Its page should show. Tapping the widget should still leave the player up.
+  - Start a new bookmark, type a note, then open a link. The app should ask about saving and stay where it is; open the link again afterwards.
+
 - `2026-12-29` `pending` - Opening a book from the Downloads sheet no longer stacks a second copy of its page.
   - On the page of a book that is downloading, tap the floating button, then that book. The sheet should close, and Back should leave the book in one tap.
   - Tap a different book in the sheet. Its page should open on top, in the same tab.

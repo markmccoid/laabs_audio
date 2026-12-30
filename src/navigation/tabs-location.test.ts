@@ -1,4 +1,4 @@
-import { getRootRoutes, resolveTabsLocation } from "./tabs-location";
+import { getRootStack, resolveTabsLocation } from "./tabs-location";
 
 const rootRoutes = (tab: string, page: { name: string; params?: object }) => [
   {
@@ -43,8 +43,9 @@ describe("resolveTabsLocation", () => {
 
   it("looks inside Expo Router's own root route", () => {
     const routes = [{ name: "(tabs)" }, { name: "download-queue" }];
-    expect(getRootRoutes({ routes: [{ name: "__root", state: { routes } }] })).toBe(routes);
-    expect(getRootRoutes({ routes })).toBe(routes);
-    expect(getRootRoutes(undefined)).toEqual([]);
+    const stack = { key: "stack-1", routes };
+    expect(getRootStack({ key: "root", routes: [{ name: "__root", state: stack }] })).toEqual(stack);
+    expect(getRootStack(stack)).toEqual(stack);
+    expect(getRootStack(undefined).routes).toEqual([]);
   });
 });

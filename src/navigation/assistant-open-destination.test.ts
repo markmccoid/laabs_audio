@@ -17,6 +17,10 @@ describe("assistant open destination", () => {
     expect(extractBookDetailIdFromUrl("laabsaudio://book-1")).toBe("book-1");
   });
 
+  it("extracts the book id from a widget link", () => {
+    expect(extractBookDetailIdFromUrl("laabsaudio:///book-1?from=widget")).toBe("book-1");
+  });
+
   it("extracts the book id from the Siri entity link", () => {
     expect(extractBookDetailIdFromUrl("laabsaudio://book/book-1")).toBe("book-1");
   });

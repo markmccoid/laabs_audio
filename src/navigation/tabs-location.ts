@@ -3,7 +3,7 @@ import type { BookDetailRouteSource } from "./book-links";
 type RouteNode = {
   name: string;
   params?: object;
-  state?: { index?: number; routes: readonly RouteNode[] };
+  state?: { key?: string; index?: number; routes: readonly RouteNode[] };
 };
 
 const BOOK_TABS = new Set(["(home)", "library", "search"]);
@@ -17,10 +17,13 @@ export type TabsLocation = {
   visibleLibraryItemId?: string;
 };
 
-/** The root stack's routes. Expo Router keeps that stack inside a single "__root" route. */
-export const getRootRoutes = (rootState: RouteNode["state"]): readonly RouteNode[] => {
-  const routes = rootState?.routes ?? [];
-  return routes[0]?.name === "__root" ? (routes[0].state?.routes ?? []) : routes;
+/** The root stack. Expo Router keeps it inside a single "__root" route. */
+export const getRootStack = (
+  rootState: RouteNode["state"],
+): { key?: string; routes: readonly RouteNode[] } => {
+  const firstRoute = rootState?.routes[0];
+  const stack = firstRoute?.name === "__root" ? firstRoute.state : rootState;
+  return { key: stack?.key, routes: stack?.routes ?? [] };
 };
 
 const activeRoute = (state: RouteNode["state"]) =>

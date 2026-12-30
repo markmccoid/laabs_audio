@@ -59,9 +59,16 @@ It currently does three things:
 
 Keeping those behaviors together avoids duplicating route-path assumptions in multiple files.
 
-## Cold Start Behavior
+## Warm Links
 
-Warm-start deep links work automatically because Expo Router is already running and can navigate immediately.
+While the app is running, `+native-intent.ts` keeps book links away from Expo Router and
+`use-assistant-open-navigation.ts` handles them. It closes whatever covers the tabs (a sheet, the
+player), then opens the page in the current tab. A bookmark with unsaved changes stays open to ask first,
+and the link is dropped.
+
+Widget links end in `?from=widget`. For the loaded book, those leave an open player up.
+
+## Cold Start Behavior
 
 Cold-start deep links needed one extra guard in [`/Users/markmccoid/Documents/myProgramming/ReactNative/laabs_audio/src/app/_layout.tsx`](/Users/markmccoid/Documents/myProgramming/ReactNative/laabs_audio/src/app/_layout.tsx).
 
