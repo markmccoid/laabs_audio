@@ -39,13 +39,13 @@ The submenu lists Home-context Shelf Membership options and acts as a membership
 
 Source:
 - `src/hooks/use-shelf-membership-options.ts`
-- `useHomeCardShelfMembershipOptions(libraryItemId)`
+- `useBookMenuShelfOptions(libraryItemId)`, shared with the other book long-press menus
 
 Home card menu rules:
-- Include Home-visible custom shelves.
-- Include Home-visible playlist shelves only when they are not suppressed and not missing on the server.
+- Include all custom shelves, whether or not they are on Home.
+- Include all playlist shelves that are not suppressed and not missing on the server, whether or not they are on Home.
+- The book detail sheet uses `useBookShelfManagementOptions(...)` instead, which also lists suppressed playlists and marks them as removed.
 - Do not call `useHomeShelves()` from the card menu path; card menus are per-book and should not derive the full Home shelf model.
-- Book detail management uses `useBookShelfManagementOptions(...)` instead, because it needs all manageable shelves and hidden/suppressed indicators.
 
 ## Progress behavior
 
