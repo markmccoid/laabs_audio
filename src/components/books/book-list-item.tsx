@@ -9,7 +9,7 @@ import {
   type BookActionId,
 } from "@/components/books/book-action-types";
 import { CoverImage } from "@/components/images/cover-image";
-import { useBookShelfManagementOptions } from "@/hooks/use-shelf-membership-options";
+import { useBookMenuShelfOptions } from "@/hooks/use-shelf-membership-options";
 import {
   resolveStoredDownloadCoverUri,
   selectHasPlayableBookDownload,
@@ -68,7 +68,7 @@ export const BookListItem = ({
   const localCoverUri = useDeviceBooksStore((state) =>
     resolveStoredDownloadCoverUri(state.downloadedBookData[book.id]),
   );
-  const shelfMembershipOptions = useBookShelfManagementOptions(
+  const shelfMembershipOptions = useBookMenuShelfOptions(
     enableLongPressMenu && actionIds.includes("bookshelves") ? book.id : null,
   );
   const { resolvedActions } = useBookActionController({

@@ -197,18 +197,14 @@ Shelf Membership options are intentionally separate from `useHomeShelves()`.
 Module:
 - `src/hooks/use-shelf-membership-options.ts`
 
-This module exposes two scopes:
-
-- `useHomeCardShelfMembershipOptions(libraryItemId)`
-  - Used by Home card menus.
-  - Includes only Home-visible custom shelves.
-  - Includes only Home-visible, non-suppressed, non-missing playlist shelves.
-  - Keeps first Home card menu behavior aligned with what users can see on Home.
 - `useBookShelfManagementOptions(libraryItemId)`
   - Used by the book detail “Add To Bookshelves” sheet.
   - Includes all custom shelves.
   - Includes all non-missing playlist shelves.
   - Marks shelves hidden from Home or suppressed from app view so the sheet can show a visual indication.
+- `useBookMenuShelfOptions(libraryItemId)`
+  - Used by every book long-press menu.
+  - The same list, without playlist shelves suppressed from app view. Shelves hidden from Home are included.
 
 Important implementation rule: do not call `useHomeShelves()` from card menu hooks. Home card menus appear per visible book, so pulling full Home shelf derivation into every menu can multiply startup work.
 

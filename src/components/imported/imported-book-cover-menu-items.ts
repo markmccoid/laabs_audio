@@ -7,7 +7,7 @@ import { requestPlaybackToggleForIdentity } from "@/player/request-playback-togg
 import { showPlaybackError } from "@/player/show-playback-error";
 import { usePlaybackControls } from "@/player/use-playback-controls";
 import {
-  useHomeCardShelfMembershipOptions,
+  useBookMenuShelfOptions,
   useShelfMembershipContext,
 } from "@/hooks/use-shelf-membership-options";
 import { useDeviceBooksActions } from "@/store/device-books-store";
@@ -34,7 +34,7 @@ export const useImportedBookCoverMenuItems = (
   const { activeLibraryId, activeLibraryUserKey } = useShelfMembershipContext();
   const { addBookToCustomShelf, removeBookFromCustomShelf } = useDeviceBooksActions();
   // Only Custom Shelves: Playlist Shelves are Audiobookshelf playlists and can't hold imported books.
-  const customShelfOptions = useHomeCardShelfMembershipOptions(book.id).filter(
+  const customShelfOptions = useBookMenuShelfOptions(book.id).filter(
     (option) => option.kind === "custom",
   );
 

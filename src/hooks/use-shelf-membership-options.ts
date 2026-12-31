@@ -50,68 +50,7 @@ export const useShelfMembershipContext = () => {
   };
 };
 
-export const useHomeCardShelfMembershipOptions = (
-  libraryItemId: string | null | undefined,
-) => {
-  const { canMutate, scopeKey } = useShelfMembershipContext();
-  const customShelves = useDeviceBooksStore((state) =>
-    selectCustomShelvesByScope(state, scopeKey),
-  );
-  const playlistShelves = useDeviceBooksStore((state) =>
-    selectPlaylistShelvesByScope(state, scopeKey),
-  );
-  const suppressedPlaylistIds = useDeviceBooksStore((state) =>
-    selectSuppressedPlaylistIdsByScope(state, scopeKey),
-  );
-  const shelfSettingsById = useSettingsStore((state) =>
-    scopeKey
-      ? (state.homeShelvesByScope[scopeKey]?.shelfSettingsById ?? EMPTY_SHELF_SETTINGS_BY_ID)
-      : EMPTY_SHELF_SETTINGS_BY_ID,
-  );
-
-  return useMemo<ShelfMembershipOption[]>(() => {
-    if (!libraryItemId) return [];
-
-    const suppressedPlaylistIdSet = new Set(suppressedPlaylistIds);
-    const customOptions = customShelves
-      .filter((shelf) => isVisibleCustomShelf(shelf.id, shelfSettingsById))
-      .map<ShelfMembershipOption>((shelf) => ({
-        shelfId: shelf.id,
-        title: shelf.name,
-        kind: "custom",
-        isMember: shelf.bookIds.includes(libraryItemId),
-        canMutate,
-        isHiddenFromHome: false,
-        isSuppressed: false,
-        bookCount: shelf.bookIds.length,
-      }));
-    const playlistOptions = playlistShelves
-      .filter((shelf) => shelf.syncState !== "missing")
-      .filter((shelf) => !suppressedPlaylistIdSet.has(shelf.id))
-      .filter((shelf) => isVisiblePlaylistShelf(shelf.id, shelfSettingsById))
-      .map<ShelfMembershipOption>((shelf) => ({
-        shelfId: shelf.id,
-        title: shelf.name,
-        kind: "playlist",
-        isMember: shelf.bookIds.includes(libraryItemId),
-        canMutate,
-        isHiddenFromHome: false,
-        isSuppressed: false,
-        syncState: shelf.syncState,
-        bookCount: shelf.bookIds.length,
-      }));
-
-    return [...customOptions, ...playlistOptions];
-  }, [
-    canMutate,
-    customShelves,
-    libraryItemId,
-    playlistShelves,
-    shelfSettingsById,
-    suppressedPlaylistIds,
-  ]);
-};
-
+/** Every shelf the book can go on, including those not on Home and playlists removed from the app. */
 export const useBookShelfManagementOptions = (
   libraryItemId: string | null | undefined,
 ) => {
@@ -177,4 +116,10 @@ export const useBookShelfManagementOptions = (
     shelfSettingsById,
     suppressedPlaylistIds,
   ]);
+};
+
+/** Shelves for a book's long-press menu: all of them, except playlists removed from the app. */
+export const useBookMenuShelfOptions = (libraryItemId: string | null | undefined) => {
+  const options = useBookShelfManagementOptions(libraryItemId);
+  return useMemo(() => options.filter((option) => !option.isSuppressed), [options]);
 };

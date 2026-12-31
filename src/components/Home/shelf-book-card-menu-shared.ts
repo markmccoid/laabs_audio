@@ -5,7 +5,7 @@ import {
   type BookActionControllerProps,
 } from "@/components/books/book-action-controller";
 import { HOME_BOOK_ACTIONS } from "@/components/books/book-action-types";
-import { useHomeCardShelfMembershipOptions } from "@/hooks/use-shelf-membership-options";
+import { useBookMenuShelfOptions } from "@/hooks/use-shelf-membership-options";
 
 export type ShelfBookCardMenuProps = {
   book: LibraryItemSummary;
@@ -22,7 +22,7 @@ export const useShelfBookCardMenuActions = ({
   includeShelfMembershipOptions = true,
   authorSheetTab,
 }: ShelfBookCardMenuProps) => {
-  const shelfMembershipOptions = useHomeCardShelfMembershipOptions(
+  const shelfMembershipOptions = useBookMenuShelfOptions(
     includeShelfMembershipOptions ? book.id : null,
   );
 
