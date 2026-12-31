@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 
 type Props = {
-  author?: string | null;
+  authors: string[];
   narrator?: string | null;
   publishedYear?: string | null;
   hasEbook?: boolean;
@@ -37,7 +37,7 @@ const formatDurationBadge = (durationSeconds?: number | null) => {
 };
 
 const BookKeyDetails = ({
-  author,
+  authors,
   narrator,
   publishedYear,
   hasEbook = false,
@@ -70,8 +70,8 @@ const BookKeyDetails = ({
       {
         key: "author",
         icon: "person.fill" as SFSymbol,
-        value: author?.trim() || "Unknown",
-        onPress: author?.trim() ? onAuthorPress : undefined,
+        value: authors.join(", ") || "Unknown",
+        onPress: authors.length > 0 ? onAuthorPress : undefined,
         showAvailabilityBadges: false,
       },
       {
@@ -99,7 +99,7 @@ const BookKeyDetails = ({
     }
 
     return values;
-  }, [author, narrator, onAuthorPress, onNarratorPress, publishedYear, series]);
+  }, [authors, narrator, onAuthorPress, onNarratorPress, publishedYear, series]);
 
   const elapsedLabel = formatDurationBadge(progressSeconds);
   const remainingLabel = `${formatDurationBadge(remainingSeconds)} left`;
@@ -214,7 +214,36 @@ const BookKeyDetails = ({
               tintColor={row.onPress ? themeColors.accent : themeColors.textMuted}
             />
           </View>
-          {row.onPress ? (
+          {row.key === "author" && row.onPress && authors.length > 1 ? (
+            <View style={{ flex: 1, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {authors.map((name) => (
+                <Pressable
+                  key={name}
+                  onPress={() => row.onPress?.(name)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${name}`}
+                  hitSlop={3}
+                  style={({ pressed }) => ({
+                    maxWidth: "100%",
+                    borderRadius: 999,
+                    borderCurve: "continuous",
+                    borderWidth: 1,
+                    borderColor: themeColors.accent,
+                    paddingHorizontal: 9,
+                    paddingVertical: 4,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <Text
+                    style={{ fontSize: 12, color: themeColors.accent, fontWeight: "500" }}
+                    numberOfLines={1}
+                  >
+                    {name}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : row.onPress ? (
             <Pressable
               onPress={() => row.onPress?.(row.value)}
               accessibilityRole="button"

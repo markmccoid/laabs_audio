@@ -4,6 +4,10 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-31` `pending` - In the Original book page layout, a book with several authors shows each one as its own button.
+  - Open a book with two or more authors. Tap each name; the sheet should list that author's books.
+  - A book with one author should look the same as before.
+
 - `2026-12-30` `pending` - View Author in the long-press menu of books on Home, in lists and in search.
   - Choose it on a book with one author: a sheet should list that author's books, including ones written with someone else. Tap one; its page should open in the same tab.
   - On a book with several authors, View Author should list each name.

@@ -29,6 +29,7 @@ import { useBookTranscriptionStatus } from "@/store/transcription-store";
 import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { getBookTranscriptUiStatus } from "@/transcription/book-transcription";
 import { useShippedTranscriptIngest } from "@/transcription/use-shipped-transcript-ingest";
+import { splitAuthorNames } from "@/utils/author-names";
 import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
@@ -235,7 +236,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
       metadata?.authors?.map((a) => a.name?.trim()).filter((name): name is string => Boolean(name)),
     ),
   ];
-  if (!authors.length && author?.trim()) authors.push(author.trim());
+  if (!authors.length) authors.push(...splitAuthorNames(author));
   const related = useRelatedBooks({
     libraryItemId,
     primarySeriesId: seriesEntries[0]?.id ?? null,
@@ -930,7 +931,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
             <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
               <View style={{ flex: 1 }}>
                 <BookKeyDetails
-                  author={author}
+                  authors={authors}
                   narrator={narrator}
                   publishedYear={publishedYear}
                   hasEbook={hasEbook}
