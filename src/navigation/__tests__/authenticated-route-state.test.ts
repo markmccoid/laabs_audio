@@ -22,6 +22,10 @@ describe("authenticated route gate", () => {
     expect(isKnownAuthenticatedRoute(getAuthenticatedRouteState(["book-downloads"]))).toBe(true);
   });
 
+  it("treats Up Next as a known authenticated root route", () => {
+    expect(isKnownAuthenticatedRoute(getAuthenticatedRouteState(["up-next"]))).toBe(true);
+  });
+
   it("treats the Read-Along reader as a known authenticated root route", () => {
     const routeState = getAuthenticatedRouteState(["read-along"]);
 

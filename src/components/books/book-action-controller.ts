@@ -31,6 +31,8 @@ import { openAuthorSheet } from "@/navigation/open-author-sheet";
 import { splitAuthorNames } from "@/utils/author-names";
 import { shareBook } from "@/sharing/book-share";
 import { playerService, usePlaybackStore } from "@/player";
+import { removeFromUpNext } from "@/player/up-next-runtime";
+import { useUpNextBookActions } from "@/player/use-up-next";
 import { resolveListeningOwnerKey } from "@/auth/listening-owner";
 import { commitListeningStateCommand } from "@/progress/commit-listening-state-command";
 import { nativeListeningPosition } from "@/progress/native-listening-position";
@@ -303,6 +305,7 @@ export const useBookActionController = ({
     ? "pause.fill"
     : "play.fill";
   const isMarkedFinished = isFinished ?? Boolean(progress?.isFinished);
+  const upNextActions = useUpNextBookActions(book, isMarkedFinished);
   const finishedLabel = isMarkedFinished ? "Mark as Unread" : "Mark as Read";
   const finishedSystemImage:
     | "arrow.counterclockwise.circle"
@@ -433,6 +436,7 @@ export const useBookActionController = ({
         setLastSyncAt: () => {},
       });
     }
+    if (finished) removeFromUpNext(book.id);
     invalidateSqliteOverlayProjections(queryClient);
     toast.success(
       `Marked ${finished ? "read" : "unread"}${canUseServer ? "" : " offline"}`,
@@ -658,6 +662,12 @@ export const useBookActionController = ({
                 onPress: handlePrimaryAction,
               },
             ];
+          case "upNext":
+            return upNextActions.map((action) => ({
+              ...action,
+              visible: true,
+              disabled: false,
+            }));
           case "bookshelves":
             return [
               {
@@ -774,6 +784,7 @@ export const useBookActionController = ({
     handleShareBook,
     handleToggleShelfMembership,
     shelfMembershipOptions,
+    upNextActions,
     handleToggleContinueListeningVisibility,
     handlePrimaryAction,
     handleToggleFavorite,

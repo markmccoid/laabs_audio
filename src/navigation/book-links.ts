@@ -1,7 +1,15 @@
 import * as Linking from "expo-linking";
 import type { Href } from "expo-router";
 
-export type BookDetailRouteSource = "home" | "search" | "library";
+/** Where a book page is shown: in a tab, or inside the Up Next sheet. */
+export type BookDetailRouteSource = "home" | "search" | "library" | "up-next";
+
+/** Reads a route source passed between sheets as a param. */
+export const parseBookDetailRouteSource = (value: string | undefined): BookDetailRouteSource =>
+  value === "search" || value === "library" || value === "up-next" ? value : "home";
+
+export const getBookDetailRouteSource = (segments: readonly string[]): BookDetailRouteSource =>
+  segments[0] === "up-next" ? "up-next" : parseBookDetailRouteSource(segments[1]);
 
 type BookDetailHrefOptions = {
   openDownloadSheet?: boolean | string;
@@ -20,7 +28,9 @@ export const getBookDetailHref = (
       ? "/(tabs)/search/[libraryItemId]"
       : options?.routeSource === "library"
         ? "/(tabs)/library/[libraryItemId]"
-        : "/(tabs)/(home)/[libraryItemId]",
+        : options?.routeSource === "up-next"
+          ? "/up-next/[libraryItemId]"
+          : "/(tabs)/(home)/[libraryItemId]",
   params: {
     libraryItemId,
     ...(options?.openDownloadSheet
@@ -55,6 +65,7 @@ const RESERVED_ROOT_SEGMENTS = new Set([
   "player-rate",
   "player-bookmarks",
   "player-sleep-timer",
+  "up-next",
   "book-bookshelves",
   "book-downloads",
   "download-queue",

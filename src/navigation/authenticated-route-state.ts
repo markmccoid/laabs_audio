@@ -7,6 +7,7 @@ const PLAYER_UTILITY_SHEETS = new Set([
   "player-bookmarks",
   "player-sleep-timer",
   "player-ambient",
+  "up-next",
 ]);
 
 const BOOK_UTILITY_SHEETS = new Set([

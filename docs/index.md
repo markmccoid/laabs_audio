@@ -40,6 +40,7 @@ Routing guide for the `docs/` folder. Domain vocabulary lives in
 | [progress-cache-lifecycle.md](./progress-cache-lifecycle.md) | end-to-end progress data flow: caches, reconcile, write-through |
 | [progress-sync-queue.md](./progress-sync-queue.md) | the offline progress sync intent queue |
 | [sleep-timer.md](./sleep-timer.md) | sleep timer architecture |
+| [up-next-implementation-plan.md](./up-next-implementation-plan.md) | the Up Next list (books the listener picks to play after the current one): what is built and what is planned |
 
 ## Home, shelves & browsing
 

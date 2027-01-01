@@ -2,12 +2,13 @@ import BookControls from "@/components/bookComponents/book-controls";
 import { CoverImage } from "@/components/images/cover-image";
 import { toImportedBookProgress } from "@/imported/imported-audiobook-presentation";
 import { removeImportedAudiobook } from "@/imported/imported-audiobook-library";
+import { useUpNextBookActions } from "@/player/use-up-next";
 import { resolveImportedCoverUri, useImportedBookRecord } from "@/imported/use-imported-books";
 import { useAuthStore } from "@/auth/auth-store";
 import { useSettingsStore } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
 import { Stack, router } from "expo-router";
-import { SymbolView } from "expo-symbols";
+import { SymbolView, type SFSymbol } from "expo-symbols";
 import { useMemo } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { IMPORTED_TINT, ImportedSourceLabel } from "./imported-badge";
@@ -51,7 +52,7 @@ const ActionButton = ({
   onPress,
 }: {
   title: string;
-  icon: "pencil" | "trash" | "arrow.down.doc" | "books.vertical";
+  icon: SFSymbol;
   destructive?: boolean;
   onPress: () => void;
 }) => {
@@ -93,6 +94,11 @@ export const ImportedAudiobookScreen = ({ libraryItemId }: { libraryItemId: stri
     Boolean(state.activeLibraryId && state.activeLibraryUserKey),
   );
   const progress = useMemo(() => (record ? toImportedBookProgress(record) : undefined), [record]);
+
+  const upNextActions = useUpNextBookActions(
+    { id: libraryItemId, title: record?.title, author: record?.author },
+    Boolean(progress?.isFinished),
+  );
 
   if (!record || record.removedAt) {
     return (
@@ -184,6 +190,19 @@ export const ImportedAudiobookScreen = ({ libraryItemId }: { libraryItemId: stri
             />
           </View>
         )}
+
+        {upNextActions.length > 0 ? (
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            {upNextActions.map((action) => (
+              <ActionButton
+                key={action.id}
+                title={action.label}
+                icon={action.systemImage}
+                onPress={action.onPress}
+              />
+            ))}
+          </View>
+        ) : null}
 
         {canUseBookshelves ? (
           <ActionButton

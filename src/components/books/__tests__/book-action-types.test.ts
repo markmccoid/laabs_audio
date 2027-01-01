@@ -7,6 +7,7 @@ describe("book action contracts", () => {
   it("keeps library book actions in the standard order", () => {
     expect(LIBRARY_BOOK_ACTIONS).toEqual([
       "playPause",
+      "upNext",
       "bookshelves",
       "viewAuthor",
       "favorite",
@@ -18,6 +19,7 @@ describe("book action contracts", () => {
   it("keeps home book actions and includes Continue Listening visibility", () => {
     expect(HOME_BOOK_ACTIONS).toEqual([
       "playPause",
+      "upNext",
       "bookshelves",
       "viewAuthor",
       "favorite",

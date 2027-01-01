@@ -15,7 +15,7 @@ import {
 import { useBookListIndicators } from "@/hooks/use-book-list-indicators";
 import {
   getBookDetailHref,
-  type BookDetailRouteSource,
+  parseBookDetailRouteSource,
 } from "@/navigation/book-links";
 import { queryKeys } from "@/query/query-keys";
 import { useThemeColors } from "@/theme/use-app-theme";
@@ -53,13 +53,7 @@ export const BookSeriesSheet = () => {
   const seriesId = resolveParam(seriesIdParam);
   const seriesName = resolveParam(seriesNameParam) ?? "Series";
   const currentAudiobookId = resolveParam(currentAudiobookIdParam);
-  const sourceTabParamResolved = resolveParam(sourceTabParam);
-  const sourceTab: BookDetailRouteSource =
-    sourceTabParamResolved === "search"
-      ? "search"
-      : sourceTabParamResolved === "library"
-        ? "library"
-        : "home";
+  const sourceTab = parseBookDetailRouteSource(resolveParam(sourceTabParam));
   const {
     data: seriesWithProgress,
     isLoading,

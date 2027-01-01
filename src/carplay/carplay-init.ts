@@ -3,6 +3,7 @@ import { authStore } from "../auth/auth-store";
 import { startSessionRuntime } from "../auth/session-runtime";
 import { playerService } from "../player/player-service";
 import { startSleepTimer } from "../player/sleep-timer-runtime";
+import { startUpNext } from "../player/up-next-runtime";
 import { deviceBooksStore, selectHasOfflineContent } from "../store/device-books-store";
 import { initHeadlessCarPlayRuntime } from "./headless-runtime";
 import { initCarPlayService } from "./carplay-service";
@@ -18,6 +19,7 @@ if (Platform.OS === "ios") {
 		initPlayerRuntime: () => {
 			playerService.init();
 			startSleepTimer();
+			startUpNext();
 		},
 		// The phone UI starts the session runtime once it has drawn. In a car-only launch it never
 		// draws, so the car connecting starts it.

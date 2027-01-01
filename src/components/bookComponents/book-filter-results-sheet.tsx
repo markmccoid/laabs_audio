@@ -13,7 +13,7 @@ import { useWindowedItemSummaries } from "@/data/sqlite/use-windowed-item-summar
 import { useBookListIndicators } from "@/hooks/use-book-list-indicators";
 import {
   getBookDetailHref,
-  type BookDetailRouteSource,
+  parseBookDetailRouteSource,
 } from "@/navigation/book-links";
 import { queryKeys } from "@/query/query-keys";
 import { useThemeColors } from "@/theme/use-app-theme";
@@ -72,13 +72,7 @@ export const BookFilterResultsSheet = () => {
   const rawFilterType = resolveParam(filterTypeParam);
   const filterType = isFilterType(rawFilterType) ? rawFilterType : undefined;
   const filterValue = resolveParam(filterValueParam);
-  const sourceTabParamResolved = resolveParam(sourceTabParam);
-  const sourceTab: BookDetailRouteSource =
-    sourceTabParamResolved === "search"
-      ? "search"
-      : sourceTabParamResolved === "library"
-        ? "library"
-        : "home";
+  const sourceTab = parseBookDetailRouteSource(resolveParam(sourceTabParam));
   const deferredSearchText = useDeferredValue(searchText);
   const normalizedSearchQuery = deferredSearchText.trim();
   const hasSearchText = normalizedSearchQuery.length > 0;

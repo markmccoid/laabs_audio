@@ -6,6 +6,7 @@ import { usePlaybackStore } from "@/player";
 import { requestPlaybackToggleForIdentity } from "@/player/request-playback-toggle";
 import { showPlaybackError } from "@/player/show-playback-error";
 import { usePlaybackControls } from "@/player/use-playback-controls";
+import { useUpNextBookActions } from "@/player/use-up-next";
 import {
   useBookMenuShelfOptions,
   useShelfMembershipContext,
@@ -31,6 +32,7 @@ export const useImportedBookCoverMenuItems = (
   const { canToggle, action } = usePlaybackControls({ libraryItemId: book.id }, isAudioPresent);
   const isPlaying = action === "pause";
   const isFinished = Boolean(progress?.isFinished);
+  const upNextActions = useUpNextBookActions(book, isFinished);
   const { activeLibraryId, activeLibraryUserKey } = useShelfMembershipContext();
   const { addBookToCustomShelf, removeBookFromCustomShelf } = useDeviceBooksActions();
   // Only Custom Shelves: Playlist Shelves are Audiobookshelf playlists and can't hold imported books.
@@ -79,6 +81,12 @@ export const useImportedBookCoverMenuItems = (
       disabled: !canToggle,
       onPress: () => void togglePlayback(),
     },
+    ...upNextActions.map(({ id, label, systemImage, onPress }) => ({
+      key: id,
+      label,
+      icon: systemImage,
+      onPress,
+    })),
     // Custom Shelves belong to a signed-in library, so there are none in signed-out modes.
     ...(customShelfOptions.length > 0
       ? [

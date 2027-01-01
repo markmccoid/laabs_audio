@@ -1,8 +1,10 @@
 import type { ShelfMembershipOption } from "@/hooks/use-shelf-membership-options";
+import type { UpNextBookActionId } from "@/player/use-up-next";
 import type { SFSymbols7_0 } from "sf-symbols-typescript";
 
 export type BookActionId =
   | "playPause"
+  | "upNext"
   | "bookshelves"
   | "favorite"
   | "readUnread"
@@ -12,6 +14,7 @@ export type BookActionId =
 
 export const LIBRARY_BOOK_ACTIONS = [
   "playPause",
+  "upNext",
   "bookshelves",
   "viewAuthor",
   "favorite",
@@ -21,6 +24,7 @@ export const LIBRARY_BOOK_ACTIONS = [
 
 export const HOME_BOOK_ACTIONS = [
   "playPause",
+  "upNext",
   "bookshelves",
   "viewAuthor",
   "favorite",
@@ -30,7 +34,8 @@ export const HOME_BOOK_ACTIONS = [
 ] as const satisfies readonly BookActionId[];
 
 export type ResolvedBookAction = {
-  id: BookActionId;
+  /** `upNext` resolves to one or two items, each with its own id. */
+  id: Exclude<BookActionId, "upNext"> | UpNextBookActionId;
   label: string;
   systemImage?: SFSymbols7_0;
   visible: boolean;

@@ -7,7 +7,7 @@ import {
   useDeviceBooksStore,
 } from "@/store/device-books-store";
 import { useThemeColors } from "@/theme/use-app-theme";
-import type { BookDetailRouteSource } from "@/navigation/book-links";
+import { getBookDetailRouteSource } from "@/navigation/book-links";
 import { router, useSegments } from "expo-router";
 import { SymbolView } from "expo-symbols";
 import { Pressable, Text, View } from "react-native";
@@ -132,12 +132,7 @@ export const BookQuickActions = ({
   const isDownloading = downloadItem?.status === "downloading";
   const progressPercent = isDownloading ? downloadPercent : 0;
   const bookmarkBadgeLabel = bookmarkCount > 99 ? "99+" : String(bookmarkCount);
-  const sourceBookRoute: BookDetailRouteSource =
-    (segments as string[])[1] === "search"
-      ? "search"
-      : (segments as string[])[1] === "library"
-        ? "library"
-        : "home";
+  const sourceBookRoute = getBookDetailRouteSource(segments);
 
   const openBookshelves = () => {
     if (!libraryItemId) return;

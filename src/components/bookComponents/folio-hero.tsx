@@ -5,6 +5,7 @@ import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/devi
 import { useThemeColors } from "@/theme/use-app-theme";
 import { Link } from "expo-router";
 import { SymbolView } from "expo-symbols";
+import { Fragment } from "react";
 import { Platform, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { formatBookDuration, formatSeriesBadgeLabel } from "./book-detail-formatters";
 
@@ -47,6 +48,8 @@ export function Neighbor({
   const localCoverUri = useDeviceBooksStore((state) =>
     resolveStoredDownloadCoverUri(state.downloadedBookData[book.id]),
   );
+  // A zoom inside the Up Next sheet hides the whole sheet while it runs.
+  const CoverZoom = sourceTab === "up-next" ? Fragment : Link.AppleZoom;
   return (
     <Link href={getBookDetailHref(book.id, { routeSource: sourceTab })} asChild>
       <Pressable
@@ -60,7 +63,7 @@ export function Neighbor({
             boxShadow: "0 6px 12px #0003",
           }}
         >
-          <Link.AppleZoom>
+          <CoverZoom>
             <CoverImage
               libraryItemId={book.id}
               coverUri={book.cover}
@@ -69,7 +72,7 @@ export function Neighbor({
               showDownloadStatus
               style={{ width: size, height: size, borderRadius: 7 }}
             />
-          </Link.AppleZoom>
+          </CoverZoom>
         </View>
         <Text
           maxFontSizeMultiplier={1.2}
