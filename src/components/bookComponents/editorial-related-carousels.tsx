@@ -7,6 +7,7 @@ import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { useIsDarkTheme, useThemeColors } from "@/theme/use-app-theme";
 import { Link } from "expo-router";
 import { SymbolView } from "expo-symbols";
+import { Fragment } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { formatBookDuration } from "./book-detail-formatters";
 import type { EditorialSeriesEntry } from "./folio-hero";
@@ -131,6 +132,8 @@ export const RelatedBookCard = ({
     );
   }
 
+  // A zoom inside the Up Next sheet hides the whole sheet while it runs.
+  const CoverZoom = sourceTab === "up-next" ? Fragment : Link.AppleZoom;
   return (
     <Link href={getBookDetailHref(book.id, { routeSource: sourceTab })} asChild>
       <Pressable
@@ -149,7 +152,7 @@ export const RelatedBookCard = ({
           opacity: pressed ? 0.8 : 1,
         })}
       >
-        <Link.AppleZoom>{coverElement}</Link.AppleZoom>
+        <CoverZoom>{coverElement}</CoverZoom>
         <Text
           maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
           numberOfLines={titleLines}

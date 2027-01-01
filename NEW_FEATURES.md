@@ -9,7 +9,8 @@ Use this file as the tester-facing change log. When making a commit, add a new e
   - The player shows an "Up Next" pill beside the author, and Home shows a button, only while the list has books. Both open the list. The cover should stay the same size with the pill.
   - Drag to reorder, swipe left to remove, Clear to empty it. Close and reopen the app; the order should be kept.
   - Play a book from the list. It should move to Now playing and out of the list. Then play a different book: the first one should be back in its old place.
-  - Finish a listed book, or mark it read. It should leave the list for good.
+  - Finish a listed book, or mark it read. It should leave the list for good, and Now playing should be gone once the book ends.
+  - Tap a book in the list, or Now playing. Its page should open inside the sheet, with Back to the list. Open another book from that page; Back should go one step at a time.
 
 - `2026-12-31` `pending` - In the Original book page layout, a book with several authors shows each one as its own button.
   - Open a book with two or more authors. Tap each name; the sheet should list that author's books.

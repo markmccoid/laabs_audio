@@ -108,10 +108,15 @@ In `main-player-screen.tsx`, in the author row, before the sleep timer pill and 
 
 ### Sheet: route `up-next`
 
-- Now playing at the top, then the list. Header has Clear, with a confirmation.
+- Now playing at the top, then the list. Now playing is left out once its book has ended, although the
+  player still holds that book. Header has Clear, with a confirmation.
 - Drag handle to reorder, using `react-native-sortables` as the bookshelf settings do.
 - Swipe left to remove. VoiceOver gets Move Up, Move Down and Remove actions.
-- Tapping a row opens book details. Each row has its own Play button.
+- Tapping a row, or Now playing, opens book details inside the sheet, which has its own stack, so Back
+  returns to the list. Each row has its own Play button.
+- Books opened from that page stay in the sheet too: `BookDetailRouteSource` has an `up-next` value.
+  Cover zooms are off there, because they hide the whole sheet while they run.
+- If playback started there should open the player, the sheet closes first (`use-open-player.ts`).
 - A book that cannot play now (offline and not downloaded) says so in its row.
 - Over the player it uses the player's colors; from Home, the app theme.
 

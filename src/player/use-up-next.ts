@@ -3,7 +3,7 @@ import type { SFSymbol } from "expo-symbols";
 import { useMemo } from "react";
 import { toast } from "react-native-sonner";
 import { usePlaybackStore } from "./playback-store";
-import { selectPlayerDisplayMedia } from "./player-display-media";
+import { selectUpNextNowPlayingBookId } from "./up-next-now-playing";
 import { selectUpNextItems, upNextStore, useUpNextStore } from "./up-next-store";
 
 export const UP_NEXT_SYMBOL = "text.line.first.and.arrowtriangle.forward" satisfies SFSymbol;
@@ -12,10 +12,7 @@ export const UP_NEXT_SYMBOL = "text.line.first.and.arrowtriangle.forward" satisf
 export const useUpNextItems = () => {
   const scopeKey = useHomeShelfScopeKey();
   const items = useUpNextStore((state) => selectUpNextItems(state, scopeKey));
-  const shownBookId = usePlaybackStore((state) => {
-    const { displayLibraryItemId, isEpisodePlayback } = selectPlayerDisplayMedia(state);
-    return isEpisodePlayback ? null : displayLibraryItemId;
-  });
+  const shownBookId = usePlaybackStore(selectUpNextNowPlayingBookId);
   return useMemo(
     () => items.filter((item) => item.libraryItemId !== shownBookId),
     [items, shownBookId],
@@ -43,14 +40,14 @@ export const useUpNextBookActions = (
   const isLoaded = usePlaybackStore(
     (state) => state.libraryItemId === book.id && !state.episodeId && state.queue.length > 0,
   );
-  const loadedBookId = usePlaybackStore((state) => (state.episodeId ? null : state.libraryItemId));
+  const nowPlayingBookId = usePlaybackStore(selectUpNextNowPlayingBookId);
   const isListed = useUpNextStore((state) =>
     selectUpNextItems(state, scopeKey).some((item) => item.libraryItemId === book.id),
   );
-  // The loaded book is hidden from the list, so the one after it counts as first.
+  // The playing book is hidden from the list, so the one after it counts as first.
   const isFirst = useUpNextStore(
     (state) =>
-      selectUpNextItems(state, scopeKey).find((item) => item.libraryItemId !== loadedBookId)
+      selectUpNextItems(state, scopeKey).find((item) => item.libraryItemId !== nowPlayingBookId)
         ?.libraryItemId === book.id,
   );
   if (!scopeKey || !book.id) return [];

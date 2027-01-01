@@ -12,7 +12,7 @@ import { useImportedBooksStore } from "@/store/imported-books-store";
 import { isImportedAudiobookId } from "@/imported/imported-audiobook-identity";
 import { useSettingsStore } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
-import { router } from "expo-router";
+import { useOpenPlayer } from "@/navigation/use-open-player";
 import { SymbolView, type SFSymbol } from "expo-symbols";
 import { Pressable, View } from "react-native";
 
@@ -154,6 +154,8 @@ const BookControls = ({
       : (playerColors?.textMuted ?? themeColors.textMuted);
   const pressedBackgroundColor = playerColors?.control ?? themeColors.bg;
 
+  const openPlayer = useOpenPlayer();
+
   const handleToggle = async () => {
     if (!libraryItemId) return;
     const state = playbackStore.getState();
@@ -163,7 +165,7 @@ const BookControls = ({
     // Opens when the player reports playing, not on the tap: a start that never plays keeps the
     // user on the book.
     const stopWatchingStart = openMainPlayerOnStart && tappedAction === "play"
-      ? watchBookPlaybackStart(libraryItemId, () => router.push("/main-player"))
+      ? watchBookPlaybackStart(libraryItemId, openPlayer)
       : null;
     try {
       await requestPlaybackToggleForIdentity({ libraryItemId }, canStart);

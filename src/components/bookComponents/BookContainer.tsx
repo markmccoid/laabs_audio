@@ -16,7 +16,7 @@ import {
   useReconcileBookProgress,
 } from "@/hooks/abs-data-hooks";
 import { useLocalDownloadProgress } from "@/hooks/use-local-download-progress";
-import type { BookDetailRouteSource } from "@/navigation/book-links";
+import { getBookDetailRouteSource } from "@/navigation/book-links";
 import { usePlaybackStore } from "@/player";
 import { shareBook } from "@/sharing/book-share";
 import {
@@ -345,15 +345,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
     [activeTrackIsLocal, hasPlayableLocalDownload, isLocalOnly, isOffline, isViewedBookActive],
   );
 
-  const sourceTab = useMemo<BookDetailRouteSource>(
-    () =>
-      segments.some((segment) => segment === "search")
-        ? "search"
-        : segments.some((segment) => segment === "library")
-          ? "library"
-          : "home",
-    [segments],
-  );
+  const sourceTab = getBookDetailRouteSource(segments);
   const menuBook = useMemo<LibraryItemSummary>(
     () => ({
       id: libraryItemId ?? "",

@@ -2,11 +2,13 @@ import { CoverImage } from "@/components/images/cover-image";
 import { useCachedBookSummary } from "@/hooks/abs-data-hooks";
 import { useHomeShelfScopeKey } from "@/hooks/use-home-shelf-scope-key";
 import { resolveImportedCoverUri, useImportedBookRecord } from "@/imported/use-imported-books";
-import { useOpenBook } from "@/navigation/use-open-book";
-import { usePlayerDisplayMedia } from "@/player";
+import { getBookDetailHref } from "@/navigation/book-links";
+import { usePlaybackStore, usePlayerDisplayMedia } from "@/player";
+import { selectUpNextNowPlayingId } from "@/player/up-next-now-playing";
 import { upNextStore, type UpNextItem } from "@/player/up-next-store";
 import { useUpNextItems } from "@/player/use-up-next";
 import { useThemeColors } from "@/theme/use-app-theme";
+import { router } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import Animated, { useAnimatedRef } from "react-native-reanimated";
@@ -29,13 +31,16 @@ const SectionTitle = ({ children }: { children: string }) => (
   </Text>
 );
 
-const NowPlaying = () => {
+/** Opens inside the sheet, so Back returns to the list. */
+const openBook = (libraryItemId: string) =>
+  router.push(getBookDetailHref(libraryItemId, { routeSource: "up-next" }));
+
+const NowPlaying = ({ libraryItemId }: { libraryItemId: string }) => {
   const themeColors = useThemeColors();
-  const { displayLibraryItemId, displayTitle, displaySecondaryTitle, isEpisodePlayback } =
+  const { displayTitle, displaySecondaryTitle, isEpisodePlayback } =
     usePlayerDisplayMedia();
-  const summary = useCachedBookSummary(displayLibraryItemId);
-  const importedRecord = useImportedBookRecord(displayLibraryItemId);
-  if (!displayLibraryItemId) return null;
+  const summary = useCachedBookSummary(libraryItemId);
+  const importedRecord = useImportedBookRecord(libraryItemId);
 
   const book = isEpisodePlayback ? null : (importedRecord ?? summary);
   const title = book?.title ?? displayTitle ?? "Audiobook";
@@ -43,18 +48,23 @@ const NowPlaying = () => {
   return (
     <>
       <SectionTitle>Now playing</SectionTitle>
-      <View
-        accessible
-        style={{
+      <Pressable
+        accessibilityRole={isEpisodePlayback ? undefined : "button"}
+        accessibilityLabel={[title, detail].filter(Boolean).join(", ")}
+        accessibilityHint={isEpisodePlayback ? undefined : "Opens the book"}
+        disabled={isEpisodePlayback}
+        onPress={() => openBook(libraryItemId)}
+        style={({ pressed }) => ({
           flexDirection: "row",
           alignItems: "center",
           gap: 12,
           paddingVertical: 10,
           paddingHorizontal: 16,
-        }}
+          opacity: pressed ? 0.7 : 1,
+        })}
       >
         <CoverImage
-          libraryItemId={displayLibraryItemId}
+          libraryItemId={libraryItemId}
           coverUri={importedRecord ? resolveImportedCoverUri(importedRecord) : summary?.cover}
           variant="thumb"
           style={{ width: 52, height: 52, borderRadius: 8 }}
@@ -72,7 +82,7 @@ const NowPlaying = () => {
             </Text>
           ) : null}
         </View>
-      </View>
+      </Pressable>
     </>
   );
 };
@@ -83,7 +93,7 @@ export const UpNextSheet = () => {
   const scrollRef = useAnimatedRef<Animated.ScrollView>();
   const scopeKey = useHomeShelfScopeKey();
   const items = useUpNextItems();
-  const openBook = useOpenBook();
+  const nowPlayingId = usePlaybackStore(selectUpNextNowPlayingId);
   const [listWidth, setListWidth] = useState(0);
   const { actions } = upNextStore.getState();
   const ids = items.map((item) => item.libraryItemId);
@@ -157,7 +167,7 @@ export const UpNextSheet = () => {
         ) : null}
       </View>
 
-      <NowPlaying />
+      {nowPlayingId ? <NowPlaying libraryItemId={nowPlayingId} /> : null}
 
       {items.length === 0 ? (
         <Text
@@ -173,7 +183,7 @@ export const UpNextSheet = () => {
         </Text>
       ) : (
         <>
-          <SectionTitle>Then</SectionTitle>
+          {nowPlayingId ? <SectionTitle>Then</SectionTitle> : null}
           <View onLayout={({ nativeEvent }) => setListWidth(Math.round(nativeEvent.layout.width))}>
             {listWidth > 0 ? (
               <Sortable.Flex

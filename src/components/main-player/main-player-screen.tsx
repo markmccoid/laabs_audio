@@ -175,7 +175,7 @@ const MainPlayerScreen = () => {
       }}
     >
       {openedWithZoom ? <Stack.Screen options={ZOOM_PRESENTED_OPTIONS} /> : null}
-      {PLAYER_VISIBLE_PATHS.has(pathname) ? <StatusBar style="light" animated /> : null}
+      {PLAYER_VISIBLE_PATHS.has(pathname) || pathname.startsWith("/up-next/") ? <StatusBar style="light" animated /> : null}
       <View style={{ flex: 1, paddingTop: topPadding, paddingBottom: bottomPadding }}>
         <View
           onLayout={(event) => setMeasuredArtworkHeight(event.nativeEvent.layout.height)}
