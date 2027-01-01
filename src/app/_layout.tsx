@@ -853,6 +853,12 @@ export default function RootLayout() {
                 options={sheetScreenOptions(themeColors.surface)}
               />
               <Stack.Screen
+                name="up-next"
+                options={sheetScreenOptions(themeColors.surface, {
+                  sheetAllowedDetents: [0.6, 0.95],
+                })}
+              />
+              <Stack.Screen
                 name="player-ambient"
                 options={sheetScreenOptions(themeColors.surface, {
                   // Opens expanded: the sheet carries the ambient track info,

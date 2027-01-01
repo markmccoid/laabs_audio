@@ -409,6 +409,7 @@ const BookContainer = ({ libraryItemId }: Props) => {
     finishedSystemImage,
     handleToggleFavorite,
     handleToggleFinished,
+    upNextActions,
   } = useShelfBookCardMenuActions({
     book: menuBook,
     progress: menuProgress,
@@ -588,6 +589,17 @@ const BookContainer = ({ libraryItemId }: Props) => {
             >
               {finishedLabel}
             </Stack.Toolbar.MenuAction>
+            {isMissingFromCurrentLibrary || hasItemLoadError
+              ? null
+              : upNextActions.map((action) => (
+                  <Stack.Toolbar.MenuAction
+                    key={action.id}
+                    icon={action.systemImage}
+                    onPress={action.onPress}
+                  >
+                    {action.label}
+                  </Stack.Toolbar.MenuAction>
+                ))}
           </Stack.Toolbar.Menu>
         </Stack.Toolbar>
 

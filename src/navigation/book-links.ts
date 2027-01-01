@@ -55,6 +55,7 @@ const RESERVED_ROOT_SEGMENTS = new Set([
   "player-rate",
   "player-bookmarks",
   "player-sleep-timer",
+  "up-next",
   "book-bookshelves",
   "book-downloads",
   "download-queue",

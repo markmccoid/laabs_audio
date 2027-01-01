@@ -4,6 +4,7 @@ const PLAYER_SHEET_ROUTES = new Set([
   "player-rate",
   "player-sleep-timer",
   "player-ambient",
+  "up-next",
   "book-bookmarks",
   "book-bookmark-detail",
   "book-addbookmark",

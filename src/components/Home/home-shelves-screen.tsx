@@ -14,6 +14,7 @@ import {
   useSettingsStore,
 } from "@/store/settings-store";
 import { useThemeColors } from "@/theme/use-app-theme";
+import { UP_NEXT_SYMBOL, useUpNextItems } from "@/player/use-up-next";
 import type { Library } from "@/types/absTypes";
 import {
   logStartupDuration,
@@ -23,7 +24,7 @@ import {
 import { markStartupPresentation } from "@/utils/startup-presentation";
 import { FlashList } from "@shopify/flash-list";
 import { useQueryClient } from "@tanstack/react-query";
-import { Stack } from "expo-router";
+import { Stack, router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, RefreshControl, Text, View } from "react-native";
 import { runAfterInteractions } from "@/utils/run-after-interactions";
@@ -74,6 +75,7 @@ const HomeShelvesScreen = () => {
     accessMode === "downloadedOnly" ||
     accessMode === "downloadedSessionOnly" ||
     accessMode === "importedOnly";
+  const upNextCount = useUpNextItems().length;
   const isImportedOnly = accessMode === "importedOnly";
   const { progress: importProgress, startImport } = useAudioImportFlow();
   const {
@@ -402,7 +404,13 @@ const HomeShelvesScreen = () => {
         </Stack.Toolbar>
       ) : null}
       <Stack.Toolbar placement="right">
-        {/* <Stack.Toolbar.Button icon="ellipsis" /> */}
+        {upNextCount > 0 ? (
+          <Stack.Toolbar.Button
+            icon={UP_NEXT_SYMBOL}
+            accessibilityLabel={`Up Next, ${upNextCount} ${upNextCount === 1 ? "book" : "books"}`}
+            onPress={() => router.push("/up-next")}
+          />
+        ) : null}
         <Stack.Toolbar.Menu icon="ellipsis">
           {canChangeLibrary ? (
             <Stack.Toolbar.Menu icon="books.vertical.fill" title="Change Library">

@@ -4,6 +4,8 @@ import * as ImagePicker from "expo-image-picker";
 import AudioImport from "@/native/audio-import/AudioImportModule";
 import { playbackStore } from "@/player/playback-store";
 import { playerService } from "@/player/player-service";
+import { removeFromUpNext } from "@/player/up-next-runtime";
+import { upNextStore } from "@/player/up-next-store";
 import { commitListeningStateCommand } from "@/progress/commit-listening-state-command";
 import type { DownloadTrack } from "@/store/device-books-store";
 import {
@@ -374,6 +376,7 @@ export const setImportedBookFinished = async (id: string, finished: boolean) => 
       reason: finished ? "mark_read" : "mark_unread",
     });
   }
+  if (finished) removeFromUpNext(id);
   // Unfinished means unstarted: clear the snapshot so the book leaves Continue Listening.
   importedBooksStore
     .getState()
@@ -450,6 +453,7 @@ export const removeImportedAudiobook = async (
 ) => {
   // Unloads the book first if it is the one playing, so its files can be deleted.
   await playerService.prepareForDownloadedBookDeletion(id);
+  upNextStore.getState().actions.removeFromAllScopes(id);
   const record = importedBooksStore.getState().importedBooksById[id];
   await deleteImportedBookDirectory(id);
   const { actions } = importedBooksStore.getState();

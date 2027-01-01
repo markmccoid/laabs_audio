@@ -4,6 +4,13 @@ Use this file as the tester-facing change log. When making a commit, add a new e
 
 ## Recent Changes
 
+- `2026-12-31` `pending` - Up Next: pick the books to hear after the current one. Nothing plays by itself yet; a book ending still stops.
+  - Long-press a book on Home, in Lists or in Search, or open the "..." menu on its page. Play Next puts it first; Add to Up Next puts it last.
+  - The player shows an "Up Next" pill beside the author, and Home shows a button, only while the list has books. Both open the list. The cover should stay the same size with the pill.
+  - Drag to reorder, swipe left to remove, Clear to empty it. Close and reopen the app; the order should be kept.
+  - Play a book from the list. It should move to Now playing and out of the list. Then play a different book: the first one should be back in its old place.
+  - Finish a listed book, or mark it read. It should leave the list for good.
+
 - `2026-12-31` `pending` - In the Original book page layout, a book with several authors shows each one as its own button.
   - Open a book with two or more authors. Tap each name; the sheet should list that author's books.
   - A book with one author should look the same as before.

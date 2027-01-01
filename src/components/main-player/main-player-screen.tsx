@@ -9,6 +9,7 @@ import {
 import { resolveStoredDownloadCoverUri, useDeviceBooksStore } from "@/store/device-books-store";
 import { COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER } from "@/theme/text-scaling";
 import { useThemeColors } from "@/theme/use-app-theme";
+import { UP_NEXT_SYMBOL, useUpNextItems } from "@/player/use-up-next";
 import { Link, Stack, router, usePathname, useRoute } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SymbolView } from "expo-symbols";
@@ -56,6 +57,7 @@ const PLAYER_VISIBLE_PATHS = new Set([
   "/player-bookmarks",
   "/player-sleep-timer",
   "/player-ambient",
+  "/up-next",
   "/book-bookmarks",
   "/book-bookmark-detail",
   "/book-addbookmark",
@@ -88,6 +90,7 @@ const MainPlayerScreen = () => {
       : null,
   );
   const sleepTimerStatus = useSleepTimerStatus();
+  const upNextItems = useUpNextItems();
   const sleepTimeActions = useSleepTimerActions();
   const { data: bookData, isLoading } = useGetItemDetails(
     playerDisplayMedia.isEpisodePlayback ? undefined : currentLibraryItemId,
@@ -260,6 +263,39 @@ const MainPlayerScreen = () => {
               >
                 {statusText ?? authorName}
               </Text>
+              {upNextItems.length > 0 && !playerDisplayMedia.isEpisodePlayback ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Up Next: ${upNextItems[0].title ?? "Audiobook"}, ${upNextItems.length} ${upNextItems.length === 1 ? "book" : "books"}`}
+                  accessibilityHint="Opens the list"
+                  hitSlop={6}
+                  onPress={() => router.push("/up-next")}
+                  style={({ pressed }) => ({
+                    height: AUTHOR_ROW_HEIGHT,
+                    borderRadius: 999,
+                    borderCurve: "continuous",
+                    paddingHorizontal: 10,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    backgroundColor: playerColors.controlStrong,
+                    opacity: pressed ? 0.7 : 1,
+                  })}
+                >
+                  <SymbolView name={UP_NEXT_SYMBOL} size={15} tintColor={playerColors.text} />
+                  <Text
+                    maxFontSizeMultiplier={COMPACT_TEXT_MAX_FONT_SIZE_MULTIPLIER}
+                    style={{
+                      fontSize: 13,
+                      fontWeight: "700",
+                      color: playerColors.text,
+                      fontVariant: ["tabular-nums"],
+                    }}
+                  >
+                    Up Next {upNextItems.length}
+                  </Text>
+                </Pressable>
+              ) : null}
               {sleepTimerStatus.isActive ? (
                 // The View keeps Link's menu element out of this row's gaps; asChild keeps the
                 // pill out of Link's default Text, which clips it to the line height.

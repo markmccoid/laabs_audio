@@ -112,6 +112,10 @@ _Avoid_: Home bookshelf display, catalog display, Library display
 The relationship between an Audiobook or Episode and a user-managed shelf in its Active Library. Podcasts are never Shelf Membership subjects.
 _Avoid_: Bookshelf selection, book assignment, Podcast assignment
 
+**Up Next**:
+The Audiobooks a listener picked to hear after the current one, in their order. It is kept on the device per User Session and Library, and a book leaves it when it is finished. While a book is loaded in the player it keeps its place but is not shown. Up Next is not a shelf, and has no Shelf Membership.
+_Avoid_: Queue (the audio files of the loaded book, or the download queue), playlist, Up Next shelf
+
 **Device-only Shelf**:
 A user-managed shelf stored only by LAABS Audio for one Audiobookshelf User Identity and Library. It contains Audiobooks in an audiobook Library or Episodes in a podcast Library.
 _Avoid_: Playlist Shelf, server shelf, unsynced playlist

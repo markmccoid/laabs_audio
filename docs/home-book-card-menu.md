@@ -24,6 +24,7 @@ Book rows in lists, search and sheets have the same row in their long-press menu
 Below it, as a list:
 
 - `Play` / `Pause`
+- `Play Next` and `Add to Up Next`, or `Remove from Up Next` for a book already there (`Play Next` too, unless it is first). The loaded book and finished books can't be added. From `src/player/use-up-next.ts`; Up Next is not a shelf, so it is not in the Bookshelves submenu.
 - `Bookshelves` submenu
 - `View Author`: opens the author's books in the same sheet as Book Details, or a submenu of names when the book has several authors. Left out in the series and filter sheets, and for imported books.
 - `Hide from Continue Listening` / `Show in Continue Listening`
